@@ -850,6 +850,7 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
       if (perWelcomeCkpts) { ckptRanges.forEach(k => stepList.push(`${vTag(v)}${ckptLabel(k)}`)); stepList.push(...featureSteps(vTag(v))); }
     }
     if (!perWelcomeCkpts) { ckptRanges.forEach(k => stepList.push(ckptLabel(k))); stepList.push(...featureSteps('')); } // shared set runs after every welcome
+    stepList.push('Starting scene');
     if (F('lore')) stepList.push('Lore entries');
     if (createPersona) stepList.push('Persona');
     stepList.push('Saving character');
@@ -1442,6 +1443,30 @@ ${style}`, 700)), welcomeSpeakers(o)));
         collect(one);
       }
 
+      // ---- Starting scene: read the opening and record each person's outfit / restraint / nozzle ----
+      const startScene = {};
+      {
+        const people = [{ key: 'player', name: '[Player]' }, { key: 'base', name: charName }, ...extras.map(m => ({ key: m.id, name: m.name }))];
+        const raw = await run(async () => llm(`Read the opening of a roleplay and describe how each person starts.
+Opening:
+"""${String(welcomes[0]?.text || '').replace(/\*/g, '').slice(0, 2500)}"""
+
+For EACH person below write one line, EXACTLY:
+Name | what they are wearing at the start (a few words, or "nude") | how they are restrained (or "none") | is a pump nozzle/tube already inserted in them: in, out, or unknown
+${people.map(p => p.name).join('\n')}`, 60 + people.length * 40, { fmt: true, noGuidance: true }));
+        const keyOf = (n) => { const t = String(n || '').replace(/["*]/g, '').trim().toLowerCase(); if (/player/.test(t)) return 'player'; return people.find(p => p.name.toLowerCase() === t || p.name.split(' ')[0].toLowerCase() === t)?.key || null; };
+        for (const line of String(raw || '').split('\n')) {
+          const parts = line.split('|').map(x => clean(x || '').replace(/["*]/g, '').trim());
+          if (parts.length < 4) continue;
+          const k = keyOf(parts[0]); if (!k) continue;
+          const outfit = /^(nothing|naked|bare|nude)/i.test(parts[1]) ? 'nude' : parts[1].slice(0, 80);
+          const restraint = /^(none|no|free|nothing|n\/a)|unspecified|unknown|not (yet )?present/i.test(parts[2]) ? '' : parts[2].slice(0, 80);
+          const nozzle = /^in/i.test(parts[3]) ? 'in' : /^out/i.test(parts[3]) ? 'out' : '';
+          const filler = /unspecified|unknown|not (yet )?(present|here|arrived|mentioned|described|stated)|arriv|n\/a|unclear|not specified/i;
+          startScene[k] = { ...(outfit && !filler.test(outfit) ? { outfit } : {}), ...(restraint ? { restraint } : {}), ...(nozzle ? { nozzle } : {}) };
+        }
+      }
+
       // ---- Lore Entries: keyword-gated dictionary terms for the card's own world ----
       let loreTerms = [];
       if (F('lore')) {
@@ -1646,9 +1671,17 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           : o0.op === 'player' ? (forPlayer ? 'self' : '[Player]')
           : o0.op === 'story' ? (o0.npcName || '')
           : o0.op === 'shared' ? `${charName} and [Player]` : '';
+        // Members' operator: the character (by name), the story char, or [Player] — never "self" for them.
+        const memberOp = o0.op === 'character' ? charName : o0.op === 'player' ? '[Player]' : o0.op === 'story' ? (o0.npcName || '') : o0.op === 'shared' ? `${charName} and [Player]` : '';
         const sss = {};
-        if (variantWho[0] === 'player' || variantWho[0] === 'both') sss.player = { ...(dev ? { pumpDevice: dev } : {}), ...(opName(true) ? { pumpOperator: opName(true) } : {}) };
-        if (variantWho[0] === 'character' || variantWho[0] === 'both') sss.base = { ...(dev ? { pumpDevice: dev } : {}), ...(opName(false) ? { pumpOperator: opName(false) } : {}) };
+        // Everyone: what the opening shows (outfit / restraint / nozzle) + their emotion from personality.
+        sss.player = { ...(startScene.player || {}) };
+        sss.base = { emotion: EMOTION[personality], ...(startScene.base || {}) };
+        for (const m of extras) sss[m.id] = { emotion: EMOTION[m.ptype || personality], ...(startScene[m.id] || {}) };
+        if (variantWho[0] === 'player' || variantWho[0] === 'both') Object.assign(sss.player, { ...(dev ? { pumpDevice: dev } : {}), ...(opName(true) ? { pumpOperator: opName(true) } : {}) });
+        if (variantWho[0] === 'character' || variantWho[0] === 'both') Object.assign(sss.base, { ...(dev ? { pumpDevice: dev } : {}), ...(opName(false) ? { pumpOperator: opName(false) } : {}) });
+        for (const m of extras) if (variantMembers[0]?.has(m.id)) Object.assign(sss[m.id], { ...(dev ? { pumpDevice: dev } : {}), ...(memberOp ? { pumpOperator: memberOp } : {}) });
+        for (const k of Object.keys(sss)) if (!Object.keys(sss[k]).length) delete sss[k];
         const st0 = card.stories[0];
         st0.startingSceneState = sss;
         st0.gaugeVisible = /clinic|hospital|lab|medical|facility|doctor|research/i.test(`${loc.value} ${loc.label}`);
