@@ -956,6 +956,13 @@
     padding: var(--spacing-sm);
   }
 
+  /* Page titles inside tab content assumed desktop padding (negative margins) → clipped under the tab bar */
+  .tab-content .settings-title {
+    margin: calc(-1 * var(--spacing-sm)) calc(-1 * var(--spacing-sm)) var(--spacing-md) calc(-1 * var(--spacing-sm)) !important;
+    padding: 6px var(--spacing-sm) 10px var(--spacing-sm) !important;
+    font-size: 1.2rem;
+  }
+
   /* Form adjustments */
   .form-row {
     grid-template-columns: 1fr;

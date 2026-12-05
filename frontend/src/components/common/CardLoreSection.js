@@ -36,7 +36,7 @@ function CardLoreSection({ activeStory, updateStoryField }) {
 
   const rowStyle = { display: 'flex', gap: 6, alignItems: 'center', margin: '2px 0' };
   // Scrollable tickbox list ~3 rows tall (each row ≈ 1.55rem incl. margin).
-  const scrollBox = { maxHeight: '4.8rem', overflowY: 'auto', border: '1px solid var(--border-color, #ccc)', borderRadius: 4, padding: '4px 6px', background: '#fff' };
+  const scrollBox = { maxHeight: '9rem', overflowY: 'auto', border: '1px solid var(--border-color, #ccc)', borderRadius: 4, padding: '4px 6px', background: '#fff' };
 
   return (
     <div className="story-field" style={{ marginTop: '0.5rem' }}>
@@ -51,6 +51,7 @@ function CardLoreSection({ activeStory, updateStoryField }) {
               <label key={g.id} style={rowStyle}>
                 <input type="checkbox" checked={dictIds.includes(g.id)} onChange={() => toggle('dictionaryGroupIds', dictIds, g.id)} />
                 <span>{g.name}</span>
+                <span className="section-hint" style={{ margin: 0 }}>· {(g.terms || []).length} term{(g.terms || []).length === 1 ? '' : 's'}{g.enabled === false ? ' · off globally' : ''}</span>
               </label>
             ))}
           </div>}

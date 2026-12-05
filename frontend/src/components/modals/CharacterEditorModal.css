@@ -1995,3 +1995,14 @@
   .character-modal-subbar .btn:disabled { display: none; } /* Update/Rename/Delete only matter with a version picked */
   .character-modal-subbar .section-hint { display: none; }
 }
+
+/* Directions → per-card word swaps / removals */
+.dir-rules { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.dir-rule { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.dir-rule input[type="text"] { flex: 1 1 120px; min-width: 0; }
+.dir-rule input[type="checkbox"] { width: auto !important; margin: 0 !important; }
+.dir-rule select { width: auto !important; }
+
+.lore-sources { margin: 6px 0 4px; border: 1px solid rgba(0,0,0,0.15); border-radius: 6px; padding: 6px 10px; background: rgba(255,255,255,0.35); }
+.lore-sources summary { cursor: pointer; font-weight: 600; }
+.link-btn { background: none !important; border: none !important; padding: 0 !important; min-height: 0 !important; color: #2a5bd7 !important; text-decoration: underline; cursor: pointer; font: inherit; }

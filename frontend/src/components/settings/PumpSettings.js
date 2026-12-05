@@ -50,6 +50,18 @@ function PumpSettings() {
         </div>
       </div>
 
+      <div className="character-control-row">
+        <label className="toggle-switch">
+          <input type="checkbox" checked={cc.detectPlayerPumpActions ?? true}
+            onChange={(e) => update('detectPlayerPumpActions', e.target.checked)} />
+          <span className="toggle-slider"></span>
+        </label>
+        <div className="control-label-group">
+          <span className="toggle-label">Follow pump actions in my messages</span>
+          <span className="control-hint">When you write that you switch a pump on or off — yours or a character's (“I flip my pump on”, “I shut off Mia's pump”) — that pump follows and the character reacts. Your own pump only turns ON while AI Pump Control is on; a locked pump (Release Button) can't be switched off this way.</span>
+        </div>
+      </div>
+
       {eff && master && (
         <div className="character-control-row sub-control" style={{ fontSize: '0.85rem', background: 'rgba(76,175,80,0.08)', border: '1px solid rgba(76,175,80,0.3)', borderRadius: 6, padding: '6px 10px' }}>
           <span>

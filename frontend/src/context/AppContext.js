@@ -388,6 +388,10 @@ export function AppProvider({ children }) {
         }
         break;
 
+      case 'release_button':
+        setSessionState(prev => ({ ...prev, releaseButton: data?.button || null, pumpLocked: !!data?.button?.lockPump }));
+        break;
+
       case 'active_devices_update':
         setSessionState(prev => ({ ...prev, activeDevices: Array.isArray(data?.devices) ? data.devices : [] }));
         break;
@@ -654,7 +658,7 @@ export function AppProvider({ children }) {
         // Finalize streaming message
         setMessages(prev => prev.map(m =>
           m.id === data.messageId
-            ? { ...m, content: data.content, streaming: false }
+            ? { ...m, content: data.content, streaming: false, ...(data.reasoning ? { reasoning: data.reasoning } : {}) }
             : m
         ));
         break;
@@ -1723,6 +1727,8 @@ export function AppProvider({ children }) {
     getSimulationStatus: () => apiFetch(`${API_BASE}/api/simulation-status`),
 
     // Session
+    getReleaseButton: () => apiFetch(`${API_BASE}/api/release-button`),
+    pressReleaseButton: () => apiFetch(`${API_BASE}/api/release-button/press`, { method: 'POST' }),
     resetSession: () => apiFetch(`${API_BASE}/api/session/reset`, {
       method: 'POST'
     }),

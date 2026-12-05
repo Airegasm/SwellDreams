@@ -3986,3 +3986,10 @@
 }
 .lore-entry textarea { resize: vertical; min-height: 44px; }
 .lore-entry input:focus, .lore-entry textarea:focus { outline: none; border-color: var(--accent-primary, #10b981); }
+
+/* Token switching rule options + tester */
+.token-opts { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 0 20px 8px; font-size: 0.85rem; }
+.token-opts label { display: inline-flex; align-items: center; gap: 5px; margin: 0; }
+.token-opts select { width: auto !important; }
+.token-opts .inline-check input, .token-opts input[type="checkbox"] { width: auto !important; margin: 0 !important; }
+.token-test-out { margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: rgba(127,127,127,0.1); white-space: pre-wrap; font-size: 0.88rem; }

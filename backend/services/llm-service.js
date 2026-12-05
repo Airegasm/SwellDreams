@@ -848,6 +848,7 @@ function extractGeneratedText(response, apiType) {
       if (response.choices[0].message) {
         // Reasoning models (e.g. DeepSeek R1) may return content:null with a separate reasoning
         // field. Coalesce to '' so downstream .trim() never throws on null.
+        if (response.choices[0].message.reasoning_content) noteReasoning(response.choices[0].message.reasoning_content);
         return response.choices[0].message.content ?? '';
       }
       if (response.choices[0].text) {
@@ -924,6 +925,15 @@ function recordPrompt(kind, systemPrompt, prompt, messages, s) {
   } catch (e) { /* the log must never break generation */ }
 }
 function getPromptLog() { return promptLog.slice(); }
+
+// Reasoning capture: thinking text from reasoning models (<think> blocks, reasoning_content) is kept
+// here for the server to attach to the reply (collapsible 💭 in chat) instead of being thrown away.
+let _lastReasoning = null;
+function noteReasoning(t) { const x = String(t || '').trim(); if (x) _lastReasoning = { text: x.slice(0, 20000), at: Date.now() }; }
+function takeReasoning(maxAgeMs = 120000) {
+  const r = _lastReasoning; _lastReasoning = null;
+  return r && Date.now() - r.at < maxAgeMs ? r.text : null;
+}
 
 async function generate(options) {
   const { prompt, messages, settings = {} } = options;
@@ -1633,6 +1643,7 @@ async function generateOpenRouter(options) {
 
     // Some models (like DeepSeek R1) return reasoning instead of content
     // Fall back to reasoning if content is empty
+    if (text && message?.reasoning) noteReasoning(message.reasoning);
     if (!text && message?.reasoning) {
       console.log('[LLM] OpenRouter: Using reasoning field as content (model returned empty content)');
       text = message.reasoning;
@@ -1641,7 +1652,8 @@ async function generateOpenRouter(options) {
 
   // Strip thinking/reasoning tags from output (common in reasoning models like Qwen, DeepSeek)
   if (text) {
-    // Remove <think>...</think> and <thinking>...</thinking> blocks
+    // Remove <think>...</think> and <thinking>...</thinking> blocks (kept for the 💭 display)
+    noteReasoning((text.match(/<think(?:ing)?>([\s\S]*?)<\/think(?:ing)?>/gi) || []).map(b => b.replace(/<\/?think(?:ing)?>/gi, '')).join('\n'));
     text = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
     text = text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, '');
     // Clean up any leftover whitespace
@@ -1940,7 +1952,8 @@ async function generateHorde(options) {
     }
   }
 
-  // Strip reasoning tags then trim.
+  // Strip reasoning tags then trim (kept for the 💭 display).
+  noteReasoning((String(text || '').match(/<think(?:ing)?>([\s\S]*?)<\/think(?:ing)?>/gi) || []).map(b => b.replace(/<\/?think(?:ing)?>/gi, '')).join('\n'));
   text = (text || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
@@ -2331,6 +2344,8 @@ module.exports = {
   detectApiType,
   generate,
   generateStream,
+  takeReasoning,
+  noteReasoning,
   testConnection,
   abortAllRequests,
   getKnownServerContext,

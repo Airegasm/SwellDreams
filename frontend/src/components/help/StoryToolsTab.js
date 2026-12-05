@@ -54,6 +54,25 @@ const SECTIONS = [
   { key: 'triggers', title: 'Triggers & Common Triggers', body: (
     <p>Every script uses the same step editor: <strong>+ Step</strong> picks an action from categories; <strong>+ More</strong> adds If/Random/Choice/Loop/Go To/Wait. Each step shows <em>1× once</em> or <em>↻ every time</em>. ⭐ saves a step to <strong>Common Triggers</strong> (Triggers page) so you can insert a copy anywhere via + More.</p>
   ) },
+  { key: 'memory', title: 'Memory & Campaigns', body: (
+    <>
+      <p><strong>Memory</strong> lets a character remember you across sessions (per persona). Every message is indexed as it happens; when you start a <strong>New Session</strong>, the one that ended is summarised into a short <em>chapter</em>. Each reply then gets the latest chapters plus a few past moments relevant to what is happening now, fenced as <em>the past</em> so they never get confused with the current scene. Capacity numbers and device tags are never remembered — live state always comes from the scene. Turn memory off per story with <code>memoryEnabled: false</code>.</p>
+      <p>Chat → ⚙ → <strong>🧠 Memory</strong> shows what is remembered: edit, pin or delete chapters, add a pinned note, search and delete moments, or forget a session / everything. Search is keyword-based out of the box; for meaning-based recall, point <em>Advanced</em> at an embeddings endpoint (e.g. a llama.cpp server started with <code>--embedding</code>).</p>
+      <p><strong>Campaigns</strong> (Characters → Campaigns) group characters into one continuing story with shared memory: a premise, ▶ Play per character, options to recap last time, carry capacity and carry the player's scene state between sessions, and <strong>chapters</strong> — goals that steer each session. A chapter advances when a session's recap says its goal was reached. <strong>✨ Chapter Generator</strong> writes an escalating chapter plan from the premise and cast. Use <code>[Remembers:phrase]</code> in [If] conditions or text.</p>
+    </>
+  ) },
+  { key: 'release', title: 'Release Button & pump locks', body: (
+    <>
+      <p>The <strong>Release Button</strong> action puts a persistent button above the chat input. <em>Pump on, locked</em>: the pump starts and keeps running — the AI's [pump off] is ignored and nobody may mention stopping — until you press the button, which turns it off and fires the chosen Event and/or story note. <em>Button only</em>: a persistent button that fires its event (tick <em>press stops pump</em> for a safeword). Factory Common Triggers include <em>Pump until they press “I'm full”</em> and <em>Safeword button</em>.</p>
+      <p><strong>Pump actions in your messages</strong>: when you write that you switch a pump on or off — yours or a character's — that pump follows and the character reacts (Settings → Pumps → <em>Follow pump actions in my messages</em>). A locked pump can't be switched off this way.</p>
+    </>
+  ) },
+  { key: 'words', title: 'Word swaps, removals & thinking', body: (
+    <>
+      <p><strong>Token Switching</strong> (Settings → Global) swaps overused words for alternatives and removes sentences or phrases. Each rule can have a chance %, apply only to narration or dialogue, match word forms (belly → bellies), and keep the first use; replacements rotate. Cards add their own rules in the editor's <strong>Directions</strong> tab. [Tags] like [pump on] are never touched. Use <em>Test</em> to try them on a sample reply.</p>
+      <p>Reasoning models: their thinking is hidden from the reply and shown in a collapsed <strong>💭 Thoughts</strong> above it.</p>
+    </>
+  ) },
   { key: 'inspector', title: 'Seeing what the AI was told', body: (
     <p>Click 🔍 on any character message to see the exact prompt it was generated from — every section with token estimates, the chat history, and the samplers in effect.</p>
   ) },

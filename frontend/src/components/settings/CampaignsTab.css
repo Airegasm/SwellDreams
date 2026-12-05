@@ -1,0 +1,26 @@
+.camp { display: flex; gap: 16px; padding: 12px; align-items: flex-start; }
+.camp-list { width: 240px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
+.camp-item { min-height: 0 !important; display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 6px; cursor: pointer; text-align: left;
+  background: var(--bg-tertiary, #2a2d31); border: 1px solid var(--border-color, #3a3d45); color: var(--text-primary, #e8e8e8); }
+.camp-item.sel { background: rgba(100,149,237,0.2); border-color: #6c8cff; }
+.camp-badge { font-size: 0.7rem; font-style: normal; color: #7fd67f; }
+.camp-editor { flex: 1; min-width: 0; }
+.camp-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.camp-chars { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+.camp-char { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 5px; background: rgba(127,127,127,0.08); }
+.camp-char.on { background: rgba(76,175,80,0.12); }
+.camp-check { display: flex !important; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; margin: 2px 0; }
+.camp-check input { width: auto !important; margin: 0 !important; }
+.camp-opts { display: flex; flex-direction: column; gap: 2px; }
+.camp-chapter { border: 1px solid rgba(127,127,127,0.3); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.camp-chapter.cur { border-color: #ffd54f; background: rgba(255,213,79,0.06); }
+.camp-chapter.done { opacity: 0.6; }
+.camp-chapter textarea { width: 100%; margin-top: 4px; }
+.camp-num { width: 22px; text-align: center; font-weight: 700; }
+@media (max-width: 700px) {
+  .camp { flex-direction: column; }
+  .camp-list { width: 100%; }
+}
+.camp input[type="text"], .camp input[type="number"], .camp textarea { font-family: inherit; font-size: 0.92rem; padding: 6px 8px; border-radius: 5px; box-sizing: border-box; }
+.camp textarea { resize: vertical; }
+.camp .section-hint { color: var(--text-secondary, #aab); }

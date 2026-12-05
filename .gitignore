@@ -100,3 +100,7 @@ backend/data/tmp/
 # Story Devices library (user data; factory devices are seeded from code) + its seed marker
 backend/data/story-devices.json
 backend/data/.story-devices-seed-rev
+
+# Long-term memory + campaigns (user data)
+backend/data/memory/
+backend/data/campaigns.json

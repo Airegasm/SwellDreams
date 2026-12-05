@@ -7,6 +7,7 @@ import { API_BASE, CONFIG, isInstructor } from '../config';
 import ConstantReminderModal from '../components/modals/ConstantReminderModal';
 import ChoiceBar from '../components/chat/ChoiceBar';
 import PumpSetupPanel from '../components/chat/PumpSetupPanel';
+import MemoryPanel from '../components/chat/MemoryPanel';
 import PromptInspector from '../components/chat/PromptInspector';
 import ChatMiniGame from '../components/minigames/ChatMiniGame';
 import { substituteVariables } from '../utils/variableSubstitution';
@@ -91,6 +92,10 @@ function Chat() {
   const [inputValue, setInputValue] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [showPumpSetup, setShowPumpSetup] = useState(false);
+  const [showMemory, setShowMemory] = useState(false);
+  useEffect(() => {
+    api.getReleaseButton?.().then(d => setSessionState(prev => ({ ...prev, releaseButton: d?.button || null }))).catch(() => {});
+  }, []); // eslint-disable-line
   const [inspectMsg, setInspectMsg] = useState(null); // 🔍 Prompt Inspector target
   // Current pick in the tree Select Member popup (defaults to the first eligible member).
   // Tree Player Input popup row values (seeded from each row's default when the form arrives).
@@ -1774,6 +1779,7 @@ function Chat() {
                     <button type="button" className="clear-menu-font-btn" onClick={increaseFontSize} disabled={chatFontSize >= 32} title="Increase font size">+</button>
                   </div>
                   <button className="clear-menu-item" onClick={() => { setShowPumpSetup(true); setShowClearMenu(false); }}>🎭 Scene & pump setup…</button>
+                  <button className="clear-menu-item" onClick={() => { setShowMemory(true); setShowClearMenu(false); }}>🧠 Memory…</button>
                   <div className="clear-menu-header">Clear</div>
                   <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'screen' }); setShowClearMenu(false); }}>Screen</button>
                   <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'context' }); setShowClearMenu(false); }}>Context</button>
@@ -1836,6 +1842,7 @@ function Chat() {
                     <button type="button" className="clear-menu-font-btn" onClick={increaseFontSize} disabled={chatFontSize >= 32} title="Increase font size">+</button>
                   </div>
                   <button className="clear-menu-item" onClick={() => { setShowPumpSetup(true); setShowClearMenu(false); }}>🎭 Scene & pump setup…</button>
+                  <button className="clear-menu-item" onClick={() => { setShowMemory(true); setShowClearMenu(false); }}>🧠 Memory…</button>
                   <div className="clear-menu-header">Clear</div>
                   <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'screen' }); setShowClearMenu(false); }}>
                     Screen
@@ -1969,6 +1976,12 @@ function Chat() {
                       </div>
                     ) : (
                       <div className={`message-content ${msg.streaming ? 'streaming' : ''}`}>
+                        {msg.reasoning && (
+                          <details className="msg-reasoning">
+                            <summary>💭 Thoughts</summary>
+                            <div className="msg-reasoning-body">{msg.reasoning}</div>
+                          </details>
+                        )}
                         {formatMessageContent(
                           substituteVariables(cleanContent, subContext),
                           activePersona?.displayName,
@@ -2054,7 +2067,19 @@ function Chat() {
         </div>
 
         {showPumpSetup && <PumpSetupPanel onClose={() => setShowPumpSetup(false)} />}
+        {showMemory && <MemoryPanel onClose={() => setShowMemory(false)} />}
         {inspectMsg && <PromptInspector message={inspectMsg} onClose={() => setInspectMsg(null)} />}
+
+        {/* Release Button — persistent until pressed (trigger action); pressing ends a locked pump + fires its event. */}
+        {sessionState?.releaseButton && (
+          <div className="release-bar">
+            {sessionState.releaseButton.hint && <span className="release-hint">{sessionState.releaseButton.hint}</span>}
+            <button type="button" className={`release-btn ${sessionState.releaseButton.lockPump ? 'locked' : ''}`}
+              onClick={() => api.pressReleaseButton().catch(() => {})}>
+              {sessionState.releaseButton.lockPump ? '🔒 ' : ''}{sessionState.releaseButton.label}
+            </button>
+          </div>
+        )}
 
         {/* Choice Bar — whatever the story is asking right now, docked above the input (was inline chat bubbles). */}
         <ChoiceBar
@@ -2158,6 +2183,7 @@ function Chat() {
                         <button type="button" className="clear-menu-font-btn" onClick={increaseFontSize} disabled={chatFontSize >= 32} title="Increase font size">+</button>
                       </div>
                       <button className="clear-menu-item" onClick={() => { setShowPumpSetup(true); setShowClearMenu(false); }}>🎭 Scene & pump setup…</button>
+                  <button className="clear-menu-item" onClick={() => { setShowMemory(true); setShowClearMenu(false); }}>🧠 Memory…</button>
                       <div className="clear-menu-header">Clear</div>
                       <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'screen' }); setShowClearMenu(false); }}>Screen</button>
                       <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'context' }); setShowClearMenu(false); }}>Context</button>

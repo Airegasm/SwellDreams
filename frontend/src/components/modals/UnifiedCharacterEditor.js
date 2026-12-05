@@ -1234,6 +1234,13 @@ Write only the scenario description itself, no explanations.`;
   // If the active tab disappears (e.g. Attributes/Staged Portraits hidden after switching to group /
   // individual mode), fall back to Main so the body isn't left blank.
   useEffect(() => { if (!tabs.some(t => t.id === activeTab)) setActiveTab('main'); }, [tabs, activeTab]);
+  // Phones: the tab strip scrolls sideways — keep the selected tab visible (only the strip scrolls).
+  useEffect(() => {
+    const el = document.querySelector('.character-modal-tabs .modal-tab.active');
+    const strip = el?.parentElement;
+    if (!el || !strip || strip.scrollWidth <= strip.clientWidth) return;
+    strip.scrollTo({ left: Math.max(0, el.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2), behavior: 'smooth' });
+  }, [activeTab]);
 
   if (!isOpen) return null;
   const member = members[selectedMemberIndex] || members[0];
@@ -1660,8 +1667,11 @@ Write only the scenario description itself, no explanations.`;
                   {/* Story Details — Card lore: Dictionary group selection + shared Library groups.
                       (Matches the release single-char Main tab; the Library tab holds only the entry editor.) */}
                   <div className="story-subsection">
-                    <label className="subsection-label">Story Details</label>
-                    <CardLoreSection activeStory={activeStory} updateStoryField={updateStoryField} />
+                    <label className="subsection-label">Lore</label>
+                    <p className="section-hint" style={{ margin: 0 }}>
+                      {(activeStory?.dictionaryGroupIds || []).length ? `${activeStory.dictionaryGroupIds.length} Dictionary group(s)` : 'All Dictionary groups'} · {(activeStory?.libraryGroupIds || []).length} shared group(s) · {ownEntries.length} card entr{ownEntries.length === 1 ? 'y' : 'ies'} —{' '}
+                      <button type="button" className="link-btn" onClick={() => setActiveTab('library')}>edit in the Library tab</button>
+                    </p>
                   </div>
 
                   {/* Auto Reply (shared JSX — also rendered on the instructor Main tab) */}
@@ -1953,6 +1963,15 @@ Write only the scenario description itself, no explanations.`;
               Auto-track scene state from the story
             </label>
             <p className="section-hint">After each character reply, a quick background check updates outfits (incl. nude), restraints, nozzle in/out, emotions and story devices when the reply clearly changes them — with a 📝 note in chat. Costs one short extra AI call per reply; replies themselves aren't slowed or changed. You can always override in ⚙ → Scene &amp; pump setup.</p>
+          </div>
+
+          {/* Long-term memory (per character + persona, or per campaign): on by default. */}
+          <div className="form-group">
+            <label className="inline-check">
+              <input type="checkbox" checked={activeStory?.memoryEnabled !== false} onChange={(e) => updateStoryField('memoryEnabled', e.target.checked)} />
+              Remember past sessions (long-term memory)
+            </label>
+            <p className="section-hint">The character remembers earlier sessions with this persona: a short recap of each one plus relevant past moments. See and edit it in chat → ⚙ → 🧠 Memory. Turn off for one-shot scenes that should always start blank.</p>
           </div>
 
           {/* Starting scene state — emotion / outfit / restraint per character (+ player outfit/restraint).
@@ -2379,6 +2398,36 @@ Write only the scenario description itself, no explanations.`;
               <Row title="Scene state & player profile" when="every reply" where="Main → Session Defaults · chat ⚙ · persona">
                 <span className="section-hint">Outfits, restraints, nozzle, pump setup, devices in use, and the player's body / names / limits.</span>
               </Row>
+              <Row title="Word swaps & removals (this card)" when="on every reply this card writes, after generation" where="here · global rules in Settings → Global → Token Switching">
+                <div className="dir-rules">
+                  {(formData.tokenSwitching || []).map((r, i) => (
+                    <div key={r.id || i} className="dir-rule">
+                      <input type="checkbox" checked={r.enabled !== false} onChange={(e) => set({ tokenSwitching: formData.tokenSwitching.map((x, j) => j === i ? { ...x, enabled: e.target.checked } : x) })} title="On" />
+                      <input type="text" value={r.trigger || ''} placeholder="word(s)" onChange={(e) => set({ tokenSwitching: formData.tokenSwitching.map((x, j) => j === i ? { ...x, trigger: e.target.value } : x) })} />
+                      <span>→</span>
+                      <input type="text" value={r.replacements || ''} placeholder="swap for (a, b, c)" onChange={(e) => set({ tokenSwitching: formData.tokenSwitching.map((x, j) => j === i ? { ...x, replacements: e.target.value } : x) })} />
+                      <select value={r.scope || 'all'} onChange={(e) => set({ tokenSwitching: formData.tokenSwitching.map((x, j) => j === i ? { ...x, scope: e.target.value } : x) })}>
+                        <option value="all">everywhere</option><option value="narration">narration</option><option value="dialogue">dialogue</option>
+                      </select>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => set({ tokenSwitching: formData.tokenSwitching.filter((x, j) => j !== i) })}>−</button>
+                    </div>
+                  ))}
+                  {(formData.tokenRemovals || []).map((r, i) => (
+                    <div key={r.id || i} className="dir-rule">
+                      <input type="checkbox" checked={r.enabled !== false} onChange={(e) => set({ tokenRemovals: formData.tokenRemovals.map((x, j) => j === i ? { ...x, enabled: e.target.checked } : x) })} title="On" />
+                      <input type="text" value={r.triggers || ''} placeholder="remove word(s)" onChange={(e) => set({ tokenRemovals: formData.tokenRemovals.map((x, j) => j === i ? { ...x, triggers: e.target.value } : x) })} />
+                      <select value={r.mode || 'sentence'} onChange={(e) => set({ tokenRemovals: formData.tokenRemovals.map((x, j) => j === i ? { ...x, mode: e.target.value } : x) })}>
+                        <option value="sentence">whole sentence</option><option value="phrase">just the phrase</option>
+                      </select>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => set({ tokenRemovals: formData.tokenRemovals.filter((x, j) => j !== i) })}>−</button>
+                    </div>
+                  ))}
+                  <div className="dir-rule">
+                    <button type="button" className="btn btn-sm btn-secondary" onClick={() => set({ tokenSwitching: [...(formData.tokenSwitching || []), { id: `ts-${Date.now()}`, trigger: '', replacements: '', enabled: true, forms: true }] })}>+ Swap</button>
+                    <button type="button" className="btn btn-sm btn-secondary" onClick={() => set({ tokenRemovals: [...(formData.tokenRemovals || []), { id: `tr-${Date.now()}`, triggers: '', mode: 'sentence', enabled: true }] })}>+ Removal</button>
+                  </div>
+                </div>
+              </Row>
             </div>
           );
         })()}
@@ -2507,7 +2556,12 @@ Write only the scenario description itself, no explanations.`;
                       <button type="button" className="btn btn-primary btn-sm" onClick={handleAddReminder}>+ Add Entry</button>
                     </div>
                   </div>
-                  <p className="section-hint">Character-specific Library entries. Blank keywords = always-on; add keywords to make an entry keyword-triggered.</p>
+                  <p className="section-hint">Everything this card knows, in one place: its own entries below, plus the global Dictionary groups and shared Library groups it pulls in. Blank keywords = always-on; add keywords to make an entry keyword-triggered.</p>
+                  <details className="lore-sources" open={(activeStory?.dictionaryGroupIds || []).length > 0 || (activeStory?.libraryGroupIds || []).length > 0}>
+                    <summary>📖 Dictionary &amp; shared groups this card uses</summary>
+                    <CardLoreSection activeStory={activeStory} updateStoryField={updateStoryField} />
+                  </details>
+                  <div className="subsection-label" style={{ marginTop: 10 }}>This card's own entries</div>
 
                   {/* V2/V3 Import Notice */}
                   {formData.extensions?.v2v3Import && ownEntries.length > 0 && (

@@ -96,6 +96,12 @@ function parseParagraph(para, speakerNames) {
  */
 export function formatMessageContent(text, playerName, characterName, multiCharNames = []) {
   if (!text) return [text];
+  // Reasoning models: never show raw <think> blocks (closed, or still streaming) in the bubble —
+  // the captured thinking is shown in the collapsible 💭 above the reply instead.
+  if (/<\/?think/i.test(text)) {
+    text = String(text).replace(/<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '').replace(/^[\s\S]*?<\/think(?:ing)?>/i, '').trim();
+    if (!text) return ['💭 thinking…'];
+  }
 
   // Build speaker name list with types
   const speakerNames = [];

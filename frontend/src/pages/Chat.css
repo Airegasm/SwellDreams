@@ -4548,3 +4548,30 @@
 .pump-setup-nozzle.out { border-color: #c96; color: #e0a070; }
 .pump-setup-devices { margin-bottom: 8px; }
 .pump-setup-dev { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.82rem; padding: 4px 0; }
+
+/* 🧠 Memory panel */
+.mem-panel { max-width: 560px; }
+.mem-h { font-weight: 700; margin: 10px 0 4px; font-size: 0.9rem; }
+.mem-ch { border: 1px solid rgba(127,127,127,0.3); border-radius: 6px; padding: 6px; margin-bottom: 6px; }
+.mem-ch.pinned { border-color: #ffd54f; }
+.mem-ch-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; opacity: 0.85; margin-bottom: 4px; }
+.mem-ch textarea { width: 100%; font-size: 0.85rem; }
+.mem-btn { min-height: 0 !important; background: none; border: none; cursor: pointer; font-size: 0.9rem; padding: 0 4px; color: inherit; }
+.mem-row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.mem-row input { flex: 1; min-width: 120px; }
+.mem-entries { max-height: 220px; overflow-y: auto; }
+.mem-entry { display: flex; justify-content: space-between; gap: 6px; font-size: 0.82rem; padding: 4px 0; border-bottom: 1px solid rgba(127,127,127,0.15); }
+.mem-entry em { opacity: 0.7; font-style: normal; font-weight: 600; }
+
+/* Release Button (trigger action) — docked above the input */
+.release-bar { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 10px; flex-wrap: wrap; }
+.release-hint { font-size: 0.85rem; opacity: 0.85; font-style: italic; }
+.release-btn { min-height: 0 !important; padding: 8px 22px; border-radius: 22px; font-weight: 700; font-size: 1rem; cursor: pointer;
+  background: #c62828; color: #fff; border: 2px solid #ff8a80; box-shadow: 0 0 12px rgba(255,82,82,0.45); }
+.release-btn.locked { animation: release-pulse 1.6s ease-in-out infinite; }
+@keyframes release-pulse { 0%,100% { box-shadow: 0 0 6px rgba(255,82,82,0.35); } 50% { box-shadow: 0 0 18px rgba(255,82,82,0.85); } }
+
+/* 💭 reasoning (thinking models) — collapsed above the reply */
+.msg-reasoning { margin: 0 0 6px; font-size: 0.82rem; opacity: 0.8; }
+.msg-reasoning summary { cursor: pointer; user-select: none; font-style: italic; }
+.msg-reasoning-body { white-space: pre-wrap; margin-top: 4px; padding: 6px 8px; border-left: 2px solid rgba(127,127,127,0.5); background: rgba(127,127,127,0.08); border-radius: 4px; max-height: 300px; overflow-y: auto; }

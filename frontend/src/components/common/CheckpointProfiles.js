@@ -276,6 +276,13 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
       </div>
 
       {(story?.checkpointsEnabled !== false) && (<>
+      {section === 'scene' && cpProfiles.length <= 1 ? (
+        // One profile (the usual case): no profile machinery — just a way to add an alternate setup.
+        <div className="checkpoint-profile-bar">
+          <span className="section-hint" style={{ flex: 1 }}>One scene setup. Need an alternate (loaded by a pre-req choice or welcome)?</span>
+          <button type="button" className="btn btn-sm btn-secondary" onClick={addProfile}>+ Alternate setup</button>
+        </div>
+      ) : (<>
       <h4 style={{ margin: '4px 0' }}>{section === 'scene' ? 'Scene profile' : 'Checkpoint Profiles (1–100%)'}</h4>
       <p className="section-hint" style={{ marginTop: 0 }}>{section === 'scene'
         ? 'Most stories have one. Extra profiles are alternate setups a pre-req choice or welcome can load; the Default applies otherwise.'
@@ -292,6 +299,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
         <button type="button" className="btn btn-sm btn-secondary" onClick={setDefaultProfile} disabled={selId === story?.defaultCheckpointProfileId}>Set Default</button>
         <button type="button" className="btn btn-sm btn-danger" onClick={deleteProfile} disabled={cpProfiles.length <= 1}>Delete</button>
       </div>
+      </>)}
 
       {/* Apply a shipped preset (generic capacity pacing) as a new editable profile — one-click fix for
           cards with no checkpoints, so the description stays bound to the gauge. */}

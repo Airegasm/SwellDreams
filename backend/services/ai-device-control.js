@@ -442,6 +442,12 @@ async function executeDeviceCommands(commands, devices, deviceService, options =
   }
 
   for (const cmd of dedupedCommands) {
+    // Release Button pump lock: the pump stays on until the player presses the button — AI offs are ignored.
+    if (cmd.device === 'pump' && cmd.action === 'off' && sessionState?.pumpLocked) {
+      log.info('[PumpLock] ignoring AI [pump off] — the pump is locked on until the Release Button is pressed');
+      results.push({ device: cmd.device, action: cmd.action, skipped: 'pump locked' });
+      continue;
+    }
     const device = findDeviceByType(devices, cmd.device);
 
     if (!device && cmd.device === 'pump' && simulatedPumpHandler) {

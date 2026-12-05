@@ -60,7 +60,7 @@ export const ACTION_CATEGORIES = [
   { key: 'pump', label: '🎈 Pumps & devices', types: ['pump_on', 'char_inflate_start', 'char_inflate_stop', 'custom_device', 'set_pump_mode', 'device_on', 'device_off', 'start_cycle', 'stop_cycle', 'pulse_pump', 'player_pump_ready', 'char_pump_ready', 'groupmem_pump_ready', 'char_pumps_follow_story', 'toggle_device_control'] },
   { key: 'cap', label: '📈 Capacity & limits', types: ['set_player_capacity', 'char_capacity', 'set_player_burst', 'set_char_burst', 'toggle_pumpable', 'set_pre_req'] },
   { key: 'who', label: '🎭 Characters & scene', types: ['set_scene_state', 'set_gauge_visible', 'set_response_context', 'set_attribute', 'set_persona_attribute', 'nudge_attribute', 'nudge_persona_attribute', 'set_char_inflate_desire', 'set_char_pop_desire', 'set_char_desire_inflate_others', 'set_char_desire_pop_others', 'set_persona_inflate_desire', 'set_persona_pop_desire', 'set_persona_inflate_others', 'set_persona_pop_others'] },
-  { key: 'story', label: '📖 Story & switches', types: ['story_pump', 'fire_event', 'use_story_device', 'remove_story_device', 'set_beat_set', 'set_range_set', 'set_instructor_profile', 'set_skin', 'toggle_auto_reply', 'toggle_library_entry', 'toggle_dictionary', 'toggle_button'] },
+  { key: 'story', label: '📖 Story & switches', types: ['release_button', 'story_pump', 'fire_event', 'use_story_device', 'remove_story_device', 'set_beat_set', 'set_range_set', 'set_instructor_profile', 'set_skin', 'toggle_auto_reply', 'toggle_library_entry', 'toggle_dictionary', 'toggle_button'] },
   { key: 'var', label: '🔢 Variables', types: ['flow_var', 'random_number'] },
   { key: 'media', label: '🖼 Media', types: ['show_image', 'play_video', 'play_audio'] },
   { key: 'wait', label: '⏸ Wait & branch', types: ['delay', 'await_input', 'await_pump', 'capacity_inrange'] },
@@ -79,8 +79,8 @@ function getTriggerTypes(isPumpable, isManualPump) {
   ];
 
   if (isPumpable) {
-    types.push({ value: 'char_inflate_start', label: 'Char Pump ON' });
-    types.push({ value: 'char_inflate_stop', label: 'Char Pump OFF' });
+    types.push({ value: 'char_inflate_start', label: 'Char Pump ON/OFF' });
+    types.push({ value: 'char_inflate_stop', label: 'Char Pump OFF', hidden: true });
   }
 
   types.push(
@@ -93,10 +93,11 @@ function getTriggerTypes(isPumpable, isManualPump) {
     { value: 'set_response_context', label: 'Set Response Context' },
     { value: 'set_scene_state', label: 'Set Scene State (emotion/outfit/restraint)' },
     { value: 'set_gauge_visible', label: 'Readable Gauge in Scene (ON/OFF)' },
+    { value: 'release_button', label: 'Release Button (pump runs until the player presses it)' },
     { value: 'story_pump', label: 'Story Pump (disable / enable in the story)' },
     { value: 'fire_event', label: '⚡ Fire Event' },
-    { value: 'use_story_device', label: '🧰 Use Story Device' },
-    { value: 'remove_story_device', label: '🧰 Remove Story Device' },
+    { value: 'use_story_device', label: '🧰 Story Device (put on / take off)' },
+    { value: 'remove_story_device', label: '🧰 Remove Story Device', hidden: true },
     { value: 'set_beat_set', label: 'Set Beat Set' },
     { value: 'set_player_capacity', label: 'Set Player Capacity' },
     { value: 'set_pre_req', label: 'Inflation Pre-Req (Met/Unmet)' },
@@ -113,9 +114,9 @@ function getTriggerTypes(isPumpable, isManualPump) {
     { value: 'set_pump_mode', label: 'Modify Pump Mode/Timer' },
     { value: 'toggle_auto_reply', label: 'Toggle Char Auto-Response' },
     { value: 'char_pumps_follow_story', label: 'Char Pumps Follow Story (ON/OFF)' },
-    { value: 'player_pump_ready', label: 'Player PumpReady' },
-    { value: 'char_pump_ready', label: 'Char PumpReady' },
-    { value: 'groupmem_pump_ready', label: 'GroupMem PumpReady' },
+    { value: 'player_pump_ready', label: 'PumpReady (player / char / group member)' },
+    { value: 'char_pump_ready', label: 'Char PumpReady', hidden: true },
+    { value: 'groupmem_pump_ready', label: 'GroupMem PumpReady', hidden: true },
   );
 
   // Always listed — it's how a non-pumpable character (or group member) becomes an inflation target.
@@ -159,10 +160,10 @@ function getTriggerTypes(isPumpable, isManualPump) {
     { value: 'play_video', label: 'Play Video' },
     { value: 'play_audio', label: 'Play Audio' },
     { value: 'random_number', label: 'Random Number → Variable' },
-    { value: 'device_on', label: 'Turn Device On' },
-    { value: 'device_off', label: 'Turn Device Off' },
-    { value: 'start_cycle', label: 'Start Device Cycle' },
-    { value: 'stop_cycle', label: 'Stop Device Cycle' },
+    { value: 'device_on', label: 'Device On/Off' },
+    { value: 'device_off', label: 'Turn Device Off', hidden: true },
+    { value: 'start_cycle', label: 'Device Cycle (start / stop)' },
+    { value: 'stop_cycle', label: 'Stop Device Cycle', hidden: true },
     { value: 'pulse_pump', label: 'Pulse Pump' },
     { value: 'toggle_button', label: 'Toggle Button (enable/disable)' },
     { value: 'delay', label: 'Delay (seconds)' },
@@ -377,8 +378,25 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
       </>
     );
   };
+  // Two-way / three-way pairs: one picker entry, an in-row select flips the type (params kept).
+  const PAIRS = [
+    { types: ['char_inflate_start', 'char_inflate_stop'], labels: ['ON', 'OFF'] },
+    { types: ['use_story_device', 'remove_story_device'], labels: ['Put on', 'Take off'] },
+    { types: ['player_pump_ready', 'char_pump_ready', 'groupmem_pump_ready'], labels: ['Player', 'Char', 'Group member'] },
+    { types: ['device_on', 'device_off'], labels: ['On', 'Off'] },
+    { types: ['start_cycle', 'stop_cycle'], labels: ['Start', 'Stop'] },
+  ];
+  const renderPairSelect = () => {
+    const pair = PAIRS.find(p => p.types.includes(trigger.type));
+    if (!pair) return null;
+    return (
+      <select value={trigger.type} onChange={(e) => update('type', e.target.value)} style={{ width: 'auto', flexShrink: 0 }}>
+        {pair.types.map((t, i) => <option key={t} value={t}>{pair.labels[i]}</option>)}
+      </select>
+    );
+  };
   const renderParams = () => {
-    const fam = renderFamilySelectors();
+    const fam = renderFamilySelectors() || renderPairSelect();
     if (fam) return <>{fam}{renderParamsInner()}</>;
     return renderParamsInner();
   };
@@ -937,6 +955,32 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
         );
       }
 
+      case 'release_button':
+        return (
+          <>
+            <select value={trigger.remove ? 'remove' : (trigger.lockPump === false ? 'plain' : 'lock')} style={{ width: '150px' }}
+              onChange={(e) => { const v = e.target.value; onChange({ ...trigger, remove: v === 'remove', lockPump: v === 'lock' }); }}
+              title="Lock pump ON: starts the pump and keeps it running (AI offs ignored, nobody mentions stopping) until the player presses the button. Button only: a persistent button that fires its event. Remove: take the button away.">
+              <option value="lock">Pump on, locked</option>
+              <option value="plain">Button only</option>
+              <option value="remove">Remove button</option>
+            </select>
+            {!trigger.remove && (<>
+              <input type="text" value={trigger.label ?? ''} onChange={(e) => update('label', e.target.value)} placeholder="button (e.g. I'm full!)" style={{ width: '130px' }} />
+              {trigger.lockPump === false && (
+                <label className="inline-check" title="Pressing also turns the pump off (e.g. a safeword button)">
+                  <input type="checkbox" checked={!!trigger.stopPump} onChange={(e) => update('stopPump', e.target.checked)} /> press stops pump
+                </label>
+              )}
+              <input type="text" value={trigger.hint ?? ''} onChange={(e) => update('hint', e.target.value)} placeholder="flash text (e.g. Press when full)" style={{ flex: 1, minWidth: '130px' }}
+                title="Shown for a few seconds when the button appears, and next to it" />
+              <input type="text" value={trigger.eventId || ''} onChange={(e) => update('eventId', e.target.value)} placeholder="on press: event name (optional)" style={{ flex: 1, minWidth: '130px' }}
+                title="Saved Event (Beats & Events tab) to fire when pressed" />
+              <input type="text" value={trigger.note || ''} onChange={(e) => update('note', e.target.value)} placeholder="on press: what happens next (optional)" style={{ flex: 1, minWidth: '140px' }}
+                title="Story direction for the next reply after the press" />
+            </>)}
+          </>
+        );
       case 'story_pump':
         return (
           <>

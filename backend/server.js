@@ -18,6 +18,7 @@ const llmService = require('./services/llm-service');
 const { DeviceService, killAllPythonProcesses, activeProcesses } = require('./services/device-service');
 const EventEngine = require('./services/event-engine');
 const reminderEngine = require('./services/reminder-engine');
+const { MemoryStore } = require('./services/memory-store');
 const characterConverter = require('./services/character-converter');
 const characterExporter = require('./services/character-exporter');
 const goveeService = require('./services/govee-service');
@@ -1154,7 +1155,8 @@ const DATA_FILES = {
   // BIND to a device/outlet. Additive layer — binding pushes calibrationTime/isPrimaryPump onto the
   // bound device so the device-keyed capacity engine is untouched.
   pumps: path.join(DATA_DIR, 'pumps.json'),
-  storyDevices: path.join(DATA_DIR, 'story-devices.json') // shared Story Devices library (props, not pumps)
+  storyDevices: path.join(DATA_DIR, 'story-devices.json'), // shared Story Devices library (props, not pumps)
+  campaigns: path.join(DATA_DIR, 'campaigns.json')          // Campaigns: characters grouped into one continuing story
 };
 
 // Helper to get calibration/label key for a device (ip or ip:childId)
@@ -1386,6 +1388,75 @@ ON = their inflation clearly starts or keeps going now. OFF = it clearly stops. 
   }
 }
 
+// ============================================
+// Player pump actions: when the PLAYER writes that they switch a pump on/off — their own or a
+// character's — the matching pump follows and the character reacts to it. Cheap cue prefilter,
+// then a narrow classification (same approach as followStoryCharPumps). The player's own pump is
+// the real one (simulated when none is configured) and is only switched ON when AI device control
+// is allowed. Off switch: globalCharacterControls.detectPlayerPumpActions = false.
+// ============================================
+const PLAYER_PUMP_CUE = /\b(pump\w*|compressor|valve|switch\w*|dial|knob|button|nozzle|hose|tube|inflat\w*|air)\b/i;
+async function detectPlayerPumpActions(character, text, settings) {
+  try {
+    if (!character || !text || settings?.globalCharacterControls?.detectPlayerPumpActions === false) return;
+    if (!PLAYER_PUMP_CUE.test(text) || sessionState.storyPumpDisabled) return;
+    const playerName = sessionState.playerName || 'the player';
+    const members = character.multiChar?.enabled ? (character.multiChar.characters || []) : [];
+    const targets = [{ key: 'player', name: playerName, on: !!(sessionState.playerIsInflating || sessionState.simulatedPumpOn) }];
+    const basePumpable = character.isPumpable || (character.multiChar?.enabled && members[0]?.isPumpable);
+    if (basePumpable) targets.push({ key: 'base', id: '', name: character.multiChar?.enabled ? (members[0]?.name || character.name) : character.name, on: !!charInflationTimer });
+    for (const m of members.slice(1)) if (m?.isPumpable && m.name) targets.push({ key: m.id, id: m.id, name: m.name, on: memberInflationTimers.has(m.id) });
+    await waitForLlmIdle();
+    const prompt = `This is what ${playerName} (the player) just wrote in a roleplay:
+"""${String(text).slice(-1500)}"""
+
+It is written from ${playerName}'s point of view: "I", "me", "my" = ${playerName}, so "my pump" is ${playerName}'s own pump.
+
+Does ${playerName} THEMSELF switch a pump (or the air/liquid flow) ON or OFF in this message, and for whose body? Only count actions ${playerName} actually does now — not wishes, questions, requests to someone else, or things that happened earlier.
+
+PEOPLE (current pump state):
+${targets.map(t => `- ${t.name}${t.key === 'player' ? ' (the player)' : ''} (currently ${t.on ? 'ON' : 'OFF'})`).join('\n')}
+
+Answer with one line per person, nothing else, exactly:
+${targets.map(t => `${t.name}: ON | OFF | SAME`).join('\n')}
+SAME = not switched by ${playerName} in this message (the default).
+Examples: "I turn my pump on" / "I flip the switch on my pump back on" / "I start the pump again" → ${playerName}: ON. "I shut my pump off" → ${playerName}: OFF. "Can you turn it off?" / "I want it on" → SAME. "I switch on [someone]'s pump" → that person: ON.`;
+    const res = await llmService.generate({ prompt, settings: { ...settings.llm, maxTokens: 12 * targets.length + 24, temperature: 0.1, stopSequences: [], streaming: false } });
+    const out = String(res?.text || '');
+    console.log(`[PlayerPump] classifier: ${out.replace(/\s+/g, ' ').slice(0, 160)}`);
+    const calTime = getCharacterCalibrationTime(character);
+    const notes = [];
+    for (const t of targets) {
+      const first = String(t.name).split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = out.match(new RegExp(`${first}[^:\\n]*:\\s*\\**\\s*(ON|OFF|SAME)`, 'i'));
+      const v = m ? m[1].toUpperCase() : 'SAME';
+      // An explicit player OFF always goes through (a short timed AI run isn't tracked as 'on').
+      if (v === 'SAME' || (v === 'ON' && t.on) || (v === 'OFF' && !t.on && t.key !== 'player')) continue;
+      if (t.key === 'player') {
+        if (v === 'OFF' && sessionState.pumpLocked) {
+          console.log(`[PlayerPump] ${playerName} tried to switch off a LOCKED pump — kept running`);
+          notes.push(`${playerName} tried to switch their pump off, but it is locked on — it keeps running. Only the ${sessionState.releaseButton?.label || 'release'} button ends it.`);
+          continue;
+        }
+        if (v === 'ON' && settings?.globalCharacterControls?.allowLlmDeviceControl === false) continue;
+        console.log(`[PlayerPump] ${playerName} switched their own pump ${v}`);
+        await executeTrigger({ type: v === 'ON' ? 'pump_on' : 'pump_off' }, 'player-action', character, settings);
+        if (v === 'ON') sessionState.playerIsInflating = true;
+        notes.push(v === 'ON' ? `${playerName} just switched their own pump on — it is running now. React to that.` : `${playerName} just switched their pump off — it has stopped. React to that.`);
+      } else {
+        if (v === 'ON' && !calTime) continue;
+        console.log(`[PlayerPump] ${playerName} switched ${t.name}'s pump ${v}`);
+        if (v === 'ON') { if (!t.id) startCharacterInflation(calTime, character.charBurstPercent || 100); else startMemberInflation(t.id, t.name, calTime, character.charBurstPercent || 100); }
+        else { if (!t.id) stopCharacterInflation(); else stopMemberInflation(t.id); }
+        notes.push(v === 'ON' ? `${playerName} just switched ${t.name}'s pump on — ${t.name} is being inflated now and reacts in character.` : `${playerName} just switched ${t.name}'s pump off — it has stopped; ${t.name} reacts in character.`);
+      }
+    }
+    if (notes.length) addSteer(notes.join(' '), 1, 'player-pump-action');
+  } catch (e) {
+    console.warn('[PlayerPump] detection failed:', e?.message || e);
+  }
+}
+
 // Hardcoded default inflation method: models otherwise improvise (mouth, navel, magic, "air
 // tablets"…). Anything the card/scenario/chat states explicitly wins.
 const INFLATION_METHOD_DEFAULT = 'Inflation method (default): unless the card, scenario, or chat clearly says otherwise, inflation is ALWAYS done anally — the air or liquid enters through a nozzle or tube in the anus and fills the belly from inside. Do not invent other entry points or methods unless they are stated. The nozzle or tube must be shown being inserted BEFORE any inflation is described — never describe filling, swelling or pressure before it is in place.\n';
@@ -1524,11 +1595,17 @@ function runSimulatedPump(action, seconds, reason) {
   if (simPumpTimer) return; // already ticking — the new end time simply extends the run
   simPumpTimer = setInterval(() => {
     try {
-      if (Date.now() >= simPumpUntil) { stopSimulatedPump(); console.log('[SimPump] OFF (duration reached)'); return; }
+      if (Date.now() >= simPumpUntil) {
+        if (sessionState.pumpLocked) simPumpUntil = Date.now() + 5000; // Release Button lock: runs until pressed
+        else { stopSimulatedPump(); console.log('[SimPump] OFF (duration reached)'); return; }
+      }
       if (typeof isGaugeFrozen === 'function' && isGaugeFrozen()) return;
       const st = loadData(DATA_FILES.settings) || {};
       const allowOver = !!st.globalCharacterControls?.allowOverInflation;
-      if (!allowOver && (sessionState.capacity || 0) >= 100) { stopSimulatedPump(); return; }
+      if (!allowOver && (sessionState.capacity || 0) >= 100) {
+        stopSimulatedPump();
+        return;
+      }
       const pump = getPrimaryPumpDevice(loadData(DATA_FILES.devices) || []);
       const cal = Number(pump?.calibrationTime) > 0 ? Number(pump.calibrationTime) : 60;
       const mult = Number(st.globalCharacterControls?.autoCapacityMultiplier) || Number(sessionState.capacityModifier) || 1;
@@ -5106,6 +5183,33 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
+      case 'release_button': {
+        // Release Button: a persistent button in chat. Optionally starts the pump LOCKED ON (AI offs
+        // ignored, nobody may mention stopping) until the player presses it; pressing turns the pump
+        // off and fires the chosen Event / note. remove:true takes the button away.
+        if (trigger.remove) { clearReleaseButton(); break; }
+        const rb = {
+          label: String(substituteAllVariables(String(trigger.label || 'Release'), { isPromptText: true })).slice(0, 40) || 'Release',
+          hint: String(substituteAllVariables(String(trigger.hint ?? 'Press the button when you are full'), { isPromptText: true })),
+          eventId: String(trigger.eventId || '').trim(),
+          note: String(trigger.note || '').trim(),
+          lockPump: trigger.lockPump !== false,
+          stopPump: trigger.lockPump !== false || !!trigger.stopPump,
+          since: Date.now(),
+        };
+        sessionState.releaseButton = rb;
+        if (rb.lockPump) {
+          sessionState.pumpLocked = true;
+          await executeTrigger({ type: 'pump_on' }, `${source}/release-button`, character, settings);
+          sessionState.playerIsInflating = true;
+          addSteer(`The pump is switched on and left running. It stays on — nobody turns it off or talks about stopping it. Only ${sessionState.playerName || 'the player'} can end it, by pressing the ${rb.label} button.`, 1, 'release-button-start');
+        }
+        broadcast('release_button', { button: rb });
+        if (rb.hint) broadcast('trigger_toast', { text: rb.hint, preset: 'alert', duration: 4000 });
+        console.log(`[Trigger/${source}] release_button "${rb.label}"${rb.lockPump ? ' (pump locked on)' : ''}`);
+        break;
+      }
+
       case 'story_pump': {
         // Narrative pump switch: OFF = the pump is out of the story for the rest of the session (broken,
         // taken away…) — nobody operates it, it never runs in the prose, no pump-tag instructions.
@@ -5941,6 +6045,11 @@ function applyCharStartingCapacities(character, story) {
   sessionState.gaugeVisible = !!story?.gaugeVisible;
   // Story-direction steers, in-use story devices, beat once-memory and the active beat set start fresh.
   reminderEngine.resetTimed();
+  sessionState.releaseButton = null; sessionState.pumpLocked = false;
+  // New memory session (chapters written for the previous one stay); campaign continuity applied by the reset route.
+  sessionState.memoryIndexed = new Set();
+  sessionState.memoryBlock = '';
+  try { const mk = memoryKey(); sessionState.memorySession = mk ? memoryStore.nextSession(mk.a, mk.b) : null; } catch (e) { sessionState.memorySession = null; }
   if (typeof stopSimulatedPump === 'function' && simPumpTimer) stopSimulatedPump();
   sessionState.timedState = [];
   sessionState.storyPumpDisabled = null;
@@ -6102,7 +6211,7 @@ function buildSceneStateBlock(character, playerName) {
     describe(character.name, 'base', character.isPumpable ? charMaxVolumeOf(t0) : 0, charCapacityOf(t0));
   }
   const steer = buildSteerBlock(character);
-  const about = buildPersonaProfileBlock(playerName, character);
+  const about = buildPersonaProfileBlock(playerName, character) + (sessionState.memoryBlock || '');
   if (!lines.length) return about + steer;
   return about + `\n=== SCENE STATE (current — stay consistent with this) ===\n${lines.join('\n')}\n=== END SCENE STATE ===\n` + steer;
 }
@@ -6288,6 +6397,29 @@ async function applyDirectionChoices(event, opts, pickerName, ctx = {}) {
   }
 }
 function applyDirectionChoice(event, opt) { return applyDirectionChoices(event, [opt], ''); }
+function clearReleaseButton() {
+  sessionState.releaseButton = null;
+  sessionState.pumpLocked = false;
+  broadcast('release_button', { button: null });
+}
+async function pressReleaseButton(reason) {
+  const rb = sessionState.releaseButton;
+  if (!rb) return false;
+  if (reason === 'limit') addSteer(`The pump has hit its limit and shuts off by itself — ${sessionState.playerName || 'the player'} is as full as they can get.`, 1, 'release-button-limit');
+  const st = loadData(DATA_FILES.settings) || {};
+  const { card } = loadActiveCardAndStory();
+  const wasLocked = !!sessionState.pumpLocked;
+  clearReleaseButton();
+  if (wasLocked || rb.stopPump) {
+    await executeTrigger({ type: 'pump_off' }, 'release-button', card, st);
+    if (reason !== 'limit') addSteer(`${sessionState.playerName || 'The player'} pressed the ${rb.label} button — the pump stops now.${rb.note ? ` ${substituteAllVariables(rb.note, { isPromptText: true })}` : ''}`, 1, 'release-button-press');
+    else if (rb.note) addSteer(substituteAllVariables(rb.note, { isPromptText: true }), 1, 'release-button-press');
+  } else if (rb.note) addSteer(substituteAllVariables(rb.note, { isPromptText: true }), 1, 'release-button-press');
+  if (rb.eventId && card) await fireEvent(rb.eventId, card, st, 'release-button');
+  console.log(`[ReleaseButton] pressed "${rb.label}"`);
+  return true;
+}
+
 async function fireEvent(eventOrId, character, settings, source = 'event', depth = 0) {
   if (depth > 8) { console.warn(`[Events] chain too deep at '${eventOrId}' — stopping (loop?)`); return; }
   const ch = character || loadActiveCardAndStory().card;
@@ -6606,6 +6738,151 @@ setInterval(async () => {
 }, 2000);
 
 // ============================================
+// Long-term memory + Campaigns
+// ============================================
+// Memory lives per campaign (when the active character belongs to the active campaign) or per
+// character, always per persona. Past messages are indexed live; a chapter recap is written when a
+// session ends (New Session); each reply recalls a few relevant past moments + the latest chapters.
+const memoryStore = new MemoryStore(path.join(DATA_DIR, 'memory'));
+memoryStore.setEmbedder(async (texts) => {
+  const st = loadData(DATA_FILES.settings) || {};
+  const url = String(st.memory?.embedUrl || '').trim();
+  if (!url) return null;
+  const endpoint = /\/embeddings\/?$/.test(url) ? url : url.replace(/\/?$/, '/v1/embeddings');
+  const r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ input: texts, model: st.memory?.embedModel || 'embedding' }), signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(`embeddings HTTP ${r.status}`);
+  const d = await r.json();
+  return (d?.data || []).map(x => x.embedding);
+});
+
+function loadCampaigns() { return loadData(DATA_FILES.campaigns) || []; }
+function saveCampaigns(list) { saveData(DATA_FILES.campaigns, list); }
+// The campaign in play: the active campaign, if the active character belongs to it.
+function activeCampaignFor(st) {
+  const s = st || loadData(DATA_FILES.settings) || {};
+  if (!s.activeCampaignId) return null;
+  const c = loadCampaigns().find(x => x.id === s.activeCampaignId);
+  return c && (c.characterIds || []).includes(s.activeCharacterId) ? c : null;
+}
+// Memory key { a, b }: campaign-<id> or the character id, + the persona id.
+function memoryKey(st) {
+  const s = st || loadData(DATA_FILES.settings) || {};
+  if (!s.activeCharacterId) return null;
+  const camp = activeCampaignFor(s);
+  return { a: camp ? `campaign-${camp.id}` : s.activeCharacterId, b: s.activePersonaId || 'none', campaign: camp };
+}
+function memoryEnabledFor(card) {
+  const story = card?.stories?.find(x => x.id === card.activeStoryId) || card?.stories?.[0];
+  return story?.memoryEnabled !== false;
+}
+// Text worth remembering: no device tags, no capacity numbers (state is tracked live, never recalled).
+function memoryClean(text) {
+  return String(text || '').replace(/\[[^\]\n]*\]/g, '').replace(/\b\d{1,3}\s?%/g, '').replace(/\*\*/g, '*').replace(/\s+\n/g, '\n').trim();
+}
+
+// Live indexer: new chat messages → memory entries (every 4s; dedupes by message id).
+let _memIndexBusy = false;
+setInterval(async () => {
+  if (_memIndexBusy) return;
+  _memIndexBusy = true;
+  try {
+    const st = loadData(DATA_FILES.settings) || {};
+    const key = memoryKey(st);
+    if (!key) return;
+    const card = loadActiveCardAndStory().card;
+    if (!card || !memoryEnabledFor(card)) return;
+    if (!sessionState.memorySession) sessionState.memorySession = memoryStore.load(key.a, key.b).sessions || memoryStore.nextSession(key.a, key.b);
+    const indexed = sessionState.memoryIndexed || (sessionState.memoryIndexed = new Set());
+    const items = [];
+    for (const m of (sessionState.chatHistory || [])) {
+      if (!m || indexed.has(m.id) || m.streaming || m.sender === 'system' || m.excludeFromContext) continue;
+      if (Date.now() - (m.timestamp || 0) < 3000) continue; // let edits/streams settle
+      const text = memoryClean(m.content);
+      indexed.add(m.id);
+      if (text.length < 12) continue;
+      items.push({ msgId: m.id, speaker: m.sender === 'player' ? (sessionState.playerName || 'Player') : (m.characterName || card.name), text, ts: m.timestamp });
+    }
+    if (items.length) memoryStore.addEntries(key.a, key.b, sessionState.memorySession, items);
+  } catch (e) { console.error('[Memory] index failed:', e?.message || e); }
+  finally { _memIndexBusy = false; }
+}, 4000);
+
+// Recall for the coming reply (called from runReplyScopes): latest chapters (+ pinned) and a few
+// moments relevant to the last messages, fenced as PAST so the model never confuses them with now.
+async function prepareMemoryRecall(character) {
+  sessionState.memoryBlock = '';
+  try {
+    const st = loadData(DATA_FILES.settings) || {};
+    const key = memoryKey(st);
+    if (!key || !memoryEnabledFor(character)) return;
+    const data = memoryStore.load(key.a, key.b);
+    const curSession = sessionState.memorySession;
+    const pastChapters = data.chapters.filter(c => c.session !== curSession || c.pinned);
+    const pinned = pastChapters.filter(c => c.pinned);
+    const recent = pastChapters.filter(c => !c.pinned).slice(-2);
+    const live = new Set((sessionState.chatHistory || []).map(m => m.id));
+    const tail = (sessionState.chatHistory || []).filter(m => m.sender !== 'system').slice(-3).map(m => memoryClean(m.content)).join('\n');
+    const hits = tail ? await memoryStore.search(key.a, key.b, tail, { limit: 4, excludeMsgIds: live }) : [];
+    const lines = [];
+    if (key.campaign?.premise) lines.push(`Campaign — ${key.campaign.name}: ${substituteAllVariables(key.campaign.premise, { isPromptText: true })}`);
+    const plan = key.campaign?.plan || [];
+    const cur = plan[Math.min(key.campaign?.currentChapter || 0, plan.length - 1)];
+    if (cur && !(key.campaign.currentChapter >= plan.length)) {
+      sessionState.chapterGoalLine = `CURRENT CHAPTER (${(key.campaign.currentChapter || 0) + 1}/${plan.length}) — ${cur.title}: ${substituteAllVariables(cur.goal || '', { isPromptText: true })} Steer the story toward this over the session; don't rush it.`;
+    } else sessionState.chapterGoalLine = '';
+    const chs = [...pinned, ...recent];
+    if (chs.length) {
+      lines.push('Story so far (earlier sessions):');
+      for (const c of chs) lines.push(`- ${c.session ? `Session ${c.session}` : 'Note'}${c.title ? ` (${c.title})` : ''}: ${c.text}`);
+    }
+    if (hits.length) {
+      lines.push('Moments recalled from before (only bring up if relevant):');
+      for (const h of hits) lines.push(`- ${h.session ? `[session ${h.session}] ` : ''}${h.speaker ? `${h.speaker}: ` : ''}${h.text.slice(0, 280)}`);
+    }
+    const goal = sessionState.chapterGoalLine ? `\n=== CAMPAIGN DIRECTION ===\n${sessionState.chapterGoalLine}\n=== END ===\n` : '';
+    if (!lines.length) { sessionState.memoryBlock = goal; return; }
+    sessionState.memoryBlock = `\n=== MEMORIES (the past — NOT happening now) ===\n${lines.join('\n')}\n=== END MEMORIES ===\n` + goal;
+  } catch (e) { console.error('[Memory] recall failed:', e?.message || e); }
+}
+
+// Chapter recap for a finished session (async; never blocks the reset).
+async function writeSessionChapter(key, session, history, meta) {
+  const camp = key.campaign ? loadCampaigns().find(c => c.id === key.campaign.id) : null;
+  const plan = camp?.plan || [];
+  const curIdx = camp ? (camp.currentChapter || 0) : 0;
+  const goal = plan[curIdx] && curIdx < plan.length ? plan[curIdx] : null;
+  try {
+    const msgs = (history || []).filter(m => m && m.sender !== 'system' && !m.excludeFromContext && m.content);
+    if (msgs.length < 4) return;
+    const st = loadData(DATA_FILES.settings) || {};
+    const transcript = msgs.slice(-60).map(m => `${m.sender === 'player' ? (sessionState.playerName || 'Player') : (m.characterName || 'Character')}: ${memoryClean(m.content).slice(0, 500)}`).join('\n').slice(-7000);
+    const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 260, temperature: 0.4, trimIncompleteSentences: false, streaming: false };
+    const r = await llmService.generate({
+      systemPrompt: 'You write short, factual recaps of roleplay sessions so the characters can remember them next time.',
+      prompt: `Session transcript:\n${transcript}\n\nWrite a recap in 3-6 sentences, past tense: what happened, how far things went, how it ended, any promises, nicknames, feelings or things to remember next time. No numbers or percentages.${goal ? `\nThen on a new line write "GOAL MET: yes" or "GOAL MET: no" — was this chapter goal reached in the session? Goal: ${goal.goal}` : ''}\nRecap:`,
+      settings: llm,
+    });
+    let text = String(r?.text || '').trim();
+    const met = /GOAL MET:\s*yes/i.test(text);
+    text = text.replace(/\n?\s*GOAL MET:\s*(yes|no)\.?/i, '').trim();
+    if (text) {
+      memoryStore.addChapter(key.a, key.b, { session, text, meta, title: goal ? goal.title : '' });
+      console.log(`[Memory] chapter written for session ${session} (${key.a})`);
+      // Campaigns: open the next session by picking up from this one (written just after the reset).
+      if (camp && camp.recapOnStart !== false && sessionState.memorySession !== session) addSteer(`Pick the story up from last time — previously: ${text}`, 3, 'campaign-recap');
+    }
+    if (goal && met) {
+      const list = loadCampaigns();
+      const c = list.find(x => x.id === camp.id);
+      if (c && (c.currentChapter || 0) === curIdx) { c.currentChapter = curIdx + 1; saveCampaigns(list); }
+      broadcast('trigger_toast', { text: `📖 Chapter complete: ${goal.title}${plan[curIdx + 1] ? ` — next: ${plan[curIdx + 1].title}` : ' — campaign finished!'}`, preset: 'midnight' });
+      console.log(`[Campaign] chapter ${curIdx + 1} goal met → advancing`);
+    }
+  } catch (e) { console.error('[Memory] chapter failed:', e?.message || e); }
+}
+
+// ============================================
 // Conditional text: [If cond] … [ElseIf cond] … [Else] … [EndIf] (alias [Fi])
 // ============================================
 // Conditions compare macro names written WITHOUT inner brackets (Capacity, CharCapacity:Mia,
@@ -6872,6 +7149,8 @@ function substituteAllVariables(text, context = {}) {
   result = result.replace(/\[Feeling\]/gi, painLabel); // Legacy support
   result = result.replace(/\[Emotion\]/gi, sessionState.emotion ?? 'neutral');
   // Player scene state + session flags
+  // [Remembers:phrase] — true if long-term memory (this campaign / character) mentions it.
+  result = result.replace(/\[Remembers:([^\]\r\n]+)\]/gi, (m, q) => { try { const k = memoryKey(settings); return k && memoryStore.remembers(k.a, k.b, q) ? 'true' : 'false'; } catch (e) { return 'false'; } });
   // Event picks: [LastPick] (labels), [LastPickBy] (who), [EventPick:Event name] (that event's last pick).
   result = result.replace(/\[LastPickBy\]/gi, () => sessionState.lastPick?.by || '');
   result = result.replace(/\[LastPick\]/gi, () => (sessionState.lastPick?.labels || []).join(', '));
@@ -6966,70 +7245,122 @@ function activeCharIgnoresTokenSwap(settings) {
   }
 }
 
-function applyTokenSwitching(text, settings) {
-  if (!text) return text;
-  const rules = settings?.tokenSwitching;
-  if (!rules || !Array.isArray(rules) || rules.length === 0) return text;
-  // Instructors can opt out of global token swapping.
-  if (activeCharIgnoresTokenSwap(settings)) return text;
-
-  let result = text;
-  for (const rule of rules) {
-    if (!rule.enabled || !rule.trigger || !rule.replacements) continue;
-    const triggers = rule.trigger.split(',').map(t => t.trim()).filter(Boolean);
-    const replacements = rule.replacements.split(',').map(r => r.trim()).filter(Boolean);
-    if (triggers.length === 0 || replacements.length === 0) continue;
-    // Build alternation regex from all trigger words/phrases
-    const pattern = triggers.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-    const regex = new RegExp(`\\b(?:${pattern})\\b`, 'gi');
-    result = result.replace(regex, (match) => {
-      const replacement = replacements[Math.floor(Math.random() * replacements.length)];
-      // Preserve capitalization: if match was all-caps, capitalize replacement; if title-case, title-case it
-      if (match === match.toUpperCase() && match !== match.toLowerCase()) {
-        return replacement.toUpperCase();
-      } else if (match[0] === match[0].toUpperCase()) {
-        return replacement.charAt(0).toUpperCase() + replacement.slice(1);
-      }
-      return replacement;
-    });
-  }
-  return result;
+// Rules = global (Settings → Global → Token Switching) + the active card's own (Directions tab).
+function activeCardTokenRules(settings) {
+  try {
+    const id = settings?.activeCharacterId;
+    if (!id) return { switching: [], removals: [] };
+    const chars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
+    const ch = chars.find(c => c.id === id);
+    return { switching: Array.isArray(ch?.tokenSwitching) ? ch.tokenSwitching : [], removals: Array.isArray(ch?.tokenRemovals) ? ch.tokenRemovals : [] };
+  } catch (e) { return { switching: [], removals: [] }; }
+}
+// [bracket tags] ([pump on], [Video:x]…) are never rewritten or removed: mask them first.
+function maskTokenTags(text) {
+  const tags = [];
+  const masked = String(text).replace(/\[[^\[\]\n]{1,200}\]/g, (m) => { tags.push(m); return `\u0001${tags.length - 1}\u0002`; });
+  return { masked, tags };
+}
+function unmaskTokenTags(text, tags) {
+  const seen = new Set();
+  let out = String(text).replace(/\u0001(\d+)\u0002/g, (m, i) => { seen.add(Number(i)); return tags[Number(i)] ?? ''; });
+  const lost = tags.filter((t, i) => !seen.has(i)); // tag sat in a removed sentence → keep it
+  if (lost.length) out = `${out.trimEnd()} ${lost.join(' ')}`;
+  return out;
+}
+// Apply fn to only the narration or only the "dialogue" parts of the text (scope 'all' = everything).
+function applyInScope(text, scope, fn) {
+  if (!scope || scope === 'all') return fn(text);
+  const re = /("[^"\n]*"|“[^”\n]*”)/g;
+  const parts = String(text).split(re);
+  return parts.map((p) => {
+    const isDialogue = /^["“]/.test(p) && p.length > 1;
+    return (scope === 'dialogue') === isDialogue ? fn(p) : p;
+  }).join('');
+}
+const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// "forms": also match simple inflections (belly → bellies; gasp → gasps/gasped/gasping).
+function tokenPattern(triggers, forms) {
+  const alts = triggers.map(t => {
+    const e = escRe(t);
+    if (!forms || /\s/.test(t)) return e;
+    const stem = t.endsWith('y') ? escRe(t.slice(0, -1)) + '(?:y|ies|ied)' : t.endsWith('e') ? escRe(t.slice(0, -1)) + '(?:e|es|ed|ing)' : e + '(?:s|es|ed|ing)?';
+    return stem;
+  });
+  return alts.join('|');
 }
 
 /**
- * Apply token removal rules to text.
- * Each rule has comma-separated trigger words/phrases.
- * When a trigger is found, the entire sentence containing it is removed.
- * Sentence boundaries: . ! ? : (colon has special handling)
- *
- * Colon rules:
- *   "She paused: a shiver ran down her spine." → trigger "shiver" → "She paused."
- *     (removed right side of colon, colon replaced with period)
- *   "A shiver ran through her: she gasped." → trigger "shiver" → "She gasped."
- *     (removed left side of colon and the colon, capitalize next segment)
+ * Token Switching — swap overused words in generated OUTPUT for random alternatives.
+ * Per rule: trigger(s), replacements, chance % (default 100), scope (all / narration / dialogue),
+ * forms (match plural/past/-ing too), keepFirst (leave the first use in a reply alone — only
+ * repeats get swapped). Replacements cycle without immediate repeats. [tags] are never touched.
+ */
+function applyTokenSwitching(text, settings) {
+  if (!text) return text;
+  const rules = [...(Array.isArray(settings?.tokenSwitching) ? settings.tokenSwitching : []), ...activeCardTokenRules(settings).switching];
+  if (rules.length === 0) return text;
+  if (activeCharIgnoresTokenSwap(settings)) return text;
+  const { masked, tags } = maskTokenTags(text);
+  let result = masked;
+  for (const rule of rules) {
+    if (rule.enabled === false || !rule.trigger || !rule.replacements) continue;
+    const triggers = rule.trigger.split(',').map(t => t.trim()).filter(Boolean);
+    const replacements = rule.replacements.split(',').map(r => r.trim()).filter(Boolean);
+    if (triggers.length === 0 || replacements.length === 0) continue;
+    const chance = Number.isFinite(Number(rule.chance)) && rule.chance !== '' ? Math.max(0, Math.min(100, Number(rule.chance))) : 100;
+    const regex = new RegExp(`\\b(?:${tokenPattern(triggers, !!rule.forms)})\\b`, 'gi');
+    let seen = 0;
+    let bag = [];
+    let last = null;
+    const pick = () => {
+      if (!bag.length) bag = replacements.filter(r => r !== last || replacements.length === 1).sort(() => Math.random() - 0.5);
+      last = bag.pop();
+      return last;
+    };
+    result = applyInScope(result, rule.scope, (seg) => seg.replace(regex, (match) => {
+      seen++;
+      if (rule.keepFirst && seen === 1) return match;
+      if (chance < 100 && Math.random() * 100 >= chance) return match;
+      const replacement = pick();
+      if (match === match.toUpperCase() && match !== match.toLowerCase()) return replacement.toUpperCase();
+      if (match[0] === match[0].toUpperCase()) return replacement.charAt(0).toUpperCase() + replacement.slice(1);
+      return replacement;
+    }));
+  }
+  return unmaskTokenTags(result, tags);
+}
+
+/**
+ * Token Removal — rules in 'sentence' mode (default) strip the whole sentence (colon-aware, see
+ * removeSentencesWith); 'phrase' mode deletes just the word/phrase. Optional scope (all / narration
+ * / dialogue, phrase mode). [tags] in a removed sentence are kept.
  */
 function applyTokenRemovals(text, settings) {
   if (!text) return text;
-  const rules = settings?.tokenRemovals;
-  if (!rules || !Array.isArray(rules) || rules.length === 0) return text;
-  // Honor the instructor "Ignore token swapping" opt-out for removals too (it already covers switching).
+  const rules = [...(Array.isArray(settings?.tokenRemovals) ? settings.tokenRemovals : []), ...activeCardTokenRules(settings).removals];
+  if (rules.length === 0) return text;
   if (activeCharIgnoresTokenSwap(settings)) return text;
-
-  // Build a combined list of all enabled triggers
-  const allTriggers = [];
+  const { masked, tags } = maskTokenTags(text);
+  let result = masked;
+  const sentenceTriggers = [];
   for (const rule of rules) {
-    if (!rule.enabled || !rule.triggers) continue;
+    if (rule.enabled === false || !rule.triggers) continue;
     const triggers = rule.triggers.split(',').map(t => t.trim()).filter(Boolean);
-    allTriggers.push(...triggers);
+    if (!triggers.length) continue;
+    if (rule.mode === 'phrase') {
+      const re = new RegExp(`\\s*\\b(?:${tokenPattern(triggers, !!rule.forms)})\\b`, 'gi');
+      result = applyInScope(result, rule.scope, (seg) => seg.replace(re, ''));
+    } else sentenceTriggers.push(...triggers);
   }
-  if (allTriggers.length === 0) return text;
+  if (sentenceTriggers.length) result = removeSentencesWith(result, sentenceTriggers);
+  result = result.replace(/ {2,}/g, ' ').replace(/\s+([,.!?])/g, '$1').replace(/\*\s*\*/g, '').trim();
+  return unmaskTokenTags(result, tags);
+}
 
-  // Build regex for all triggers
-  const triggerPattern = allTriggers.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+function removeSentencesWith(text, allTriggers) {
+  const triggerPattern = allTriggers.map(escRe).join('|');
   const triggerRegex = new RegExp(`\\b(?:${triggerPattern})\\b`, 'i');
-
-  // Process text by splitting into segments around sentence-ending punctuation
-  // We handle colons specially, so split into chunks at . ! ? first, then handle colons within
   let result = text;
   let changed = true;
   let iterations = 0;
@@ -7356,6 +7687,25 @@ function broadcastCharacterDelta(changed, deleted = []) {
 }
 
 function broadcast(type, data) {
+  // Release Button lock: a locked pump that reaches the ceiling (over-inflation off) releases itself.
+  if (type === 'capacity_update' && sessionState.pumpLocked && !sessionState._lockLimitFiring && Number(data?.capacity) >= 100) {
+    try {
+      const st = loadData(DATA_FILES.settings) || {};
+      if (!st.globalCharacterControls?.allowOverInflation) {
+        sessionState._lockLimitFiring = true;
+        setImmediate(() => pressReleaseButton('limit').catch(() => {}).finally(() => { sessionState._lockLimitFiring = false; }));
+      }
+    } catch (e) { /* ignore */ }
+  }
+  // 💭 Reasoning: attach the most recent captured thinking to the character reply it belongs to.
+  if ((type === 'chat_message' || type === 'stream_complete' || type === 'message_updated') && data && typeof data === 'object' && !data.streaming && !data.reasoning) {
+    const live = (sessionState.chatHistory || []).find(m => m.id === (data.id || data.messageId)) || data;
+    const sender = data.sender || live.sender;
+    if (sender && sender !== 'player' && sender !== 'system' && !live.reasoning) {
+      const r = llmService.takeReasoning?.();
+      if (r) { data.reasoning = r; live.reasoning = r; }
+    }
+  }
   // Timeline taps (F4): capacity samples on >=1% moves; every device actuation.
   if (type === 'capacity_update' && typeof data?.capacity === 'number') {
     if (_tlLastCapacity === null || Math.abs(data.capacity - _tlLastCapacity) >= 1) {
@@ -11407,6 +11757,16 @@ function logTagDiag(where, rawText, cleanText) {
 
 function stripModelScaffolding(text) {
   if (!text) return text;
+  // Reasoning models: lift <think>…</think> (or an opening block closed by </think> with no <think>)
+  // out of the reply and keep it for the 💭 display.
+  if (/<\/think(?:ing)?>/i.test(text)) {
+    const parts = [];
+    text = String(text).replace(/<think(?:ing)?>([\s\S]*?)<\/think(?:ing)?>/gi, (m, t) => { parts.push(t); return ''; });
+    const lone = text.match(/^([\s\S]*?)<\/think(?:ing)?>/i);
+    if (lone) { parts.push(lone[1]); text = text.slice(lone[0].length); }
+    if (parts.length) llmService.noteReasoning(parts.join('\n'));
+    text = text.trim();
+  }
   text = stripLeakedDirectives(text);
   const s = String(text);
   const firsts = ['"', '*'].map(ch => s.indexOf(ch)).filter(i => i >= 0);
@@ -11821,6 +12181,9 @@ async function handleChatMessage(data) {
   // fires player_speaks, resolves await-input, and drives pump-on-every-reply itself, so we route BEFORE
   // the push below and ALWAYS return once the branch matches (an all-muted turn yields silence, not a
   // fall-through to a blended reply).
+  // Player switched a pump on/off in their message (own or a character's) → follow it before replying.
+  if (activeCharacter && sender === 'player' && !isSpeakerRetry) await detectPlayerPumpActions(activeCharacter, content, settings);
+
   // 'alternate' rolls this turn's mode (Respond as Group vs Individual Responses) fresh each turn.
   const turnMode = resolveTurnResponseMode(activeCharacter);
   if (sender === 'player'
@@ -13549,6 +13912,10 @@ function pumpReadyDefaults() {
 }
 
 function buildPumpReadyDirective(character, activePersona) {
+  if (sessionState.pumpLocked && sessionState.releaseButton) {
+    const who = activePersona?.displayName || sessionState.playerName || 'the player';
+    return `\n=== THE PUMP IS LOCKED ON ===\nThe pump is running and STAYS running. Nobody turns it off, slows it, pauses it, or offers or threatens to stop it — never write [pump off]. Only ${who} can end it, by pressing the ${sessionState.releaseButton.label} button; until then, react to the steady filling.\n=== END ===\n`;
+  }
   if (sessionState.storyPumpDisabled) {
     const r = sessionState.storyPumpDisabled.reason;
     return `\n=== THE PUMP IS OUT OF ACTION (rest of this scene) ===\n${r ? `${r}. ` : ''}Nobody operates any pump, no pump runs, and nobody is pumped or inflated by one. Never describe pumping, and never write [pump on].\n=== END ===\n`;
@@ -14116,6 +14483,7 @@ async function runReplyScopes(character) {
   catch (e) { console.error('[runReplyScopes] tree resume failed:', e?.message || e); }
   await reassertLatchedPump(); // keep a latched pump ON every reply until [pump off]
   tickSteers(); // story-direction steers: expire used-up ones, count this reply
+  await prepareMemoryRecall(character); // long-term memory: chapters + recalled moments for this reply
   reminderEngine.tickTurn(); // dictionary/library timed effects (sticky / cooldown / delay) count replies
   const treeIndex = buildTreeIndex(character); // one library read per turn; threaded into every scope/fire_tree hop
   // Gated intro (Part 4): while active it OWNS the turn — run only the intro tree and block every
@@ -16550,7 +16918,7 @@ function ensureFactoryContent() {
       console.log(`[Startup] Factory story devices seeded (rev ${DEV_REV})`);
     }
     // Common Triggers (library trees).
-    const TREE_REV = 1;
+    const TREE_REV = 2;
     const data = loadTriggerTrees();
     if (!Array.isArray(data.trees)) data.trees = [];
     if ((data.factoryTreesSeedRev || 0) < TREE_REV) {
@@ -16568,6 +16936,8 @@ function ensureFactoryContent() {
         ['tree-factory-show-gauge', 'Show them the gauge', [A('set_gauge_visible', { enabled: true }), msg('[Char] turns the gauge so [Player] can read exactly how full they are.')]],
         ['tree-factory-turn-cruel', 'Character turns cruel', [A('set_attribute', { trait: 'sadistic', value: 85 }), A('set_attribute', { trait: 'sensual', value: 0 }), A('set_scene_state', { target: 'char', field: 'emotion', value: 'mischievous' })]],
         ['tree-factory-soften', 'Character softens', [A('set_attribute', { trait: 'sadistic', value: 10 }), A('set_attribute', { trait: 'sensual', value: 70 }), A('set_scene_state', { target: 'char', field: 'emotion', value: 'loving' })]],
+        ['tree-factory-until-full', 'Pump until they press "I\'m full"', [A('release_button', { lockPump: true, label: "I'm full!", hint: 'The pump won\'t stop until you press the button', note: '[Char] reacts to [Player] finally tapping out.' })]],
+        ['tree-factory-safeword-btn', 'Safeword button (persistent)', [A('release_button', { lockPump: false, stopPump: true, label: 'Safeword', hint: '', note: '[Char] stops everything at once, checks [Player] is okay and is gentle with them.' })]],
         ['tree-factory-rest', 'Let them rest a moment', [msg('[Char] stops and lets [Player] rest for a moment, a hand on their belly.')]],
       ];
       const have = new Set(data.trees.map(t => t.id));
@@ -20971,6 +21341,114 @@ app.get('/api/pump/effective', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Token Switching tester (Settings → Global → Token Switching → Test): global + active card rules.
+app.post('/api/token-rules/test', (req, res) => {
+  const st = loadData(DATA_FILES.settings) || {};
+  const text = String(req.body?.text || '');
+  res.json({ text: applyTokenRemovals(applyTokenSwitching(text, st), st) });
+});
+
+// ---- Release Button ----
+app.get('/api/release-button', (req, res) => res.json({ button: sessionState.releaseButton || null }));
+app.post('/api/release-button/press', async (req, res) => {
+  try { res.json({ success: await pressReleaseButton() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- Memory API (active campaign / character + persona) ----
+const memKeyOrFail = (res) => { const k = memoryKey(); if (!k) { res.status(400).json({ error: 'no active character' }); return null; } return k; };
+app.get('/api/memory', (req, res) => {
+  const k = memKeyOrFail(res); if (!k) return;
+  const d = memoryStore.load(k.a, k.b);
+  const st = loadData(DATA_FILES.settings) || {};
+  res.json({ scope: k.campaign ? { type: 'campaign', name: k.campaign.name } : { type: 'character' }, sessions: d.sessions || 0, currentSession: sessionState.memorySession || null,
+    chapters: d.chapters, entryCount: d.entries.length, embedded: d.entries.filter(e => e.vec).length, embedUrl: st.memory?.embedUrl || '', embedModel: st.memory?.embedModel || '' });
+});
+app.get('/api/memory/search', async (req, res) => {
+  const k = memKeyOrFail(res); if (!k) return;
+  const q = String(req.query.q || '').trim();
+  const d = memoryStore.load(k.a, k.b);
+  const hits = q ? await memoryStore.search(k.a, k.b, q, { limit: 30, minScore: 0.05 }) : d.entries.slice(-30).reverse();
+  res.json({ entries: hits.map(({ vec, ...e }) => e) });
+});
+app.post('/api/memory/chapter', (req, res) => {
+  const k = memKeyOrFail(res); if (!k) return;
+  res.json(memoryStore.addChapter(k.a, k.b, { session: null, title: req.body?.title || 'Note', text: req.body?.text, pinned: !!req.body?.pinned }) || { error: 'empty' });
+});
+app.put('/api/memory/chapter/:id', (req, res) => { const k = memKeyOrFail(res); if (!k) return; res.json(memoryStore.updateChapter(k.a, k.b, req.params.id, req.body || {}) || { error: 'not found' }); });
+app.delete('/api/memory/chapter/:id', (req, res) => { const k = memKeyOrFail(res); if (!k) return; memoryStore.deleteChapter(k.a, k.b, req.params.id); res.json({ success: true }); });
+app.delete('/api/memory/entry/:id', (req, res) => { const k = memKeyOrFail(res); if (!k) return; memoryStore.deleteEntry(k.a, k.b, req.params.id); res.json({ success: true }); });
+app.post('/api/memory/forget', (req, res) => {
+  const k = memKeyOrFail(res); if (!k) return;
+  memoryStore.forget(k.a, k.b, req.body?.scope === 'all' ? 'all' : 'session', req.body?.session ?? sessionState.memorySession);
+  if (req.body?.scope === 'all') sessionState.memorySession = memoryStore.nextSession(k.a, k.b);
+  sessionState.memoryIndexed = new Set((sessionState.chatHistory || []).map(m => m.id)); // don't re-index what was just forgotten
+  res.json({ success: true });
+});
+app.post('/api/memory/settings', async (req, res) => {
+  const st = loadData(DATA_FILES.settings) || {};
+  st.memory = { ...(st.memory || {}), embedUrl: String(req.body?.embedUrl || '').trim(), embedModel: String(req.body?.embedModel || '').trim() };
+  saveData(DATA_FILES.settings, st);
+  if (req.body?.test && st.memory.embedUrl) {
+    try { const v = await memoryStore.embedder(['test']); return res.json({ success: true, dims: v?.[0]?.length || 0 }); }
+    catch (e) { return res.json({ success: false, error: e.message }); }
+  }
+  res.json({ success: true });
+});
+
+// ---- Campaigns ----
+app.get('/api/campaigns', (req, res) => res.json({ campaigns: loadCampaigns(), activeCampaignId: (loadData(DATA_FILES.settings) || {}).activeCampaignId || null }));
+app.post('/api/campaigns', (req, res) => {
+  const list = loadCampaigns();
+  const c = { id: `camp-${Date.now().toString(36)}`, name: String(req.body?.name || 'New campaign').slice(0, 80), premise: String(req.body?.premise || ''),
+    characterIds: Array.isArray(req.body?.characterIds) ? req.body.characterIds : [], recapOnStart: true, carryCapacity: false, carryScene: false, createdAt: Date.now() };
+  list.push(c); saveCampaigns(list); res.json(c);
+});
+app.put('/api/campaigns/:id', (req, res) => {
+  const list = loadCampaigns();
+  const i = list.findIndex(c => c.id === req.params.id);
+  if (i < 0) return res.status(404).json({ error: 'not found' });
+  const allowed = ['name', 'premise', 'characterIds', 'recapOnStart', 'carryCapacity', 'carryScene', 'plan', 'currentChapter'];
+  for (const k of allowed) if (req.body?.[k] !== undefined) list[i][k] = req.body[k];
+  saveCampaigns(list); res.json(list[i]);
+});
+app.delete('/api/campaigns/:id', (req, res) => {
+  saveCampaigns(loadCampaigns().filter(c => c.id !== req.params.id));
+  const st = loadData(DATA_FILES.settings) || {};
+  if (st.activeCampaignId === req.params.id) { st.activeCampaignId = null; saveData(DATA_FILES.settings, st); }
+  res.json({ success: true });
+});
+// Chapter Generator: an escalating arc of chapter goals from the premise + characters.
+app.post('/api/campaigns/:id/generate-chapters', async (req, res) => {
+  try {
+    const list = loadCampaigns();
+    const c = list.find(x => x.id === req.params.id);
+    if (!c) return res.status(404).json({ error: 'not found' });
+    const n = Math.max(2, Math.min(10, parseInt(req.body?.count, 10) || 5));
+    const chars = (isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || [])).filter(x => (c.characterIds || []).includes(x.id));
+    const cast = chars.map(x => `- ${x.name}: ${String(x.description || '').slice(0, 300)}`).join('\n') || '(no characters yet)';
+    const st = loadData(DATA_FILES.settings) || {};
+    const r = await llmService.generate({
+      systemPrompt: 'You plan multi-session interactive inflation roleplay campaigns. Write concrete, playable chapter goals that escalate over the campaign.',
+      prompt: `Campaign: ${c.name}\nPremise: ${c.premise ? substituteAllVariables(c.premise, { isPromptText: true }) : '(none)'}\nCharacters:\n${cast}\n${req.body?.guidance ? `Guidance: ${req.body.guidance}\n` : ''}\nWrite exactly ${n} chapters, one per line, in this format:\n1. Title | goal (one sentence: what should happen by the end of this chapter, who drives it)\nInflation is part of every chapter and escalates from one chapter to the next (more daring, bigger, riskier); the final one is the climax.\nChapters:`,
+      settings: { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 90 * n, temperature: 0.8, trimIncompleteSentences: false, streaming: false },
+    });
+    const plan = String(r?.text || '').split('\n').map(l => l.match(/^\s*\d+[.)]\s*(.+?)\s*\|\s*(.+)$/)).filter(Boolean)
+      .map(m => ({ id: `ch-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, title: m[1].replace(/[*"“”]/g, '').trim(), goal: m[2].replace(/^["“]|["”]$/g, '').trim() })).slice(0, n);
+    if (!plan.length) return res.status(502).json({ error: 'the model did not return chapters in the expected format — try again' });
+    res.json({ plan });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Make a campaign active (or none). Choosing which character to play is a normal character select +
+// New Session on the client, which then picks up the campaign's memory and continuity.
+app.post('/api/campaigns/active', (req, res) => {
+  const st = loadData(DATA_FILES.settings) || {};
+  st.activeCampaignId = req.body?.id || null;
+  saveData(DATA_FILES.settings, st);
+  broadcast('settings_update', maskSettingsForResponse(st));
+  res.json({ success: true, activeCampaignId: st.activeCampaignId });
+});
+
 // Prompt Inspector: the recent generation requests (in-memory ring buffer in llm-service).
 app.get('/api/debug/prompts', (req, res) => res.json({ prompts: llmService.getPromptLog() }));
 
@@ -22080,6 +22558,21 @@ app.post('/api/session/reset-once', (req, res) => {
 app.post('/api/session/reset', async (req, res) => {
   // Get initial values from request body (if provided)
   const initialValues = req.body?.initialValues || {};
+  // Memory: the session that is ending becomes a chapter (async), then a new memory session starts.
+  let memKeyNow = null;
+  try {
+    memKeyNow = memoryKey();
+    const endingCard = loadActiveCardAndStory().card;
+    if (memKeyNow && endingCard && memoryEnabledFor(endingCard) && (sessionState.chatHistory || []).length >= 4) {
+      const hist = [...sessionState.chatHistory];
+      const meta = { capacity: sessionState.capacity || 0, characterCapacity: sessionState.characterCapacity || 0,
+        memberCapacities: { ...(sessionState.memberCapacities || {}) }, sceneState: JSON.parse(JSON.stringify(sessionState.sceneState || {})),
+        characterId: endingCard.id, characterName: endingCard.name };
+      const endingSession = sessionState.memorySession || memoryStore.load(memKeyNow.a, memKeyNow.b).sessions || null;
+      // Deferred: the reset aborts in-flight AI requests and then generates the welcome — recap after that.
+      setTimeout(() => { waitForLlmIdle().catch(() => {}).then(() => writeSessionChapter(memKeyNow, endingSession, hist, meta)); }, 3000);
+    }
+  } catch (e) { console.error('[Memory] session-end capture failed:', e?.message || e); }
 
   // Load settings and character to get per-story session defaults
   const settings = loadData(DATA_FILES.settings);
@@ -22237,6 +22730,26 @@ app.post('/api/session/reset', async (req, res) => {
   // Dictionary enable states go back to what the UI shows — trigger toggles die with the session.
   resetDictionaryToAuthored();
 
+  // Campaign continuity: recap the last chapter at the start, and optionally carry capacity / scene state.
+  try {
+    const camp = activeCampaignFor(settings);
+    const mk = memoryKey(settings);
+    if (camp && mk) {
+      const chs = memoryStore.load(mk.a, mk.b).chapters;
+      const last = chs[chs.length - 1];
+      if (last?.meta && camp.carryCapacity) {
+        sessionState.capacity = last.meta.capacity || 0;
+        if (last.meta.characterId === settings?.activeCharacterId) {
+          sessionState.characterCapacity = last.meta.characterCapacity || 0;
+          sessionState.memberCapacities = { ...(last.meta.memberCapacities || {}) };
+        }
+      }
+      if (last?.meta?.sceneState && camp.carryScene) {
+        const prevScene = last.meta.sceneState;
+        sessionState.sceneState = { ...(sessionState.sceneState || {}), player: { ...(prevScene.player || {}) } };
+      }
+    }
+  } catch (e) { console.error('[Campaign] continuity failed:', e?.message || e); }
   broadcast('session_reset', sessionState);
 
   // Fire new_session triggers (for variable initialization etc.)

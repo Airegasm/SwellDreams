@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
 import { API_BASE } from '../../config';
+import { apiFetch } from '../../utils/api';
 import { useError } from '../../context/ErrorContext';
 import DataTab from './DataTab';
 import './SettingsTabs.css';
@@ -684,13 +685,15 @@ function GlobalTab() {
   const [showTokenModal, setShowTokenModal] = useState(false);
   const [editingTokenRule, setEditingTokenRule] = useState(null);
   const [tokenForm, setTokenForm] = useState({ trigger: '', replacements: '' });
+  const [tokenTest, setTokenTest] = useState('');
+  const [tokenTestOut, setTokenTestOut] = useState('');
   const [isSavingTokens, setIsSavingTokens] = useState(false);
 
   // Token Removal state
   const [tokenRemovals, setTokenRemovals] = useState([]);
   const [showRemovalModal, setShowRemovalModal] = useState(false);
   const [editingRemovalRule, setEditingRemovalRule] = useState(null);
-  const [removalForm, setRemovalForm] = useState({ triggers: '' });
+  const [removalForm, setRemovalForm] = useState({ triggers: '', mode: 'sentence', scope: 'all', forms: false });
   const [isSavingRemovals, setIsSavingRemovals] = useState(false);
 
   const [expandedSections, setExpandedSections] = useState({
@@ -858,13 +861,13 @@ function GlobalTab() {
 
   const handleAddTokenRule = () => {
     setEditingTokenRule(null);
-    setTokenForm({ trigger: '', replacements: '' });
+    setTokenForm({ trigger: '', replacements: '', chance: 100, scope: 'all', forms: false, keepFirst: false });
     setShowTokenModal(true);
   };
 
   const handleEditTokenRule = (rule) => {
     setEditingTokenRule(rule.id);
-    setTokenForm({ trigger: rule.trigger, replacements: rule.replacements });
+    setTokenForm({ trigger: rule.trigger, replacements: rule.replacements, chance: rule.chance ?? 100, scope: rule.scope || 'all', forms: !!rule.forms, keepFirst: !!rule.keepFirst });
     setShowTokenModal(true);
   };
 
@@ -873,7 +876,7 @@ function GlobalTab() {
     let updated;
     if (editingTokenRule) {
       updated = tokenRules.map(r => r.id === editingTokenRule
-        ? { ...r, trigger: tokenForm.trigger.trim(), replacements: tokenForm.replacements.trim() }
+        ? { ...r, trigger: tokenForm.trigger.trim(), replacements: tokenForm.replacements.trim(), chance: tokenForm.chance ?? 100, scope: tokenForm.scope || 'all', forms: !!tokenForm.forms, keepFirst: !!tokenForm.keepFirst }
         : r
       );
     } else {
@@ -881,6 +884,7 @@ function GlobalTab() {
         id: `ts-${Date.now()}`,
         trigger: tokenForm.trigger.trim(),
         replacements: tokenForm.replacements.trim(),
+        chance: tokenForm.chance ?? 100, scope: tokenForm.scope || 'all', forms: !!tokenForm.forms, keepFirst: !!tokenForm.keepFirst,
         enabled: true
       }];
     }
@@ -911,13 +915,13 @@ function GlobalTab() {
 
   const handleAddRemovalRule = () => {
     setEditingRemovalRule(null);
-    setRemovalForm({ triggers: '' });
+    setRemovalForm({ triggers: '', mode: 'sentence', scope: 'all', forms: false });
     setShowRemovalModal(true);
   };
 
   const handleEditRemovalRule = (rule) => {
     setEditingRemovalRule(rule.id);
-    setRemovalForm({ triggers: rule.triggers });
+    setRemovalForm({ triggers: rule.triggers, mode: rule.mode || 'sentence', scope: rule.scope || 'all', forms: !!rule.forms });
     setShowRemovalModal(true);
   };
 
@@ -926,13 +930,13 @@ function GlobalTab() {
     let updated;
     if (editingRemovalRule) {
       updated = tokenRemovals.map(r => r.id === editingRemovalRule
-        ? { ...r, triggers: removalForm.triggers.trim() }
+        ? { ...r, triggers: removalForm.triggers.trim(), mode: removalForm.mode || 'sentence', scope: removalForm.scope || 'all', forms: !!removalForm.forms }
         : r
       );
     } else {
       updated = [...tokenRemovals, {
         id: `tr-${Date.now()}`,
-        triggers: removalForm.triggers.trim(),
+        triggers: removalForm.triggers.trim(), mode: removalForm.mode || 'sentence', scope: removalForm.scope || 'all', forms: !!removalForm.forms,
         enabled: true
       }];
     }
@@ -1186,6 +1190,7 @@ function GlobalTab() {
                   </label>
                   <span className="reminder-name" style={{ flex: 1 }}>
                     <strong>{rule.trigger}</strong> → {rule.replacements}
+                    <span className="section-hint" style={{ marginLeft: 6 }}>{[rule.chance != null && Number(rule.chance) < 100 ? `${rule.chance}%` : '', rule.scope && rule.scope !== 'all' ? rule.scope : '', rule.forms ? '+forms' : '', rule.keepFirst ? 'keep 1st' : ''].filter(Boolean).join(' · ')}</span>
                   </span>
                   <div className="reminder-actions">
                     <button className="btn btn-sm btn-secondary" onClick={() => handleEditTokenRule(rule)}>Edit</button>
@@ -1227,6 +1232,7 @@ function GlobalTab() {
                   </label>
                   <span className="reminder-name" style={{ flex: 1 }}>
                     {rule.triggers}
+                    <span className="section-hint" style={{ marginLeft: 6 }}>{[rule.mode === 'phrase' ? 'phrase only' : 'whole sentence', rule.scope && rule.scope !== 'all' ? rule.scope : '', rule.forms ? '+forms' : ''].filter(Boolean).join(' · ')}</span>
                   </span>
                   <div className="reminder-actions">
                     <button className="btn btn-sm btn-secondary" onClick={() => handleEditRemovalRule(rule)}>Edit</button>
@@ -1244,6 +1250,13 @@ function GlobalTab() {
           >
             + Add New
           </button>
+
+          <h4 style={{ margin: '1.25rem 0 0.25rem 0' }}>Test</h4>
+          <p className="section-description">Paste a reply to see what your rules (global + the active card's) do to it.</p>
+          <textarea rows={3} value={tokenTest} onChange={(e) => setTokenTest(e.target.value)} style={{ width: '100%' }} placeholder='*Her belly swells.* "You look so full," she says. A shiver runs down her spine. [pump on]' />
+          <button className="btn btn-secondary btn-sm" style={{ marginTop: 4 }} onClick={() => apiFetch(`${API_BASE}/api/token-rules/test`, { method: 'POST', body: JSON.stringify({ text: tokenTest }) }).then(d => setTokenTestOut(d?.text ?? '')).catch(() => setTokenTestOut('(test failed)'))}>Run</button>
+          {tokenTestOut && <div className="token-test-out">{tokenTestOut}</div>}
+          <p className="section-hint">Cards can add their own rules in the character editor → Directions tab.</p>
 
         </div>
         )}
@@ -1279,6 +1292,15 @@ function GlobalTab() {
                 />
               </div>
             </div>
+            <div className="token-opts">
+              <label>Chance <input type="number" min="0" max="100" value={tokenForm.chance ?? 100} onChange={(e) => setTokenForm(prev => ({ ...prev, chance: e.target.value === '' ? 100 : Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0)) }))} style={{ width: 60 }} />%</label>
+              <label>In <select value={tokenForm.scope || 'all'} onChange={(e) => setTokenForm(prev => ({ ...prev, scope: e.target.value }))}>
+                <option value="all">everything</option><option value="narration">narration only</option><option value="dialogue">dialogue only</option>
+              </select></label>
+              <label className="inline-check" title="Also match plurals / past / -ing (belly → bellies, gasp → gasped)"><input type="checkbox" checked={!!tokenForm.forms} onChange={(e) => setTokenForm(prev => ({ ...prev, forms: e.target.checked }))} /> word forms</label>
+              <label className="inline-check" title="Leave the first use in each reply alone — only repeats get swapped"><input type="checkbox" checked={!!tokenForm.keepFirst} onChange={(e) => setTokenForm(prev => ({ ...prev, keepFirst: e.target.checked }))} /> keep first use</label>
+            </div>
+            <p className="section-hint" style={{ padding: '0 20px' }}>Replacements rotate so the same one isn't used twice in a row. [Tags] like [pump on] are never changed.</p>
             <div className="modal-footer" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
               <button className="btn btn-secondary" onClick={() => setShowTokenModal(false)}>Cancel</button>
               <button
@@ -1310,8 +1332,19 @@ function GlobalTab() {
                 style={{ width: '100%' }}
                 autoFocus
               />
+              <div className="token-opts" style={{ padding: '10px 0 0' }}>
+                <label>Remove <select value={removalForm.mode || 'sentence'} onChange={(e) => setRemovalForm(prev => ({ ...prev, mode: e.target.value }))}>
+                  <option value="sentence">the whole sentence</option><option value="phrase">just the word / phrase</option>
+                </select></label>
+                {removalForm.mode === 'phrase' && (
+                  <label>In <select value={removalForm.scope || 'all'} onChange={(e) => setRemovalForm(prev => ({ ...prev, scope: e.target.value }))}>
+                    <option value="all">everything</option><option value="narration">narration only</option><option value="dialogue">dialogue only</option>
+                  </select></label>
+                )}
+                <label className="inline-check"><input type="checkbox" checked={!!removalForm.forms} onChange={(e) => setRemovalForm(prev => ({ ...prev, forms: e.target.checked }))} /> word forms</label>
+              </div>
               <p className="section-hint" style={{ marginTop: '8px' }}>
-                Any sentence containing these words/phrases will be stripped from the AI's response.
+                {removalForm.mode === 'phrase' ? 'Just the word/phrase is deleted from the AI\'s response.' : 'Any sentence containing these words/phrases is stripped from the AI\'s response.'} [Tags] like [pump on] are always kept.
               </p>
             </div>
             <div className="modal-footer" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
