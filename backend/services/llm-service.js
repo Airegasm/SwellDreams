@@ -4,6 +4,10 @@
 
 const http = require('http');
 const https = require('https');
+// Fresh connection per LLM request. Node ≥19 keeps sockets alive by default; llama-server (cpp-httplib)
+// closes idle keep-alive sockets after ~5s, so a request that lands on one it just closed dies with
+// "socket hang up" / ECONNRESET — frequent once several short background calls run between replies.
+const NO_KEEPALIVE = { http: new http.Agent({ keepAlive: false }), https: new https.Agent({ keepAlive: false }) };
 const { extractJsonFromResponse, safeJsonParse } = require('../utils/errors');
 const { createLogger, sanitizeForLog } = require('../utils/logger');
 
@@ -548,6 +552,7 @@ function makeRequest(url, bodyOrMethod = 'POST', method = null) {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
+        agent: isHttps ? NO_KEEPALIVE.https : NO_KEEPALIVE.http,
         timeout: 120000 // 2 minute timeout
       };
 
@@ -633,6 +638,7 @@ function makeStreamingRequest(url, body, onToken) {
           'Content-Type': 'application/json',
           'Accept': 'text/event-stream'
         },
+        agent: isHttps ? NO_KEEPALIVE.https : NO_KEEPALIVE.http,
         timeout: 300000 // 5 minute timeout for streaming
       };
 

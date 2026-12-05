@@ -545,3 +545,14 @@
   pointer-events: none;
   z-index: 2;
 }
+
+/* Capacity popup: pump calibration box (top) and per-slider reset buttons (bottom). */
+.capacity-cal-row { display: flex; align-items: center; justify-content: center; gap: 4px; margin-bottom: 8px; }
+.capacity-cal-row input { width: 58px; text-align: center; padding: 3px 4px; font-size: 12px; font-weight: 700; border-radius: 6px;
+  border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.45); color: #fff; }
+.capacity-cal-row span { font-size: 10px; opacity: 0.75; color: #fff; }
+.capacity-reset-row { margin-top: 6px; }
+.capacity-reset-row .capacity-slider-column { justify-content: center; }
+.capacity-reset-btn { width: 30px; height: 26px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.45);
+  color: #fff; font-size: 15px; line-height: 1; cursor: pointer; padding: 0; }
+.capacity-reset-btn:hover { background: rgba(255,255,255,0.15); }

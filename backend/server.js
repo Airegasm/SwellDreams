@@ -6269,9 +6269,13 @@ const PAIN_LABELS = ['None', 'Minimal', 'Mild', 'Uncomfortable', 'Moderate', 'Di
 // Pain Tolerance (card / group member / persona) scales how fast pain climbs with capacity.
 // very_low hits "Severe" (8) around 50%, normal at 80%, very_high only past 100%.
 const PAIN_TOLERANCE_MULT = { very_low: 1.6, low: 1.3, normal: 1, high: 0.8, very_high: 0.65 };
+// Pain curve: gentle early (40% = 3), then each step comes sooner the closer to 100% (gaps of 12,
+// 11, 10, 8, 7, 6, 6 points). Pain tolerance scales capacity before the lookup (low = sooner).
+const PAIN_THRESHOLDS = [10, 25, 40, 52, 63, 73, 81, 88, 94, 100]; // capacity % where pain reaches 1..10
 function painFromCapacity(cap, tolerance) {
   const m = PAIN_TOLERANCE_MULT[tolerance] || 1;
-  return Math.max(0, Math.min(10, Math.floor(((Number(cap) || 0) * m) / 10)));
+  const c = (Number(cap) || 0) * m;
+  return PAIN_THRESHOLDS.filter(t => c >= t).length;
 }
 let _personaTolCache = { id: null, tol: 'normal', at: 0 };
 function activePersonaPainTolerance() {

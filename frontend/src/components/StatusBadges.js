@@ -1,4 +1,5 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
+import { useApp } from '../context/AppContext';
 import { EMOTIONS, PAIN_SCALE } from '../constants/stateValues';
 import './StatusBadges.css';
 
@@ -48,6 +49,27 @@ function StatusBadges({
   const currentEmotion = EMOTIONS.find(e => e.key === selectedEmotion) || EMOTIONS[0];
   const currentPain = PAIN_SCALE[selectedPainLevel] || PAIN_SCALE[0];
 
+  // Active pump calibration (seconds to 100%), editable on the fly from the capacity popup.
+  const { devices, api, setDevices } = useApp();
+  const primaryPump = (devices || []).find(d => d.isPrimaryPump === true) || (devices || []).find(d => d.deviceType === 'PUMP') || null;
+  const [calDraft, setCalDraft] = useState('');
+  const calDraftRef = useRef('');
+  calDraftRef.current = calDraft;
+  const commitCal = (value) => {
+    const n = parseInt(value ?? calDraftRef.current, 10);
+    if (!primaryPump || !(n > 0) || n === Number(primaryPump.calibrationTime)) return;
+    api.updateDevice(primaryPump.id, { calibrationTime: n })
+      .then(() => setDevices?.(prev => (prev || []).map(d => (d.id === primaryPump.id ? { ...d, calibrationTime: n } : d))))
+      .catch(() => {});
+  };
+  // Open: load the pump's calibration. Close (however it closes): save what was typed to the device.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (showCapacitySlider) setCalDraft(primaryPump?.calibrationTime ? String(primaryPump.calibrationTime) : '');
+    else if (wasOpen.current) commitCal(calDraftRef.current);
+    wasOpen.current = showCapacitySlider;
+  }, [showCapacitySlider]);
+
   return (
     <div className={`status-badges-overlay${multichar ? ' multichar' : ''}`}>
       {/* Metallic frame around portrait */}
@@ -89,6 +111,15 @@ function StatusBadges({
         {showPainMini && <span className="gauge-pain-mini" title={`Pain ${selectedPainLevel || 0}/10`}>pain {selectedPainLevel || 0}/10</span>}
         {showCapacitySlider && onCapacityChange && (
           <div className="capacity-slider-popup" onClick={(e) => e.stopPropagation()}>
+            {primaryPump && (
+              <div className="capacity-cal-row" title={`Calibration of ${primaryPump.label || primaryPump.name || 'the active pump'}: seconds it takes to fill to 100%. Changes apply immediately.`}>
+                <input type="text" inputMode="numeric" pattern="[0-9]*" value={calDraft}
+                  onChange={(e) => setCalDraft(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                  onBlur={() => commitCal()} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                  placeholder="—" aria-label="Pump calibration in seconds" />
+                <span>s</span>
+              </div>
+            )}
             <div className="capacity-sliders-row">
               {/* Capacity % slider */}
               <div className="capacity-slider-column">
@@ -185,6 +216,19 @@ function StatusBadges({
                     <div className="capacity-slider-thumb modifier-thumb" style={{ bottom: `${((modifierValue - 0.25) / 1.75) * 100}%` }} />
                   </div>
                   <span className="capacity-slider-min">0.25</span>
+                </div>
+              )}
+            </div>
+            {/* Reset buttons, one under each slider: capacity → 0%, modifier → 1.00x. */}
+            <div className="capacity-sliders-row capacity-reset-row">
+              <div className="capacity-slider-column">
+                <button type="button" className="capacity-reset-btn" title="Reset capacity to 0%"
+                  onClick={(e) => { e.stopPropagation(); setSliderValue(0); onCapacityChange(0); }}>↺</button>
+              </div>
+              {onCapacityModifierChange && (
+                <div className="capacity-slider-column modifier-column">
+                  <button type="button" className="capacity-reset-btn" title="Reset modifier to 1.00x"
+                    onClick={(e) => { e.stopPropagation(); setModifierValue(1); onCapacityModifierChange(1); }}>↺</button>
                 </div>
               )}
             </div>
