@@ -1046,9 +1046,37 @@ function GlobalTab() {
 
           <div className="character-controls-grid">
             <div className="character-control-row">
+              <label className="control-inline-label">History window:</label>
+              <select value={chatMemory.historyMode || 'budget'} onChange={(e) => handleChatMemoryChange('historyMode', e.target.value)}>
+                <option value="budget">Fill the model's window (recommended)</option>
+                <option value="count">Fixed message count</option>
+              </select>
+              <span className="control-inline-hint">Fill: recent messages up to the Window fill; then the oldest chunk moves to memory automatically (summarized + recallable).</span>
+            </div>
+            {(chatMemory.historyMode || 'budget') === 'budget' && (
+              <div className="character-control-row">
+                <label className="control-inline-label">Window fill:</label>
+                <select value={String(chatMemory.windowFill || 0.55)} onChange={(e) => handleChatMemoryChange('windowFill', Number(e.target.value))}>
+                  <option value="0.4">40% — lean, fastest</option>
+                  <option value="0.55">55% — recommended</option>
+                  <option value="0.7">70%</option>
+                  <option value="0.9">90% — as much history as fits</option>
+                </select>
+                <span className="control-inline-hint">How much of the model's window the prompt may use before older messages move to memory. More isn't better: the summary, Story Facts and recall carry the long-term story.</span>
+              </div>
+            )}
+            <div className="character-control-row">
+              <label className="checkbox-inline">
+                <input type="checkbox" checked={chatMemory.storyFacts !== false} onChange={(e) => handleChatMemoryChange('storyFacts', e.target.checked)} />
+                Keep a Story Facts list
+              </label>
+              <span className="control-inline-hint">Names, relationships, promises and key events, kept current in the background and sent every reply (one small extra call every 2 replies).</span>
+            </div>
+            <div className="character-control-row" style={(chatMemory.historyMode || 'budget') === 'budget' ? { opacity: 0.5 } : undefined}>
               <label className="control-inline-label">Chat History Depth:</label>
               <input
                 type="number"
+                disabled={(chatMemory.historyMode || 'budget') === 'budget'}
                 value={chatMemory.chatHistoryDepth}
                 onChange={(e) => handleChatMemoryChange('chatHistoryDepth', Math.max(4, parseInt(e.target.value) || 20))}
                 min={4}

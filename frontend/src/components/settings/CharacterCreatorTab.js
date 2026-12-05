@@ -28,6 +28,7 @@ const INFLATED = [
   { value: 'character', label: 'Character' },
   { value: 'both', label: 'Both' },
   { value: 'mix', label: 'Random Mix' },
+  { value: 'pick', label: 'Choose who…' }, // any combination: inflatedPick = ['player','base','m1','m2']
 ];
 
 const OPERATORS = [
@@ -72,18 +73,19 @@ const LOCATIONS = [
 ];
 
 // First + last names per gender — picked locally so names stay varied (LLMs collapse to "Elara").
+// A mix of everyday names (Sarah, Mike, Smith) and less common ones.
 const NAMES = {
   female: {
-    first: ['Mara', 'Delia', 'Sloane', 'Ingrid', 'Talia', 'Brynn', 'Celeste', 'Noor', 'Juniper', 'Vivian', 'Rosalind', 'Kenna', 'Odette', 'Priya', 'Marisol', 'Hazel', 'Ines', 'Margot', 'Saoirse', 'Yuki', 'Daphne', 'Lorelei', 'Nadia', 'Greta', 'Esme', 'Tamsin', 'Willa', 'Camille', 'Freya', 'Lucia'],
+    first: ['Mara', 'Delia', 'Sloane', 'Ingrid', 'Talia', 'Brynn', 'Celeste', 'Noor', 'Juniper', 'Vivian', 'Rosalind', 'Kenna', 'Odette', 'Priya', 'Marisol', 'Hazel', 'Ines', 'Margot', 'Saoirse', 'Yuki', 'Daphne', 'Lorelei', 'Nadia', 'Greta', 'Esme', 'Tamsin', 'Willa', 'Camille', 'Freya', 'Lucia', 'Adaeze', 'Agnes', 'Alba', 'Amara', 'Annika', 'Aurelie', 'Beatrix', 'Bianca', 'Blair', 'Bronwen', 'Calla', 'Carmen', 'Cassia', 'Clio', 'Cosima', 'Dagny', 'Dina', 'Eloise', 'Fenna', 'Fiona', 'Gemma', 'Giada', 'Hana', 'Harriet', 'Helga', 'Imogen', 'Isolde', 'Jessamy', 'Jolie', 'Kaia', 'Kalinda', 'Keiko', 'Lark', 'Liesel', 'Linnea', 'Mabel', 'Maeve', 'Mei', 'Mirela', 'Nell', 'Nerys', 'Ottilie', 'Paloma', 'Petra', 'Philippa', 'Rhea', 'Rosa', 'Ruth', 'Sabine', 'Selin', 'Signe', 'Solveig', 'Suki', 'Sunniva', 'Tova', 'Ulla', 'Valeria', 'Verity', 'Ximena', 'Yara', 'Zadie', 'Zora', 'Anouk', 'Briony', 'Clementine', 'Delphine', 'Effie', 'Fern', 'Gwen', 'Honor', 'Ivy', 'Jada', 'Kirsi', 'Leila', 'Minna', 'Orla', 'Pia', 'Ramona', 'Sena', 'Thea', 'Una', 'Vesna', 'Wanda', 'Ayla', 'Elif', 'Mireille', 'Noemi', 'Oona', 'Romy', 'Tessa', 'Zainab', 'Sarah', 'Jessica', 'Emily', 'Ashley', 'Megan', 'Rachel', 'Lauren', 'Amanda', 'Nicole', 'Stephanie', 'Kayla', 'Brittany', 'Hannah', 'Samantha', 'Katie', 'Jenna', 'Chloe', 'Olivia', 'Emma', 'Madison', 'Abigail', 'Grace', 'Lily', 'Sophie', 'Natalie', 'Allison', 'Morgan', 'Brooke', 'Haley', 'Courtney', 'Danielle', 'Erin', 'Kelsey', 'Lindsay', 'Molly', 'Paige', 'Amber', 'Heather', 'Melissa', 'Kim', 'Tina', 'Jenny', 'Becca', 'Maria', 'Ana', 'Mia', 'Zoe', 'Ella', 'Ruby', 'Holly', 'Leah', 'Jade', 'Kelly', 'Laura', 'Kate', 'Anna', 'Claire', 'Alice', 'Ellie', 'Abby', 'Riley'],
   },
   male: {
-    first: ['Dorian', 'Silas', 'Marcus', 'Theo', 'Rafael', 'Callum', 'Jonah', 'Viktor', 'Elias', 'Malik', 'Desmond', 'Hugo', 'Kenji', 'Lucan', 'Ronan', 'Felix', 'Anders', 'Mateo', 'Grant', 'Isaac', 'Bastian', 'Corwin', 'Darius', 'Emmett', 'Gideon', 'Jasper', 'Nikolai', 'Oren', 'Soren', 'Wade'],
+    first: ['Dorian', 'Silas', 'Marcus', 'Theo', 'Rafael', 'Callum', 'Jonah', 'Viktor', 'Elias', 'Malik', 'Desmond', 'Hugo', 'Kenji', 'Lucan', 'Ronan', 'Felix', 'Anders', 'Mateo', 'Grant', 'Isaac', 'Bastian', 'Corwin', 'Darius', 'Emmett', 'Gideon', 'Jasper', 'Nikolai', 'Oren', 'Soren', 'Wade', 'Abel', 'Adrian', 'Ambrose', 'Arlo', 'August', 'Barnaby', 'Bram', 'Caspian', 'Cedric', 'Cyrus', 'Dashiell', 'Declan', 'Duncan', 'Ezra', 'Fabian', 'Finnian', 'Gareth', 'Hal', 'Henrik', 'Ignatius', 'Ivo', 'Jarek', 'Joaquin', 'Kasimir', 'Kwame', 'Lachlan', 'Leopold', 'Lior', 'Magnus', 'Mattias', 'Milo', 'Nils', 'Obi', 'Otis', 'Pascal', 'Percival', 'Quentin', 'Rasmus', 'Reuben', 'Roderick', 'Rufus', 'Sebastian', 'Stellan', 'Tobias', 'Torsten', 'Ulric', 'Valentin', 'Xavier', 'Yusuf', 'Zane', 'Alaric', 'Benedikt', 'Cormac', 'Dario', 'Emil', 'Florian', 'Ghassan', 'Hector', 'Idris', 'Jago', 'Kaito', 'Laszlo', 'Marek', 'Niall', 'Osric', 'Piet', 'Rhys', 'Sandor', 'Tariq', 'Vaughn', 'Wes', 'Yannick', 'Anselm', 'Bertram', 'Cillian', 'Evander', 'Linus', 'Mike', 'Chris', 'Jake', 'Ryan', 'Tyler', 'Josh', 'Matt', 'Kevin', 'Brian', 'Eric', 'Kyle', 'Justin', 'Brandon', 'Jason', 'Nick', 'Adam', 'Dan', 'Steve', 'Tom', 'Ben', 'Sam', 'Luke', 'Alex', 'Jack', 'Will', 'Andrew', 'Daniel', 'James', 'John', 'David', 'Mark', 'Paul', 'Jeff', 'Scott', 'Greg', 'Tony', 'Joe', 'Rob', 'Zach', 'Cody', 'Derek', 'Dylan', 'Logan', 'Nate', 'Owen', 'Sean', 'Shawn', 'Travis', 'Trevor', 'Connor', 'Evan', 'Aaron', 'Jordan', 'Carlos', 'Luis', 'Omar', 'Jamal', 'Darnell'],
   },
   nonbinary: {
-    first: ['Rowan', 'Sage', 'Quinn', 'Ash', 'Robin', 'Ellis', 'Marlowe', 'Indigo', 'Arden', 'Shay', 'Wren', 'Lake', 'Remy', 'Sol', 'Emery', 'Kit', 'Phoenix', 'River', 'Briar', 'Onyx', 'Jules', 'Lux', 'Nico', 'Rain', 'Tatum', 'Vesper', 'Zephyr', 'Morgan', 'Avery', 'Echo'],
+    first: ['Rowan', 'Sage', 'Quinn', 'Ash', 'Robin', 'Ellis', 'Marlowe', 'Indigo', 'Arden', 'Shay', 'Wren', 'Lake', 'Remy', 'Sol', 'Emery', 'Kit', 'Phoenix', 'River', 'Briar', 'Onyx', 'Jules', 'Lux', 'Nico', 'Rain', 'Tatum', 'Vesper', 'Zephyr', 'Morgan', 'Avery', 'Echo', 'Alder', 'Bay', 'Cael', 'Cove', 'Eden', 'Ember', 'Fen', 'Finch', 'Gray', 'Haven', 'Hollis', 'Ira', 'Jun', 'Kai', 'Lane', 'Lumen', 'Merritt', 'Moss', 'North', 'Oakley', 'Pax', 'Perrin', 'Reed', 'Rue', 'Sable', 'Scout', 'Sky', 'Tal', 'Teal', 'Vale', 'West', 'Winter', 'Yael', 'Ari', 'Bellamy', 'Corin', 'Darcy', 'Ezri', 'Halcyon', 'Jem', 'Linden', 'Nyx', 'Penn', 'Sasha', 'Alex', 'Sam', 'Jordan', 'Taylor', 'Casey', 'Jamie', 'Riley', 'Charlie', 'Jesse', 'Drew', 'Cameron', 'Devon', 'Skyler', 'Reese', 'Kendall', 'Dakota', 'Hayden', 'Parker', 'Peyton', 'Logan', 'Blake', 'Frankie', 'Toni', 'Billie', 'Max', 'Sydney'],
   },
 };
-const LAST_NAMES = ['Voss', 'Hale', 'Marlow', 'Draven', 'Okafor', 'Lindqvist', 'Castellan', 'Reyes', 'Thorne', 'Ashby', 'Kincaid', 'Moreau', 'Sato', 'Blackwood', 'Varga', 'Delacroix', 'Quill', 'Navarro', 'Holloway', 'Stroud', 'Fairfax', 'Mercer', 'Vale', 'Ibarra', 'Winslow', 'Corvin', 'Haldane', 'Petrov', 'Sinclair', 'Rook'];
+const LAST_NAMES = ['Voss', 'Hale', 'Marlow', 'Draven', 'Okafor', 'Lindqvist', 'Castellan', 'Reyes', 'Thorne', 'Ashby', 'Kincaid', 'Moreau', 'Sato', 'Blackwood', 'Varga', 'Delacroix', 'Quill', 'Navarro', 'Holloway', 'Stroud', 'Fairfax', 'Mercer', 'Vale', 'Ibarra', 'Winslow', 'Corvin', 'Haldane', 'Petrov', 'Sinclair', 'Rook', 'Abernathy', 'Adeyemi', 'Albescu', 'Aldridge', 'Amari', 'Bancroft', 'Barros', 'Beaumont', 'Bergstrom', 'Brannigan', 'Calloway', 'Carrow', 'Cho', 'Dahl', 'Danvers', 'Ekwueme', 'Ellery', 'Esposito', 'Falk', 'Farrow', 'Ferreira', 'Gallo', 'Garnet', 'Greaves', 'Halloran', 'Hartigan', 'Hayashi', 'Hendry', 'Iverson', 'Jaramillo', 'Juneau', 'Kaur', 'Keane', 'Kowalczyk', 'Lachance', 'Lemaire', 'Lund', 'Macready', 'Marchetti', 'Mendel', 'Mistry', 'Nakamura', 'Nyberg', 'Oduya', 'Ostrander', 'Pell', 'Penhallow', 'Quintero', 'Radcliffe', 'Ravel', 'Renshaw', 'Rocha', 'Sandoval', 'Savard', 'Sorensen', 'Stanek', 'Szabo', 'Tamura', 'Tennant', 'Thibault', 'Ueda', 'Vance', 'Vasquez', 'Wakeford', 'Whitlock', 'Wolcott', 'Yilmaz', 'Zielinski', 'Achterberg', 'Crowe', 'Dunmore', 'Everly', 'Fontaine', 'Galloway', 'Hargrove', 'Ingram', 'Jessop', 'Kestrel', 'Locke', 'Montague', 'Northcott', 'Prewitt', 'Rourke', 'Strand', 'Tolliver', 'Underhill', 'Vickers', 'Smith', 'Johnson', 'Williams', 'Brown', 'Jones', 'Miller', 'Davis', 'Garcia', 'Rodriguez', 'Wilson', 'Martinez', 'Anderson', 'Taylor', 'Thomas', 'Moore', 'Jackson', 'Martin', 'Lee', 'Thompson', 'White', 'Harris', 'Clark', 'Lewis', 'Robinson', 'Walker', 'Young', 'Allen', 'King', 'Wright', 'Scott', 'Green', 'Baker', 'Adams', 'Nelson', 'Hill', 'Campbell', 'Mitchell', 'Roberts', 'Carter', 'Phillips', 'Evans', 'Turner', 'Torres', 'Parker', 'Collins', 'Edwards', 'Stewart', 'Morris', 'Murphy', 'Cook', 'Rogers', 'Morgan', 'Cooper', 'Peterson', 'Reed', 'Bailey', 'Bell', 'Kelly', 'Howard', 'Ward', 'Cox', 'Richardson', 'Wood', 'Watson', 'Brooks', 'Bennett', 'Gray', 'Hughes', 'Price', 'Sanders', 'Myers', 'Long', 'Ross', 'Foster', 'Powell', 'Jenkins', 'Perry', 'Russell', 'Sullivan', 'Fisher', 'Henderson', 'Coleman', 'Patterson', 'Jordan', 'Reynolds', 'Hamilton', 'Graham', 'Wallace', 'Cole', 'West', 'Stone', 'Hayes', 'Ford', 'Ellis', 'Murray', 'Wells', 'Webb', 'Porter', 'Hunter', 'Hicks', 'Kennedy', 'Warren', 'Dixon', 'Burns', 'Gordon', 'Shaw', 'Holmes', 'Rice', 'Palmer', 'Black', 'Mills', 'Nichols', 'Grant', 'Ferguson', 'Rose', 'Hunt'];
 
 // Story Features — optional dynamic elements, each built programmatically (trees / triggers)
 // with LLM-written text. Bands are fixed so features never collide with each other.
@@ -96,7 +98,6 @@ const STORY_FEATURES = [
   { key: 'stakes', label: 'Stakes & Endings', hint: 'Something is at stake, and (without Enforce Bursting) a random ending type.' },
   { key: 'minigame', label: 'Minigame Beat', hint: 'A game at 31–40% (dice, coin, rock-paper-scissors or wheel) — losing has consequences.' },
   { key: 'groupDynamics', label: 'Group Dynamics', hint: 'Multi-Char only — rivalry, a member switching sides, or competition over the pump.', multiOnly: true },
-  { key: 'keywordGate', label: 'Keyword Gate', hint: 'At 81–90% the story waits until [Player] says a demanded word.' },
   { key: 'lore', label: 'Lore Entries', hint: 'A dictionary group for this card (the place, the group or reason behind the plot, side characters) — keyword-triggered, so it only costs context when mentioned.' },
 ];
 const PACING = [
@@ -169,6 +170,24 @@ const seededRandom = (seed) => {
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 };
 const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+// Names already in use (your characters, group members, personas, recent generations) — fixed per
+// run at its start so Resume/Reroll replay the same picks. pickFirst/pickLast skip them and each
+// other within the run; an exhausted pool falls back to the whole pool.
+let runTakenNames = new Set();
+const RECENT_NAMES_KEY = 'chargen.recentNames';
+const pickFresh = (arr) => { const free = arr.filter(n => !runTakenNames.has(n.toLowerCase())); const n = pick(free.length ? free : arr); runTakenNames.add(n.toLowerCase()); return n; };
+const pickFirst = (gender) => pickFresh((NAMES[gender] || NAMES.female).first);
+const pickLast = () => pickFresh(LAST_NAMES);
+const FAMILY_RE = /\b(sister|brother|sibling|twin|mother|mom|mum|mommy|father|dad|daddy|daughter|son|aunt|auntie|uncle|niece|nephew|cousin|grand\w*|wife|husband|spouse|step\w*|half-\w+|family|relative|kin)\b/i;
+// The surname a family member should share, or '' when the relation isn't family.
+function familySurnameFor(relation, { charName, playerName }) {
+  const r = String(relation || '');
+  if (!FAMILY_RE.test(r)) return '';
+  const toPlayer = /(\[player\]|\bplayer)['’]s\s+(\w+\s+)?(sister|brother|sibling|twin|mother|mom|mum|father|dad|daughter|son|aunt|uncle|niece|nephew|cousin|grand\w*|wife|husband|spouse|step\w*|half-\w+)/i.test(r);
+  const src = toPlayer ? playerName : charName;
+  const parts = String(src || '').trim().split(/\s+/);
+  return parts.length > 1 ? parts[parts.length - 1] : '';
+}
 const uid = (p) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -235,6 +254,22 @@ const SELF_POP_SAFE = pmap('selfPopSafe');
 const TONE = pmap('tone');
 
 // Strip common LLM preamble/wrapping and normalise placeholders.
+
+// Story items: near-duplicate detection ("Lubricant" ≈ "Lubricating gel" ≈ "Lube", "Tape measure" ≈
+// "Measuring tape", "Cuffs" ≈ "Wrist cuffs"). Word stems as a set; same set or one inside the other.
+const ITEM_STOP = new Set(['a', 'an', 'the', 'of', 'and', 'with', 'set', 'pair']);
+const ITEM_SYN = { lube: 'lubri', strap: 'strap', manacl: 'cuff', shackl: 'cuff', restr: 'cuff' };
+const itemStems = (n) => new Set(String(n || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/)
+  .filter(w => w && !ITEM_STOP.has(w)).map(w => { const st = w.replace(/(es|s)$/, '').slice(0, 5); return ITEM_SYN[st] || st; }));
+function sameItem(a, b) {
+  const A = itemStems(a), B = itemStems(b);
+  if (!A.size || !B.size) return false;
+  const [small, big] = A.size <= B.size ? [A, B] : [B, A];
+  return [...small].every(w => big.has(w));
+}
+// Comfort / ambience props the model likes to invent that never matter to the story.
+const USELESS_ITEM_RE = /\b(towel|warmer|pillow|cushion|blanket|candle|robe|rug|mat|bath\s*salt|bath\s*bomb|bathrobe|slipper|music|speaker|playlist|lamp|light|drink|wine|glass|cup|mug|snack|chair|stool|bed|sheet|incense|diffuser|oil\s*burner|tray|table|mirror)s?\b/i;
+
 function cleanText(raw, { personaName, charName } = {}) {
   let t = String(raw || '').trim();
   t = t.replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/i, '');
@@ -310,7 +345,7 @@ let lastSavedCreator = null;
 let lastRun = null; // { seed, cache: Map, stepKeys: { [label]: Set }, status, savedId, personaId, loreGroupId, name }
 
 function CharacterCreatorTab() {
-  const { settings, api, personas, sendWsMessage } = useApp();
+  const { settings, api, personas, characters, sendWsMessage } = useApp();
   const { showError, showSuccess } = useError();
   const navigate = useNavigate();
 
@@ -318,6 +353,7 @@ function CharacterCreatorTab() {
   const [personality, setPersonality] = useState('Nice');
   const [inflated, setInflated] = useState('player');
   const [inflatedSurprise, setInflatedSurprise] = useState(false);
+  const [inflatedPick, setInflatedPick] = useState(['player']);
   const [operator, setOperator] = useState('character');
   const [operatorSurprise, setOperatorSurprise] = useState(false);
   const [types, setTypes] = useState(['air']);
@@ -363,7 +399,7 @@ function CharacterCreatorTab() {
   // then save (debounced) on change — never before hydration, or defaults would clobber them.
   const persisted = {
     gender: [gender, setGender], personality: [personality, setPersonality],
-    inflated: [inflated, setInflated], inflatedSurprise: [inflatedSurprise, setInflatedSurprise],
+    inflated: [inflated, setInflated], inflatedSurprise: [inflatedSurprise, setInflatedSurprise], inflatedPick: [inflatedPick, setInflatedPick],
     operator: [operator, setOperator], operatorSurprise: [operatorSurprise, setOperatorSurprise],
     types: [types, setTypes], typesSurprise: [typesSurprise, setTypesSurprise],
     location: [location, setLocation], locationSurprise: [locationSurprise, setLocationSurprise],
@@ -440,6 +476,7 @@ function CharacterCreatorTab() {
     // The player's Hard Limits (active persona) bound everything the creator writes.
     const hardLimits = villainMode ? [] : String(activePersona?.hardLimits || '').split('\n').map(x => x.trim()).filter(Boolean);
     if (hardLimits.length) prompt = `${prompt}\n\n=== THE PLAYER'S HARD LIMITS — never include these, anywhere ===\n${hardLimits.join('\n')}\n=== END ===`;
+    if (!noGuidance) prompt = `${prompt}\n\nNames: people related by family (siblings, twins, parents, children, cousins, aunts/uncles, spouses) share the SAME last name — reuse the relative's surname exactly. Unrelated people never share one.`;
     const fullPrompt = !noGuidance && guidanceRef.current
       ? `${prompt}\n\n=== CREATOR'S GUIDANCE — MUST FOLLOW ===\n${guidanceRef.current}\nApply this to WHAT you write (people, relationships, tone, events). Keep the exact output format requested above.\n=== END GUIDANCE ===`
       : prompt;
@@ -487,6 +524,14 @@ function CharacterCreatorTab() {
     if (running) { handleAbort(); return; }
     if (mode === 'new' || !lastRun) {
       lastRun = { seed: (Math.random() * 2 ** 31) >>> 0, cache: new Map(), stepKeys: {}, status: 'running', savedId: null, personaId: null, loreGroupId: null, name: '' };
+      const taken = [];
+      for (const c of (characters || [])) {
+        taken.push(...String(c.name || '').split(/\s+/));
+        for (const m of (c.multiChar?.characters || [])) taken.push(...String(m.name || '').split(/\s+/));
+      }
+      for (const pe of (personas || [])) taken.push(...String(pe.displayName || '').split(/\s+/));
+      try { taken.push(...(JSON.parse(localStorage.getItem(RECENT_NAMES_KEY) || '[]') || [])); } catch (e) { /* storage off */ }
+      lastRun.takenNames = taken.map(n => String(n).toLowerCase().replace(/[^\p{L}'-]/gu, '')).filter(Boolean);
     } else if (mode === 'reroll') {
       for (const k of lastRun.stepKeys[rerollLabel] || []) lastRun.cache.delete(k);
     }
@@ -494,6 +539,7 @@ function CharacterCreatorTab() {
     lastRun.mode = mode === 'reroll' || (mode === 'resume' && lastRun.savedId) ? 'update' : 'create';
     lastRun.stepKeys = mode === 'new' ? {} : lastRun.stepKeys;
     rand = seededRandom(lastRun.seed);
+    runTakenNames = new Set(lastRun.takenNames || []);
     setRunInfo({ ...lastRun });
     const gText = String(guidance || '').trim().slice(0, 600);
     guidanceRef.current = gText;
@@ -523,8 +569,9 @@ OPERATOR: <player, character, story, shared, or NONE — who runs the pump>
 PLAYER_GENDER: <female, male, nonbinary, or NONE — the player's gender>
 WELCOMES: <1, 2 or 3 — how many opening messages, or NONE>
 MEMBERS: <0, 1 or 2 — how many EXTRA characters besides the main one, or NONE>
-MEMBER1: <first extra character: name | who they are to the player and to the main character | female, male or nonbinary — or NONE. Leave any part blank if not given>
+MEMBER1: <first extra character: name | who they are to the player and to the main character (keep family ties explicit, e.g. "the main character's sister", "the player's mother") | female, male or nonbinary — or NONE. Leave any part blank if not given>
 MEMBER2: <second extra character, same format — or NONE>
+INFLATED_WHO: <EVERY person who gets inflated, comma-separated: "player" for the player, otherwise the characters' names — or NONE>
 BURSTING: <yes or no — must the story end in a burst/pop, or NONE>
 CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidance: true, fmt: true });
         const field = (k) => {
@@ -571,6 +618,21 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
           return { name: /^[\p{L}][\p{L}' .-]{0,39}$/u.test(nm || '') && !/^none$/i.test(nm) ? nm : '', relation: rel && !/^none$/i.test(rel) ? rel.slice(0, 160) : '', gender: gen(gd || '') };
         }).filter(m => m.name || m.relation);
         if (gms.length) { ov.guidedMembers = gms; if (ov.multiChar === undefined) { ov.multiChar = true; ov.extraCount = Math.max(gms.length, Number(ov.extraCount) || 0); } }
+        // Exactly who is inflated, by name → any combination (player / main character / member N).
+        const whoList = field('INFLATED_WHO').split(/,|\band\b|&/).map(x => x.trim().toLowerCase().replace(/^["'*\[]+|["'*.\]]+$/g, '')).filter(Boolean);
+        if (whoList.length) {
+          const firstOf = (n) => String(n || '').toLowerCase().split(/\s+/)[0];
+          const mainName = firstOf(field('NAME'));
+          const pickSet = new Set();
+          for (const w0 of whoList) {
+            if (/^(player|the player|you|me|myself|\[?player\]?)$/.test(w0)) { pickSet.add('player'); continue; }
+            if (mainName && firstOf(w0) === mainName) { pickSet.add('base'); continue; }
+            const mi = gms.findIndex(m => m.name && firstOf(m.name) === firstOf(w0));
+            if (mi >= 0) pickSet.add(`m${mi + 1}`);
+            else if (/^(main character|the character|character)$/.test(w0)) pickSet.add('base');
+          }
+          if (pickSet.size) { ov.inflated = 'pick'; ov.inflatedPick = [...pickSet]; }
+        }
         console.log('[CharacterCreator] guidance overrides:', ov);
       } catch (e) {
         if (e?.message === 'cancelled') {
@@ -594,6 +656,7 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
       createCheckpoints: has('createCheckpoints') ? ov.createCheckpoints : createCheckpoints,
       checkpointLevel: ov.checkpointLevel || checkpointLevel,
       inflated: ov.inflated || inflated, inflatedSurprise: ov.inflated ? false : inflatedSurprise,
+      inflatedPick: ov.inflatedPick || inflatedPick,
       operator: ov.operator || operator, operatorSurprise: ov.operator ? false : operatorSurprise,
       location: ov.location || location, locationSurprise: ov.location ? false : locationSurprise,
       customLocation: ov.customLocation || customLocation,
@@ -612,11 +675,12 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
     const { gender, personality, inflated, inflatedSurprise, operator, operatorSurprise, location, locationSurprise, customLocation, plot, plotSurprise, personaGender, nameOverride, customPlot, types, typesSurprise, customType,
       welcomeCount, multiChar, extraCount, enforceBursting, createCheckpoints, checkpointLevel } = o;
     const guidedMembers = Array.isArray(o.guidedMembers) ? o.guidedMembers : [];
+    const inflatedPickRun = Array.isArray(o.inflatedPick) ? o.inflatedPick : [];
 
     // ---- Resolve choices (Surprise Me picks at random) ----
 
     const g = GENDERS.find(x => x.value === gender) || GENDERS[0];
-    const who = inflatedSurprise ? pick(INFLATED).value : inflated;
+    const who = inflatedSurprise ? pick(INFLATED.filter(x => x.value !== 'pick')).value : (inflated === 'pick' && !multiChar ? 'player' : inflated);
     const op = operatorSurprise ? pick(OPERATORS).value : operator;
     let typeVals = typesSurprise
       ? [...INFLATION_TYPES].sort(() => rand() - 0.5).slice(0, 1 + Math.floor(rand() * 2)).map(t => t.value)
@@ -635,9 +699,10 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
     const methodProse = methods.map(m => m.prose).join(', and/or ');
     const methodLabel = methods.map(m => m.label).join(' + ');
 
-    const charName = nameOverride || `${pick(NAMES[g.value].first)} ${pick(LAST_NAMES)}`;
+    const charName = nameOverride || `${pickFirst(g.value)} ${pickLast()}`;
     const newPersonaG = createPersona ? (GENDERS.find(x => x.value === personaGender) || GENDERS[0]) : null;
     const personaName = createPersona ? '' : (activePersona?.displayName || '');
+    const personaSurnameRef = { name: createPersona ? `X ${pickLast()}` : '' }; // the new persona's surname, picked now
     const personaPronouns = newPersonaG ? newPersonaG.pronouns : (activePersona?.pronouns || 'they/them');
     // Persona gender drives how the player is written (body, address, pet names) — the text still
     // uses [Player]/[Gender] so names and pronouns resolve per persona at runtime.
@@ -667,8 +732,8 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
     const variantWho = [who];
     for (let v = 1; v < nWelcome; v++) {
       if (!randomTargets) { variantWho.push(who); continue; }
-      const unused = INFLATED.map(x => x.value).filter(x => !variantWho.includes(x));
-      variantWho.push(unused.length ? pick(unused) : pick(INFLATED).value);
+      const unused = INFLATED.map(x => x.value).filter(x => x !== 'pick' && !variantWho.includes(x));
+      variantWho.push(unused.length ? pick(unused) : pick(INFLATED.filter(x => x.value !== 'pick')).value);
     }
     // Pump operator per variant. A Story Char operator is an "internal" supporting character —
     // same gender as the main character, generated per variant, and written ONLY into that
@@ -677,10 +742,9 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
     const makeOp = (value) => {
       if (value === 'mix') return { op: 'mix', names: [] }; // resolved once the group cast exists
       if (value !== 'story') return { op: value };
-      const pool = NAMES[g.value].first.filter(n => !usedFirst.has(n));
-      const first = pick(pool.length ? pool : NAMES[g.value].first);
+      const first = pickFirst(g.value);
       usedFirst.add(first);
-      return { op: 'story', npcName: `${first} ${pick(LAST_NAMES)}`, npcProfile: '' };
+      return { op: 'story', npcName: `${first} ${pickLast()}`, npcProfile: '' };
     };
     const variantOps = [makeOp(op)];
     for (let v = 1; v < nWelcome; v++) {
@@ -708,8 +772,7 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
         const gm = guidedMembers[i] || {}; // named / related in the guidance → used as given
         const mg = (gm.gender && GENDERS.find(x => x.value === gm.gender)) || (memberGender === 'same' ? g : memberGender === 'random' ? pick(GENDERS) : (GENDERS.find(x => x.value === memberGender) || g));
         const mp = memberPersonality === 'auto' ? '' : memberPersonality === 'random' ? pick(PERSONALITIES) : memberPersonality;
-        const pool = NAMES[mg.value].first.filter(n => !usedFirst.has(n));
-        const first = pick(pool.length ? pool : NAMES[mg.value].first);
+        const first = pickFirst(mg.value);
         usedFirst.add(first);
         // Not everyone is on the character's side: some are the player's friend or a near-stranger.
         const relations = [
@@ -719,7 +782,9 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
           'a stranger who just happens to be here',
         ];
         const relation = gm.relation || pick(relations.filter(r => !extras.some(x => x.relation === r)));
-        const memberName = gm.name ? (gm.name.includes(' ') ? gm.name : `${gm.name} ${pick(LAST_NAMES)}`) : `${first} ${pick(LAST_NAMES)}`;
+        // Family share a surname: "[Player]'s sister" → the player's, any other family tie → the main character's.
+        const kin = familySurnameFor(relation, { charName, playerName: createPersona ? personaSurnameRef.name : (activePersona?.displayName || '') });
+        const memberName = gm.name ? (gm.name.includes(' ') ? gm.name : `${gm.name} ${kin || pickLast()}`) : `${first} ${kin || pickLast()}`;
         if (gm.name) usedFirst.add(gm.name.split(' ')[0]);
         extras.push({ arrivalOffset: 1 + Math.floor(rand() * 6), id: `m-${Date.now()}-${i + 1}`, name: memberName, relation, g: mg, ptype: mp, description: '', personality: '', hardInstruct: '', pumpable: false });
       }
@@ -739,6 +804,11 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
         const mem = extras.filter(() => coin());
         variantWho[v] = pl && base ? 'both' : pl ? 'player' : 'character';
         variantMembers[v] = new Set(mem.map(m => m.id));
+      } else if (raw === 'pick') {
+        const pl = inflatedPickRun.includes('player'); const base = inflatedPickRun.includes('base');
+        variantWho[v] = pl && base ? 'both' : pl ? 'player' : base ? 'character' : 'none';
+        variantMembers[v] = new Set(extras.filter((m, i) => inflatedPickRun.includes(`m${i + 1}`)).map(m => m.id));
+        if (variantWho[v] === 'none' && !variantMembers[v].size) variantWho[v] = 'player'; // nothing ticked
       } else {
         variantMembers[v] = new Set((raw === 'character' || raw === 'both') ? extras.map(m => m.id) : []);
       }
@@ -759,8 +829,10 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
     // A shared set tracks ONE gauge (the player's if any welcome inflates the player). A welcome that
     // inflates only the character would then never move it — none of its beats would fire — so
     // welcomes that track different gauges always get their own sets.
-    const trackOf = (w) => (w === 'player' || w === 'both' ? 'player' : 'char');
-    const forcedPerWelcome = nWelcome > 1 && !perWelcomeCkpts && new Set(variantWho.map(trackOf)).size > 1;
+    // The gauge a story's stage directions follow: the player if inflated, else the main character,
+    // else the first inflated member.
+    const trackKeyOf = (w, ms) => (w === 'player' || w === 'both' ? 'player' : w === 'character' ? 'base' : (extras.find(m => ms && ms.has(m.id))?.id || 'base'));
+    const forcedPerWelcome = nWelcome > 1 && !perWelcomeCkpts && new Set(variantWho.map((w, i) => trackKeyOf(w, variantMembers[i]))).size > 1;
     if (forcedPerWelcome) perWelcomeCkpts = true;
     // Ending (Stakes & Endings, no forced burst). Reversal needs someone to put the character on the
     // pump at the end: only when every welcome inflates just [Player] and the character side pumps.
@@ -1050,14 +1122,16 @@ BEAT: <one short sentence: the moment it surfaces in the scene — no dialogue>`
         const playerInflated = w === 'player' || w === 'both';
         const charInflated = w === 'character' || w === 'both';
         const victimText = sp.varies ? `${victimOf(w, ms)} (exactly who varies by opening — follow the scenario)` : victimOf(w, ms);
-        // Primary track = player capacity when the player is inflated, else the character's.
-        const track = playerInflated ? 'player' : 'char';
+        // Primary track = player capacity when the player is inflated, else the main character's, else
+        // the first inflated member's (a member-only story follows THAT member's gauge).
+        const body = trackKeyOf(w, ms);
+        const track = body === 'player' ? 'player' : 'char';
+        const trackName = body === 'player' ? '[Player]' : body === 'base' ? charName : (extras.find(m => m.id === body)?.name || charName);
         const autoPumpOperator = sp.autoPump; // char/NPC drives the real pump (in EVERY welcome, for a shared set)
         // ---- Native Beats & Events (no checkpoints) ----
         // beats: one timeline set for this story/welcome. ▬ While beats carry the per-band writing
         // guidance; ◆ At beats carry each generated step as a story direction for the next replies,
         // or fire an Event (choices, pump controls, arrivals, story items, minigame).
-        const body = track === 'player' ? 'player' : 'base';
         const tag = sp.tag || '';
         const beats = [];
         const events = [];
@@ -1078,11 +1152,11 @@ BEAT: <one short sentence: the moment it surfaces in the scene — no dialogue>`
           const isClimax = rk === '91-100';
           const isBurst = rk === '100+';
           const climaxNote = isBurst
-            ? `This is the BURST: ${track === 'player' ? '[Player]' : charName} has gone past the limit and pops. Write the burst moment and its immediate aftermath.`
+            ? `This is the BURST: ${trackName} has gone past the limit and pops. Write the burst moment and its immediate aftermath.`
             : isClimax
               ? (enforceBursting ? `This is the climax: ${victimText} is at absolute capacity and right on the verge of bursting — ${operatorText} keeps going.` : `This is the climax: ${victimText} is impossibly full — ${ending ? ending.prose : 'the inflation stops at the very edge, nobody bursts'}.`)
               : '';
-          const raw = await run(async () => llm(`You are designing one stage of an inflation roleplay. It applies while ${track === 'player' ? '[Player]' : charName}'s belly is in this range.
+          const raw = await run(async () => llm(`You are designing one stage of an inflation roleplay. It applies while ${trackName}'s belly is in this range.
 ${brief}
 
 Scenario: ${scenario}
@@ -1091,7 +1165,7 @@ This stage: ${lo}%-${hi}% capacity — ${RANGE_STAGE[rk]}. ${climaxNote}
 How big the belly actually is at this point (stay accurate to this — do not exaggerate early sizes): ${theme(rk)}
 ${priorBeats.length ? `Earlier beats already used (do NOT repeat them, escalate from them):\n${priorBeats.slice(-6).map(b => `- ${b}`).join('\n')}\n` : ''}
 Write EXACTLY this format:
-THEME: <1-2 sentences of guidance for how the scene and ${track === 'player' ? "[Player]'s" : `${charName}'s`} body should be written at this fullness${w === 'both' ? ` — describe ONLY ${track === 'player' ? '[Player]' : charName}'s belly here; ${track === 'player' ? charName : '[Player]'}'s fullness is tracked separately` : ''}>
+THEME: <1-2 sentences of guidance for how the scene and ${trackName}'s body should be written at this fullness${inflatedPeople(w, ms).length > 1 ? ` — describe ONLY ${trackName}'s belly here; the others' fullness is tracked separately` : ''}>
 ${Array.from({ length: nSteps }, (_, i) => `STEP ${i + 1}: <a short story BEAT, under 20 words${i > 0 ? ', escalating from the previous step' : ''}>`).join('\n')}
 
 STEP RULES — these land later, in the middle of a live roleplay whose exact events you cannot see, so each beat must fit ANY moment of the scene:
@@ -1107,13 +1181,15 @@ Good: "${charName} notices how quickly the belly is rounding and teases [Player]
           if (!isBurst) {
             const th = themeM ? clean(themeM[1]) : theme(rk);
             beats.push({ id: uid('bt'), label: `${lo}-${hi}%`, body, mode: 'while', from: lo, to: hi, steer: th, when: '' });
-            if (charInflated && track === 'player') beats.push({ id: uid('bt'), label: `${charName.split(' ')[0]} ${lo}-${hi}%`, body: 'base', mode: 'while', from: lo, to: hi, steer: FALLBACK_THEMES[rk], when: '' });
+            if (charInflated && body !== 'base') beats.push({ id: uid('bt'), label: `${charName.split(' ')[0]} ${lo}-${hi}%`, body: 'base', mode: 'while', from: lo, to: hi, steer: FALLBACK_THEMES[rk], when: '' });
+            // Every other inflated member gets their own fullness guidance on their own gauge.
+            for (const m of extras.filter(x => ms && ms.has(x.id) && x.id !== body)) beats.push({ id: uid('bt'), label: `${m.name.split(' ')[0]} ${lo}-${hi}%`, body: m.id, mode: 'while', from: lo, to: hi, steer: `${m.name.split(' ')[0]}: ${FALLBACK_THEMES[rk]}`, when: '' });
           }
-          if (!stepTexts.length && !isBurst) stepTexts.push(`${charName} reacts in character to how full ${track === 'player' ? '[Player]' : charName} is getting — ${RANGE_STAGE[rk]}.`);
+          if (!stepTexts.length && !isBurst) stepTexts.push(`${charName} reacts in character to how full ${trackName} is getting — ${RANGE_STAGE[rk]}.`);
           priorBeats.push(...stepTexts);
           if (isBurst) {
             // The burst lands at 100 (pumps stop at the ceiling, so a 100+ band may never be reached).
-            steerBeat(100, 'Burst', stepTexts[0] || `${track === 'player' ? '[Player]' : charName} reaches the absolute limit and bursts. ${charName} reacts in character (${personality.toLowerCase()}).`, 1);
+            steerBeat(100, 'Burst', stepTexts[0] || `${trackName} reaches the absolute limit and bursts. ${charName} reacts in character (${personality.toLowerCase()}).`, 1);
             continue;
           }
           // Each step waits for its own % inside the band — normal replies happen in between.
@@ -1124,7 +1200,7 @@ Good: "${charName} notices how quickly the belly is rounding and teases [Player]
               : `${op === 'story' ? npcName : op === 'character' ? charName : 'Whoever is running the pump'} shuts it off at the very edge — [Player] is as full as [Gender] can possibly be, and ${charName} savours the moment.`, 1);
           }
           if (isClimax && charInflated && !enforceBursting) beats.push({ id: uid('bt'), label: `${charName.split(' ')[0]} at the edge`, body: 'base', mode: 'at', at: 99, chance: 100, repeat: false, steer: `The pump stops — ${charName} is impossibly full, right at the edge, and reacts in character.`, steerReplies: 1, eventId: '', when: '' });
-          if (isClimax && charInflated && enforceBursting && track !== 'char') beats.push({ id: uid('bt'), label: `${charName.split(' ')[0]} bursts`, body: 'base', mode: 'at', at: 100, chance: 100, repeat: false, steer: `${charName} reaches the absolute limit and bursts.`, steerReplies: 1, eventId: '', when: '' });
+          if (isClimax && charInflated && enforceBursting && body !== 'base') beats.push({ id: uid('bt'), label: `${charName.split(' ')[0]} bursts`, body: 'base', mode: 'at', at: 100, chance: 100, repeat: false, steer: `${charName} reaches the absolute limit and bursts.`, steerReplies: 1, eventId: '', when: '' });
         }
 
         // Bands without a generated stage still get the Pacing theme as a While beat.
@@ -1134,7 +1210,7 @@ Good: "${charName} notices how quickly the belly is rounding and teases [Player]
         }
 
         // ---- Climax pump controls (always, story beats or not) — one Event at the edge ----
-        const climaxMembers = extras.filter(m => m.pumpable && ms && ms.has(m.id));
+        const climaxMembers = extras.filter(m => m.pumpable && ms && ms.has(m.id) && (m.id !== body || !enforceBursting)); // the tracked member bursts via the Burst beat
         const climaxNodes = [];
         if (track === 'player' && autoPumpOperator) {
           if (enforceBursting) climaxNodes.push(act('pump', { state: 'on', who: 'player', durationMode: 'percent_until', duration: '100', awaitCompletion: true }));
@@ -1190,6 +1266,7 @@ Make the three options clearly different (for example: beg, defy, play along). N
             { label: 'Play along', beat: `${charName} is surprised and pleased that [Player] plays along.`, end: `${charName} rewards [Player] for playing along as the climax hits.` },
           ];
           const ev = choiceEvent(question, opts);
+          ev.direction.mandatory = true; // the pick shapes the climax — no dismiss
           atBeat(55, 'Turning point', { eventId: ev.id });
           // The climax follows through on the pick ([EventPick:…] resolves to what [Player] chose).
           steerBeat(97, 'Pay-off', `At the turning point [Player] chose "[EventPick:${ev.name}]". Follow through on it now: ${opts.map(o => `if "${o.label}" — ${o.end || o.beat}`).join('; ')}.`, 2);
@@ -1312,20 +1389,27 @@ RELENT: <one sentence: how ${charName} reacts once [Player] says it>`, 160, { fm
         // ---- Story items: props this story would actually use (created in the library if missing) ----
         const items = [];
         if (plan) {
+          // Existing library first: the model reuses those names; new items only when nothing fits.
+          let libNames = [];
+          try { libNames = ((await apiFetch(`${API_BASE}/api/story-devices`))?.devices || []).map(d => d.name).filter(Boolean); } catch (e) { /* offline — just generate */ }
           const raw = await run(async () => llm(`You are choosing props for an inflation roleplay scene.
 ${brief}
 
 Scenario: ${scenario}
 
-List 2-3 physical items this exact scene would plausibly use on someone during the inflation — not the pump, tube or nozzle themselves (e.g. restraints, a gag, a blindfold, a stethoscope, a measuring tape, a timer, a corset). Use EXACTLY one line each:
-ITEM: <name, 1-3 words> | <what it looks like, under 15 words> | <how it is used on someone, under 15 words> | <what happens when it comes off, under 15 words>`, 260, { fmt: true }));
+List 2-3 items that someone in this scene actively uses ON the inflated person's body — something put on, in or around them that restrains, gags, blinds, measures, monitors, squeezes or stimulates them (e.g. cuffs, a gag, a blindfold, a stethoscope, a tape measure, a corset, a collar). Not the pump, tube or nozzle. NOT furniture, bath or spa accessories, towels, pillows, blankets, warmers, candles, music, drinks or room decor — only things that act on the body and change the scene.
+${libNames.length ? `Items that already exist — if one fits, use it with EXACTLY this name instead of inventing a similar one: ${libNames.join(', ')}.\n` : ''}Each item must be different. Use EXACTLY one line each:
+ITEM: <name, 1-3 words> | <what it looks like, under 15 words> | <how it is used on someone, under 15 words> | <what happens when it comes off, under 15 words>`, 300, { fmt: true }));
           for (const m of String(raw).matchAll(/ITEM\s*:\s*([^\n]+)/gi)) {
             const [name, description, usage, endText] = m[1].split('|').map(x => clean(x || '').replace(/["*]/g, '').trim());
-            if (name && name.split(/\s+/).length <= 4 && description && usage) items.push({ name: name.replace(/^\w/, c => c.toUpperCase()), description, usage, endText: endText || '' });
+            if (!name || name.split(/\s+/).length > 4 || !description || !usage) continue;
+            if (USELESS_ITEM_RE.test(name)) continue; // ambience / comfort props do nothing in the story
+            if (items.some(x => sameItem(x.name, name))) continue; // no doubles within one card
+            items.push({ name: name.replace(/^\w/, c => c.toUpperCase()), description, usage, endText: endText || '' });
           }
           // Who uses them on whom: the operator on the inflated body.
           const byName = op === 'story' ? npcName : op === 'character' ? charName : op === 'player' ? '[Player]' : charName;
-          const onKey = track === 'player' ? 'player' : 'base';
+          const onKey = body;
           items.slice(0, 3).forEach((it, i) => {
             it.ref = uid('itemref'); // resolved to a library id at save time
             const ev = addEvent(`Use the ${it.name.toLowerCase()}`, { devicePick: { pick: 'random', deviceIds: [it.ref], on: onKey, by: byName, replies: 3 } });
@@ -1452,7 +1536,7 @@ ${style}`, 700)), welcomeSpeakers(o)));
       if (!perWelcomeCkpts) {
         const anyP = variantWho.some(x => x === 'player' || x === 'both');
         const anyB = variantWho.some(x => x === 'character' || x === 'both');
-        const uw = anyP && anyB ? 'both' : anyP ? 'player' : 'character';
+        const uw = anyP && anyB ? 'both' : anyP ? 'player' : anyB ? 'character' : 'none';
         const ums = new Set(variantMembers.flatMap(set => [...set]));
         const sameOp = variantOps.every(x => x === variantOps[0] || (x.op === variantOps[0].op && x.op !== 'story' && x.op !== 'mix'));
         const uo = sameOp ? variantOps[0] : { op: 'any' };
@@ -1520,8 +1604,7 @@ ENTRY: <short name> | <2-4 lowercase trigger words or phrases, comma-separated> 
       // progress list stays in order; created + activated right after the card). Text uses [Player]. ----
       let personaDraft = null;
       if (createPersona) {
-        const pool = NAMES[newPersonaG.value].first.filter(n => !usedFirst.has(n));
-        const pFirst = pick(pool.length ? pool : NAMES[newPersonaG.value].first);
+        const pFirst = pickFirst(newPersonaG.value);
         usedFirst.add(pFirst);
         const playerOps = variantOps.some(o => o.op === 'player' || o.op === 'shared' || (o.op === 'mix' && o.includesPlayer));
         const raw = await run(async () => llm(`You are creating the PLAYER CHARACTER for a roleplay — the person written as [Player].
@@ -1552,7 +1635,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         let voice = grab('VOICE').replace(/^["“']+|["”']+$/g, '');
         if (voice && !/^speak like/i.test(voice)) voice = `Speak like ${voice.replace(/^[A-Z]/, c => c.toLowerCase())}`;
         personaDraft = {
-          displayName: `${pFirst} ${pick(LAST_NAMES)}`,
+          displayName: `${pFirst} ${personaSurnameRef.name.split(' ').pop()}`,
           pronouns: newPersonaG.pronouns,
           appearance: grab('APPEARANCE'),
           personality: grab('PERSONALITY'),
@@ -1727,7 +1810,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
             const next = [...lib];
             const refToId = {};
             for (const it of storyItems) {
-              let d = next.find(x => (x.name || '').toLowerCase() === it.name.toLowerCase());
+              let d = next.find(x => sameItem(x.name, it.name)); // "Lubricant" reuses "Lubricating gel"
               if (!d) { d = { id: uid('dev'), name: it.name, description: it.description, usage: it.usage, endText: it.endText, roundNotes: '' }; next.push(d); }
               refToId[it.ref] = d.id;
             }
@@ -1747,6 +1830,12 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
       const saved = updating ? { ...(await api.updateCharacter(lastRun.savedId, card) || {}), id: lastRun.savedId } : await api.createCharacter(card);
       lastRun.savedId = saved?.id || lastRun.savedId;
       lastRun.name = charName;
+      // Remember this card's names so the next generations pick different ones (last 120 kept).
+      try {
+        const mine = [charName, ...extras.map(m => m.name), personaDraft?.displayName].filter(Boolean).flatMap(n => String(n).split(/\s+/)).map(n => n.toLowerCase());
+        const prev = JSON.parse(localStorage.getItem(RECENT_NAMES_KEY) || '[]') || [];
+        localStorage.setItem(RECENT_NAMES_KEY, JSON.stringify([...new Set([...prev, ...mine])].slice(-120)));
+      } catch (e) { /* storage off */ }
       // Generated cards expect the model to drive devices — make sure the global switch is on
       // (the card's own AI Pump Control is a no-op while it's off).
       if (!settings?.globalCharacterControls?.allowLlmDeviceControl) {
@@ -1854,6 +1943,18 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           <select value={inflated} disabled={disabled || inflatedSurprise} onChange={(e) => setInflated(e.target.value)}>
             {INFLATED.map(x => <option key={x.value} value={x.value}>{inflatedLabel(x, multiChar)}</option>)}
           </select>
+          {inflated === 'pick' && !inflatedSurprise && (
+            <div className="cc-type-list">
+              {[{ k: 'player', l: 'Player' }, { k: 'base', l: multiChar ? 'Main character' : 'Character' },
+                ...(multiChar ? Array.from({ length: Math.max(1, Math.min(2, Number(extraCount) || 1)) }, (_, i) => ({ k: `m${i + 1}`, l: `Group member ${i + 1}` })) : []),
+              ].map(x => (
+                <div key={x.k} className={`cc-type-row${inflatedPick.includes(x.k) ? ' is-checked' : ''}`}>
+                  {check(inflatedPick.includes(x.k), () => setInflatedPick(p => (p.includes(x.k) ? p.filter(y => y !== x.k) : [...p, x.k])), x.l, { off: disabled })}
+                </div>
+              ))}
+              <span className="section-hint">Tick everyone who gets inflated. Story beats follow the player's gauge if ticked, else the main character's, else the first ticked member's. Naming people in the Guidance ("Delia gets inflated") sets this automatically.</span>
+            </div>
+          )}
           {inflated === 'mix' && !inflatedSurprise && <span className="section-hint">A random combination of [Player], the character{multiChar ? ' and any group members' : ''} — always includes [Player] or the main character.</span>}
           {surprise(inflatedSurprise, setInflatedSurprise)}
         </div>

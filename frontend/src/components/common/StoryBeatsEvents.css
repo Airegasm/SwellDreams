@@ -48,3 +48,10 @@
 .sbe-list-h { color: inherit; opacity: 0.7; }
 .sbe-bar select { width: auto !important; flex: 1 1 180px; min-width: 0; }
 .sbe-dev-row label { width: auto !important; }
+/* Dragging beats on the timeline */
+.sbe-mark, .sbe-seg { touch-action: none; user-select: none; }
+.sbe-seg { cursor: grab; }
+.sbe-seg-h { position: absolute; top: -3px; width: 8px; height: 14px; cursor: ew-resize; }
+.sbe-seg-h.left { left: -4px; } .sbe-seg-h.right { right: -4px; }
+.sbe-drag-tip { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 2px; padding: 1px 5px; border-radius: 4px; background: #000c; color: #fff; font-size: 11px; white-space: nowrap; pointer-events: none; }
+.sbe-lane.drop .sbe-lane-track { outline: 2px dashed rgba(255, 213, 79, 0.8); outline-offset: 1px; }

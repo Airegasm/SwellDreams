@@ -159,13 +159,26 @@ export const OutfitDatalist = () => (
 
 // Pump Setup device catalog (mirrors backend PUMP_DEVICES).
 export const PUMP_DEVICE_OPTIONS = [
-  { value: 'electric_fixed', label: 'Electric — on/off only (constant)' },
-  { value: 'electric', label: 'Electric — with speed dial' },
-  { value: 'bulb', label: 'Hand bulb' },
-  { value: 'bike', label: 'Bike / floor pump' },
-  { value: 'enema_bag', label: 'Gravity enema bag' },
-  { value: 'fluid_pump', label: 'Electric fluid pump' },
+  { value: 'electric_fixed', label: 'Electric air pump — on/off', desc: 'Air. One switch, one constant rate.' },
+  { value: 'electric', label: 'Electric air pump — speed dial', desc: 'Air. On/off switch plus a speed dial.' },
+  { value: 'bulb', label: 'Hand bulb (air, 50cc/squeeze)', desc: 'Air. A rubber squeeze bulb — each squeeze is a small puff.' },
+  { value: 'bike', label: 'Bike / floor pump (air, 200cc/stroke)', desc: 'Air. A T-handle floor pump — each stroke is a big gust.' },
+  { value: 'helium_tank', label: 'Helium tank (gas, valve)', desc: 'Gas. A pressurised cylinder with a regulator valve; floaty, tight.' },
+  { value: 'enema_bag', label: 'Enema bag (liquid, gravity)', desc: 'Liquid. A hanging bag with a roller clamp; pick the fluid.' },
+  { value: 'fluid_pump', label: 'Electric fluid pump (liquid)', desc: 'Liquid. A motorised pump with START/STOP and speed; pick the fluid.' },
+  { value: 'shower_hose', label: 'Shower hose (warm water, tap)', desc: 'Liquid. A shower hose on the tap; warm running water.' },
 ];
+// Fluid for liquid pumps (enema bag / fluid pump). Mirrors backend PUMP_FLUIDS.
+export const FLUID_PUMP_DEVICES = ['enema_bag', 'fluid_pump'];
+export const PUMP_FLUID_OPTIONS = [
+  { value: 'water', label: 'Water' },
+  { value: 'saline', label: 'Saline' },
+  { value: 'glycerin', label: 'Glycerin' },
+  { value: 'chili_oil', label: 'Chili oil' },
+  { value: 'milk', label: 'Milk' },
+  { value: 'carbonated', label: 'Carbonated water' },
+];
+const deviceOpt = (o) => <option key={o.value} value={o.value} title={o.desc}>{o.label}</option>;
 
 function TriggerRow({ trigger: rawTrigger, onChange, onRemove, hideRemove, dragProps, isPumpable, isManualPump, reminders = [], globalReminders = [], members = [], profiles = [], showFirePercent = false, firePercentMax = 100, onMoveUp, onMoveDown, onDuplicate }) {
   // Old player/char twin actions render (and save, once edited) as their unified action.
@@ -629,6 +642,9 @@ function TriggerRow({ trigger: rawTrigger, onChange, onRemove, hideRemove, dragP
               <option value="char">Char Only</option>
               <option value="either">Either</option>
             </select>
+            <label className="inline-check" title="Mandatory: no Dismiss button — the story waits until one of the words is said">
+              <input type="checkbox" checked={!!trigger.mandatory} onChange={(e) => update('mandatory', e.target.checked)} /> Mandatory
+            </label>
           </>
         );
       case 'capacity_inrange':
@@ -1036,6 +1052,7 @@ function TriggerRow({ trigger: rawTrigger, onChange, onRemove, hideRemove, dragP
               <option value="outfit">Outfit</option>
               <option value="restraint">Restraint</option>
               <option value="pumpDevice">Pump device</option>
+              <option value="pumpFluid">Pump fluid (enema / fluid pump)</option>
               <option value="pumpOperator">Pump operator</option>
               <option value="nozzle">Nozzle</option>
               <option value="painTolerance">Pain tolerance</option>
@@ -1056,7 +1073,11 @@ function TriggerRow({ trigger: rawTrigger, onChange, onRemove, hideRemove, dragP
               </select>
             ) : field === 'pumpDevice' ? (
               <select value={trigger.value || 'electric_fixed'} onChange={(e) => update('value', e.target.value)} style={{ width: '150px' }}>
-                {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {PUMP_DEVICE_OPTIONS.map(deviceOpt)}
+              </select>
+            ) : field === 'pumpFluid' ? (
+              <select value={trigger.value || 'water'} onChange={(e) => update('value', e.target.value)} style={{ width: '150px' }}>
+                {PUMP_FLUID_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             ) : field === 'pumpOperator' ? (
               <input type="text" value={trigger.value || ''} onChange={(e) => update('value', e.target.value)}

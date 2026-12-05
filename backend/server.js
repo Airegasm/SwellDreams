@@ -1366,7 +1366,7 @@ ${targets.map(t => `- ${t.name} (currently ${t.on ? 'ON' : 'OFF'})`).join('\n')}
 
 Answer with one line per person, nothing else, exactly in this form:
 ${targets.map(t => `${t.name}: ON | OFF | SAME`).join('\n')}
-ON = their inflation clearly starts or keeps going now. OFF = it clearly stops. SAME = not shown or unclear (default to SAME).`;
+ON = for someone currently OFF: the passage explicitly shows their pump being switched on or air/liquid starting to fill them right now (talking about it, wanting it, or describing someone else's belly is NOT enough); for someone currently ON: their inflation clearly keeps going. OFF = it clearly stops. SAME = anything else (the default).`;
     const res = await llmService.generate({ prompt, settings: { ...settings.llm, maxTokens: 12 * targets.length + 24, temperature: 0.1, stopSequences: [] } });
     const out = String(res?.text || '');
     const calTime = getCharacterCalibrationTime(character);
@@ -4049,6 +4049,9 @@ const sessionState = {
   },
   chatMemorySummary: null, // LLM-generated summary of older messages that fell out of the context window
   chatMemorySummaryUpTo: 0, // Index in chatHistory that the summary covers up to (exclusive)
+  historyWindowStart: 0, // budget mode: first chatHistory index the model still sees (moves in chunks)
+  storyFacts: [], // established facts ledger (kept current in the background, sent every reply)
+  storyFactsPinned: [], // facts the player pinned/wrote — never rewritten by the updater
   autoReply: false, // When false, AI only responds via Guided Response/Events/Flows
   playerName: null, // Active persona's display name
   characterName: null, // Active character's name
@@ -4251,8 +4254,9 @@ async function fireTriggerSequenceInner(triggers, startIdx, source, character, s
       const words = String(trg.words || '').split(',').map(w => w.trim()).filter(Boolean);
       // Who may satisfy the keyword gate: 'player' (default), 'char', or 'either'.
       const speaker = ['player', 'char', 'either'].includes(trg.speaker) ? trg.speaker : 'player';
-      sessionState.pendingRangeAwait = { kind: 'input', words, speaker, rest: triggers.slice(i + 1), source, characterId: character.id };
-      broadcast('await_state', { kind: 'input', words, speaker });
+      const mandatory = trg.mandatory === true; // Mandatory = no Dismiss; the player must say one of the words
+      sessionState.pendingRangeAwait = { kind: 'input', words, speaker, mandatory, rest: triggers.slice(i + 1), source, characterId: character.id };
+      broadcast('await_state', { kind: 'input', words, speaker, mandatory });
       console.log(`[Trigger/${source}] Await Input armed — words: ${words.join(', ')} (speaker: ${speaker})`);
       return;
     }
@@ -5344,7 +5348,7 @@ async function executeTrigger(trigger, source, character, settings) {
         // Set Scene State: one field (emotion / outfit / restraint) for the player, the base
         // character or a group member. Value accepts macros; empty = clear (restraint/outfit) or
         // neutral (emotion). Feeds [Emotion]/[CharEmotion:x]/[Outfit]/... and the SCENE STATE prompt block.
-        const ssField = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId'].includes(trigger.field) ? trigger.field : 'emotion';
+        const ssField = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId'].includes(trigger.field) ? trigger.field : 'emotion';
         const ssVal = String(substituteAllVariables(String(trigger.value ?? ''), { isPromptText: true }) || '').trim();
         ensureSceneState();
         let ssKey;
@@ -6493,7 +6497,9 @@ function buildSceneStateBlock(character, playerName) {
   const steerText = buildSteerBlock(character);
   let steer = '';
   if (isInstructor(character)) { steer = steerText; sessionState.pendingSteerBlock = ''; } else sessionState.pendingSteerBlock = steerText;
-  const about = buildPersonaProfileBlock(playerName, character) + (sessionState.memoryBlock || '');
+  const facts = [...(sessionState.storyFactsPinned || []), ...(sessionState.storyFacts || [])].filter(Boolean);
+  const factsBlock = facts.length ? `\n=== STORY FACTS (established earlier — stay consistent) ===\n${facts.map(f => `- ${f}`).join('\n')}\n=== END STORY FACTS ===\n` : '';
+  const about = buildPersonaProfileBlock(playerName, character) + factsBlock + (sessionState.memoryBlock || '');
   if (!lines.length) return about + steer;
   return about + `\n=== SCENE STATE (current — stay consistent with this) ===\n${lines.join('\n')}\n=== END SCENE STATE ===\n` + steer;
 }
@@ -6514,11 +6520,30 @@ const PUMP_DEVICES = {
                 operate: 'squeezes the bulb (each squeeze forces in one small puff); opens the thumb valve to let air out', never: 'a switch, a dial, a motor, a handle' },
   bike:       { label: 'bicycle floor pump', desc: 'a tall floor pump with a T-handle',
                 operate: 'raises the T-handle and drives it down — each stroke forces air in', never: 'squeezing, a switch, a dial, a motor' },
-  enema_bag:  { label: 'gravity enema bag', desc: 'a hanging bag of warm liquid with a roller clamp on the tube',
+  enema_bag:  { label: 'gravity enema bag', desc: 'a hanging bag of liquid with a roller clamp on the tube',
                 operate: 'opens or closes the roller clamp, hangs the bag higher for more flow', never: 'squeezing a bulb, a switch, a motor, a handle' },
   fluid_pump: { label: 'electric fluid pump', desc: 'a motorized liquid pump with a digital speed readout',
                 operate: 'presses START or STOP, sets the speed with the plus/minus buttons', never: 'squeezing, handle strokes' },
+  shower_hose: { label: 'shower hose', desc: 'a detached shower hose fed from the tap; warm running water',
+                operate: 'turns the tap on or off, opens it wider or eases it back for more or less flow', never: 'squeezing, a motor, a dial, air' },
+  helium_tank: { label: 'helium tank', desc: 'a pressurised helium cylinder with a regulator valve; light gas that makes the belly float-tight',
+                operate: 'cracks the valve open or twists it shut, opens it further for more flow', never: 'squeezing, handle strokes, a motor, liquid' },
 };
+// Liquid pumps carry a fluid (sceneState[key].pumpFluid). Only these devices use it.
+const FLUID_PUMPS = new Set(['enema_bag', 'fluid_pump']);
+const PUMP_FLUIDS = {
+  water: { label: 'warm water', feel: 'plain warm water' },
+  saline: { label: 'saline solution', feel: 'mild, body-warm salt water; gentle and easy to hold' },
+  glycerin: { label: 'glycerin solution', feel: 'slick glycerin that brings on strong, insistent cramping and urgency' },
+  chili_oil: { label: 'chili oil', feel: 'chili oil that burns and tingles hot inside, building to an intense sting' },
+  milk: { label: 'milk', feel: 'heavy, creamy milk that fills thick and makes the belly feel weighty' },
+  carbonated: { label: 'carbonated water', feel: 'fizzing carbonated water that keeps bubbling and swelling inside, adding gas pressure on its own' },
+};
+function pumpFluidFor(key) {
+  const dev = sceneField(key, 'pumpDevice');
+  if (!FLUID_PUMPS.has(dev)) return null;
+  return PUMP_FLUIDS[sceneField(key, 'pumpFluid')] || PUMP_FLUIDS.water;
+}
 function pumpDeviceInfo(dev) {
   if (!dev) return null;
   if (String(dev).startsWith('custom:')) {
@@ -6724,12 +6749,12 @@ async function fireEvent(eventOrId, character, settings, source = 'event', depth
     const pickerName = pickerNameFor(ch, how === 'player' ? 'player' : ev.direction?.by);
     if (how === 'player') {
       // Presented in the Choice Bar; resolved in handleCheckpointChoice (pendingDirectionPick).
-      sessionState.pendingDirectionPick = { eventId: ev.id, options: opts, depth, thenEventId: ev.thenEventId || '' };
+      sessionState.pendingDirectionPick = { eventId: ev.id, options: opts, depth, thenEventId: ev.thenEventId || '', mandatory: ev.direction?.mandatory === true };
       deferThen = true; // the event-level follow-up waits for the player's pick
       broadcast('checkpoint_choice', {
         description: ev.name || 'What happens next?',
         choices: opts.map(o => ({ id: o.id, label: o.short || o.text, description: o.text })),
-        addRandom: true, addCancel: true,
+        addRandom: true, addCancel: ev.direction?.mandatory !== true, // Mandatory = no ✕ dismiss
       });
     } else {
       const context = sessionState.lastPick?.labels?.length ? `${sessionState.lastPick.by || 'Someone'} chose: ${sessionState.lastPick.texts.join('; ')}` : '';
@@ -6784,6 +6809,18 @@ function beatConditionOk(beat) {
   const w = String(beat.when || '').trim();
   return !w || evalCondition(w, { isPromptText: true });
 }
+// Is this body actually part of the inflation right now? (capacity above 0, its pump running, or the
+// nozzle in.) A capacity-range direction for a body that isn't in play — e.g. a card generated as
+// "player inflated" while the story fills a member — would sit at 0% forever and keep telling the
+// model "this is the very beginning", dragging the scene back to the opening every reply.
+function beatBodyInPlay(body) {
+  const key = !body ? 'base' : body;
+  if (beatBodyCapacity(key) > 0) return true;
+  if (sceneField(key, 'nozzle') === 'in') return true;
+  if (key === 'player') return !!(sessionState.playerIsInflating || sessionState.simulatedPumpOn);
+  if (key === 'base') return !!charInflationTimer;
+  return memberInflationTimers.has(key);
+}
 // While-beats whose range holds right now → steer lines for this reply.
 function activeWhileBeatSteers(character) {
   const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
@@ -6792,6 +6829,7 @@ function activeWhileBeatSteers(character) {
   const out = [];
   for (const b of (set.beats || [])) {
     if (!b || b.mode !== 'while' || !String(b.steer || '').trim()) continue;
+    if (!beatBodyInPlay(b.body)) continue;
     const cap = beatBodyCapacity(b.body, character);
     const from = Number(b.from) || 0; const to = b.to === '' || b.to == null ? 1000 : Number(b.to);
     if (cap >= from && cap <= to && beatConditionOk(b)) out.push(substituteAllVariables(b.steer, { isPromptText: true }));
@@ -6889,15 +6927,31 @@ async function runWhileBeats(character, settings, treeIndex) {
 
 // At-beats: fire on crossing. Polled (1s) so every capacity source (pumps, triggers, sliders) counts.
 let _beatCardCache = { at: 0, card: null, story: null };
+// A beat that itself asks the player something (a choice, a wait-for-words gate, an input, a game).
+// While the player still owes an answer to something else, only THESE beats wait — story steers,
+// actions and pump controls keep firing. (Everything used to freeze behind one unanswered demand.)
+const PLAYER_INPUT_NODES = /"(player_choice|choose_multi|player_input|select_member|call_minigame)"/;
+function beatNeedsPlayer(b, story) {
+  if ((b.sequence || []).some(t => t && /^await_/.test(String(t.type || '')))) return true;
+  if (PLAYER_INPUT_NODES.test(JSON.stringify(b.actions || ''))) return true;
+  if (b.eventId) {
+    const ev = (story?.events || []).find(e => e.id === b.eventId);
+    if (ev && (ev.direction?.pick === 'player' || ev.devicePick?.pick === 'player' || PLAYER_INPUT_NODES.test(JSON.stringify(ev.actions || '')))) return true;
+  }
+  return false;
+}
 setInterval(async () => {
   try {
     if (Date.now() - _beatCardCache.at > 2000) { const cs = loadActiveCardAndStory(); _beatCardCache = { at: Date.now(), ...cs }; }
     const { card, story } = _beatCardCache;
     const set = activeBeatSet(story);
-    if (!card || !set || sessionState.introActive || computePendingWork()) return;
+    const runningNow = activeTreeRuns.size > 0 || (sessionState.triggerChainDepth || 0) > 0 || sessionState.actionBusy;
+    if (!card || !set || sessionState.introActive || runningNow) return;
+    const waitingOnPlayer = computePendingWork(); // a choice / gate / game is open
     if (!sessionState.beatFired) sessionState.beatFired = {};
     for (const b of (set.beats || [])) {
       if (!b || b.mode === 'while') continue;
+      if (waitingOnPlayer && beatNeedsPlayer(b, story)) continue; // stays armed until the player is free
       const at = Number(b.at) || 0;
       const cap = beatBodyCapacity(b.body, card);
       const fired = sessionState.beatFired[b.id];
@@ -6965,7 +7019,7 @@ ${reply}
 """
 
 For each clear change write one line: Name | field | value
-fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), pump (the pump hooked up to THIS person: hand bulb, bicycle pump, electric pump, enema bag, or fluid pump), pumped_by (who works THIS person's pump: a name, or "self"), emotion (one allowed word), device_on (a story device now being used ON this person's body — list it under the person it is used on, never the one holding it), device_off (a story device name)
+fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), pump (the pump hooked up to THIS person: hand bulb, bicycle pump, electric pump, helium tank, enema bag, fluid pump, or shower hose), pumped_by (who works THIS person's pump: a name, or "self"), emotion (one allowed word), device_on (a story device now being used ON this person's body — list it under the person it is used on, never the one holding it), device_off (a story device name)
 If nothing changed, write exactly: NONE
 Lines:`;
   const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 140, temperature: 0.2, trimIncompleteSentences: false, streaming: false };
@@ -7002,7 +7056,8 @@ Lines:`;
     } else if (field === 'pump') {
       const t = val.toLowerCase();
       const cur = sceneField(who.key, 'pumpDevice');
-      const v = /bulb|squeeze/.test(t) ? 'bulb' : /bike|bicycle|floor|stirrup|handle/.test(t) ? 'bike' : /enema|bag|gravity/.test(t) ? 'enema_bag'
+      const v = /bulb|squeeze/.test(t) ? 'bulb' : /bike|bicycle|floor|stirrup|handle/.test(t) ? 'bike' : /shower|hose|tap|faucet/.test(t) ? 'shower_hose'
+        : /helium|tank|cylinder|gas/.test(t) ? 'helium_tank' : /enema|bag|gravity/.test(t) ? 'enema_bag'
         : /fluid|liquid|water/.test(t) ? 'fluid_pump' : /electric|motor|compressor|machine/.test(t) ? (/^electric/.test(cur || '') ? cur : 'electric_fixed') : null;
       if (!v || v === cur) continue;
       sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), pumpDevice: v };
@@ -7068,6 +7123,57 @@ setInterval(async () => {
     console.error('[AutoTrack] failed:', e?.message || e);
   } finally { _trackBusy = false; }
 }, 2000);
+
+// ============================================
+// Story facts ledger — the durable things a long story must not forget
+// ============================================
+// Every 2nd finished character reply (≥6 messages in), one short low-temp call rewrites a ≤12-line
+// list of established facts from the current list + the latest exchange. Physical state (fullness,
+// pumps, outfit) is tracked elsewhere and kept out. Sent every reply as STORY FACTS (~150-250 tokens).
+let _factsBusy = false; let _factsLastId = undefined; let _factsCount = 0;
+setInterval(async () => {
+  if (_factsBusy) return;
+  try {
+    const st = loadData(DATA_FILES.settings) || {};
+    if (st.chatMemory?.storyFacts === false) return;
+    const hist = sessionState.chatHistory || [];
+    const last = [...hist].reverse().find(m => m && m.sender === 'character' && !m.streaming && m.content);
+    if (_factsLastId === undefined) { _factsLastId = last?.id || null; return; }
+    if (!last || last.id === _factsLastId || hist.length < 6) return;
+    if (llmState.isGenerating || Date.now() - (last.timestamp || 0) < 4000) return;
+    _factsLastId = last.id;
+    if (++_factsCount % 2) return;
+    const { card } = loadActiveCardAndStory();
+    if (!card || isInstructor(card)) return;
+    _factsBusy = true;
+    const pName = sessionState.playerName || 'the player';
+    const recent = hist.filter(m => m && m.content && m.sender !== 'system').slice(-4)
+      .map(m => `${m.sender === 'player' ? pName : (m.characterName || card.name)}: ${memoryClean(m.content).slice(0, 900)}`).join('\n\n');
+    const cur = (sessionState.storyFacts || []);
+    const pinnedFacts = (sessionState.storyFactsPinned || []);
+    await waitForLlmIdle();
+    const r = await llmService.generate({
+      systemPrompt: 'You keep a short list of established facts for a long roleplay so the writer never contradicts them. Output only the list.',
+      prompt: `${pinnedFacts.length ? `Fixed facts (always true — never repeat or contradict them):\n${pinnedFacts.map(f => `- ${f}`).join('\n')}\n\n` : ''}Current facts:\n${cur.length ? cur.map(f => `- ${f}`).join('\n') : '(none yet)'}\n\nLatest part of the story:\n---\n${recent}\n---\n\nRewrite the facts list: keep what is still true, update what changed, add NEW lasting facts from the latest part. Lasting facts = names and who is who, relationships, promises, deals, rules agreed, nicknames, secrets revealed, important things that happened, things someone refused, items given or taken, lasting changes. NOT momentary things (current fullness, the pump being on/off or not started yet, positions, clothing, moods, gestures, habits, who said what a moment ago) — those are tracked elsewhere. Test for every line: would it still matter 50 messages from now? If not, leave it out. Never guess — only what the story clearly established. At most 12 lines, each "- " and under 20 words, no numbers or percentages. If nothing new, repeat the list unchanged.\nFacts:\n`,
+      settings: { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 420, temperature: 0.2, streaming: false, trimIncompleteSentences: false },
+    });
+    const lines = String(r?.text || '').split('\n').map(l => l.trim()).filter(l => /^[-*•]\s+/.test(l))
+      .map(l => l.replace(/^[-*•]\s+/, '').replace(/\s+/g, ' ').trim()).filter(l => l.length > 4 && l.length < 220);
+    if (lines.length) {
+      const pinSet = new Set(pinnedFacts.map(f => f.toLowerCase()));
+      // Drop restatements of a pinned fact (same content words) and momentary lines the model slips in.
+      const words = (t) => new Set(String(t).toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(w => w.length > 3));
+      const pinWords = pinnedFacts.map(words);
+      const restates = (l) => { const w = words(l); return pinWords.some(pw => { let n = 0; for (const x of w) if (pw.has(x)) n++; return w.size && n / Math.min(w.size, pw.size || 1) >= 0.6; }); };
+      const MOMENTARY = /\b(now|currently|right now|at the moment|remains?|continues?|is (?:seated|sitting|standing|lying|watching|waiting)|flowing|hovering)\b/i;
+      sessionState.storyFacts = [...new Set(lines)].filter(l => !pinSet.has(l.toLowerCase()) && !restates(l) && !MOMENTARY.test(l)).slice(0, 12);
+      autosaveSession();
+      broadcast('story_facts', { facts: sessionState.storyFacts });
+      console.log(`[Facts] ${sessionState.storyFacts.length} established facts`);
+    }
+  } catch (e) { console.error('[Facts] update failed:', e?.message || e); }
+  finally { _factsBusy = false; }
+}, 3000);
 
 // ============================================
 // Long-term memory + Campaigns
@@ -7167,9 +7273,12 @@ async function prepareMemoryRecall(character) {
     const pastChapters = data.chapters.filter(c => c.session !== curSession || c.pinned);
     const pinned = pastChapters.filter(c => c.pinned);
     const recent = pastChapters.filter(c => !c.pinned).slice(-2);
-    const live = new Set((sessionState.chatHistory || []).map(m => m.id));
-    const tail = (sessionState.chatHistory || []).filter(m => m.sender !== 'system').slice(-3).map(m => memoryClean(m.content)).join('\n');
-    const hits = tail ? await memoryStore.search(key.a, key.b, tail, { limit: 2, excludeMsgIds: live }) : [];
+    // Only what the model can still SEE is excluded — messages that left the window this session
+    // are recallable too (that's the point of the window moving).
+    const hist = sessionState.chatHistory || [];
+    const live = new Set(hist.slice(Number(sessionState.historyWindowStart) || 0).map(m => m.id));
+    const tail = hist.filter(m => m.sender !== 'system').slice(-2).map(m => memoryClean(m.content)).join('\n');
+    const hits = tail ? await memoryStore.search(key.a, key.b, tail, { limit: 4, excludeMsgIds: live }) : [];
     const lines = [];
     if (key.campaign?.premise) lines.push(`Campaign — ${key.campaign.name}: ${substituteAllVariables(key.campaign.premise, { isPromptText: true })}`);
     const plan = key.campaign?.plan || [];
@@ -7225,7 +7334,8 @@ async function writeSessionChapter(key, session, history, meta) {
       broadcast('trigger_toast', { text: `📖 Chapter complete: ${goal.title}${plan[curIdx + 1] ? ` — next: ${plan[curIdx + 1].title}` : ' — campaign finished!'}`, preset: 'midnight' });
       console.log(`[Campaign] chapter ${curIdx + 1} goal met → advancing`);
     }
-  } catch (e) { console.error('[Memory] chapter failed:', e?.message || e); }
+    return text || '';
+  } catch (e) { console.error('[Memory] chapter failed:', e?.message || e); return ''; }
 }
 
 // ============================================
@@ -7804,7 +7914,7 @@ function _autosaveSessionNow() {
       gaugeVisible: sessionState.gaugeVisible,
       chatHistory: sessionState.chatHistory,
       chatMemorySummary: sessionState.chatMemorySummary,
-      chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo,
+      chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [],
       messageInputHistory: sessionState.messageInputHistory,
       flowVariables: sessionState.flowVariables,
       pumpRuntimeTracker: sessionState.pumpRuntimeTracker,
@@ -7855,7 +7965,7 @@ function loadAutosave() {
       sessionState.gaugeVisible = autosaveData.gaugeVisible;
       sessionState.chatHistory = autosaveData.chatHistory || [];
       sessionState.chatMemorySummary = autosaveData.chatMemorySummary || null;
-      sessionState.chatMemorySummaryUpTo = autosaveData.chatMemorySummaryUpTo || 0;
+      sessionState.chatMemorySummaryUpTo = autosaveData.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = autosaveData.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(autosaveData.storyFacts) ? autosaveData.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(autosaveData.storyFactsPinned) ? autosaveData.storyFactsPinned : [];
       sessionState.messageInputHistory = (autosaveData.messageInputHistory || []).slice(-100); // trim legacy unbounded buffers
       sessionState.flowVariables = autosaveData.flowVariables || {};
       // DO NOT restore pumpRuntimeTracker - prevents pumps from auto-starting on refresh
@@ -7890,7 +8000,7 @@ function snapshotSessionState() {
     gaugeVisible: sessionState.gaugeVisible,
     chatHistory: sessionState.chatHistory,
     chatMemorySummary: sessionState.chatMemorySummary,
-    chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo,
+    chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [],
     messageInputHistory: sessionState.messageInputHistory,
     flowVariables: sessionState.flowVariables,
     updatedAt: Date.now(),
@@ -7952,7 +8062,7 @@ function clearSessionContextForSwitch() {
   sessionState.gaugeVisible = undefined;
   sessionState.chatHistory = [];
   sessionState.chatMemorySummary = null;
-  sessionState.chatMemorySummaryUpTo = 0;
+  sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
   firedCheckpointTriggers.clear();
   sessionState.firedTreeNodes.clear();
   resetEventTriggerState();
@@ -8627,8 +8737,10 @@ function buildDeviceControlInstruction(template, maxSeconds, charLimits, capacit
     electric: [`${opName} flips the toggle and the motor hums to life, air hissing into ${who}.`, `${opName} twists the dial higher; the motor climbs to a harder rhythm, driving more air into ${who}.`, `${opName} flips the switch off; the hum dies.`],
     bulb: [`${opName} squeezes the bulb; a puff of air pushes into ${who}.`, `${opName} keeps squeezing, slow and steady, each pump of the bulb forcing in a little more.`, `${opName} stops squeezing and lets the bulb hang.`],
     bike: [`${opName} raises the handle and drives it down; a gust of air forces into ${who}.`, `Stroke after stroke, ${opName} works the floor pump, filling ${who} a little more each time.`, `${opName} stops and rests a hand on the still handle.`],
-    enema_bag: [`${opName} opens the roller clamp; warm liquid begins to flow into ${who}.`, `${opName} hangs the bag higher and the flow quickens.`, `${opName} pinches the clamp shut; the flow stops.`],
-    fluid_pump: [`${opName} presses START; the pump whirs and liquid pours into ${who}.`, `${opName} taps the plus button, pushing the speed higher.`, `${opName} hits STOP; the whir cuts out.`],
+    enema_bag: [`${opName} opens the roller clamp; ${(pumpFluidFor('player') || PUMP_FLUIDS.water).label} begins to flow into ${who}.`, `${opName} hangs the bag higher and the flow quickens.`, `${opName} pinches the clamp shut; the flow stops.`],
+    fluid_pump: [`${opName} presses START; the pump whirs and ${(pumpFluidFor('player') || PUMP_FLUIDS.water).label} pours into ${who}.`, `${opName} taps the plus button, pushing the speed higher.`, `${opName} hits STOP; the whir cuts out.`],
+    shower_hose: [`${opName} turns the tap; warm water rushes through the hose into ${who}.`, `${opName} opens the tap wider and the flow strengthens.`, `${opName} shuts the tap off; the flow stops.`],
+    helium_tank: [`${opName} cracks the valve; helium hisses into ${who}.`, `${opName} twists the valve further open, the hiss sharpening.`, `${opName} twists the valve shut; the hiss dies.`],
   }[dev.key] || [`${opName} works the ${dev.label}, filling ${who}.`, `${opName} keeps the ${dev.label} going.`, `${opName} stops the ${dev.label}.`];
   const examples = (fam.startsWith('gemma') || fam === 'chatml')
     ? 'Example final line: [pump on]'
@@ -10308,7 +10420,7 @@ async function handleWsMessage(ws, type, data) {
       // Allow user to edit or clear the rolling chat summary
       sessionState.chatMemorySummary = data.summary || null;
       if (!data.summary) {
-        sessionState.chatMemorySummaryUpTo = 0;
+        sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
       }
       autosaveSession();
       broadcast('chat_memory_summary_updated', { summary: sessionState.chatMemorySummary });
@@ -10641,7 +10753,7 @@ async function handleWsMessage(ws, type, data) {
 
     case 'scene_state_set': {
       // Live edit from the chat (⚙ → Pump setup): one scene-state field for 'player' | 'base' | memberId.
-      const fld = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId'].includes(data.field) ? data.field : null;
+      const fld = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId'].includes(data.field) ? data.field : null;
       const key = String(data.target || '');
       if (!fld || !key) break;
       ensureSceneState();
@@ -10673,12 +10785,45 @@ async function handleWsMessage(ws, type, data) {
       break;
     }
 
+    case 'await_input_choose': {
+      // The player tapped one of the demanded words: write their line (saying it) AND open the gate —
+      // the gate no longer depends on the generated line happening to contain the exact word.
+      const pa = sessionState.pendingRangeAwait;
+      if (!pa || pa.kind !== 'input') break;
+      const word = String(data?.word || '').slice(0, 60);
+      sessionState.pendingRangeAwait = null; // claim it so the impersonated line can't double-resume
+      broadcast('await_state', null);
+      const s0 = loadData(DATA_FILES.settings) || {};
+      const { card } = loadActiveCardAndStory();
+      if (card && word) {
+        // The word itself goes in verbatim (the model alone often wrote something else entirely); the
+        // model only adds a short reaction after it.
+        const said = word.charAt(0).toUpperCase() + word.slice(1);
+        await executeTrigger({ type: 'impersonate', prependVerbatim: true, prependText: `"${said}…"`,
+          context: `[Player] has just said "${word}" out loud, giving in to what was demanded. Continue right after it with ONE short in-character sentence — [Player]'s voice, expression or body — and nothing else.`, maxTokens: 70 }, 'await-choice', card, s0)
+          .catch(e => console.error('[AwaitInput] player line failed:', e?.message || e));
+      }
+      await resumeTriggerSequence(pa).catch(e => console.error('[AwaitInput] resume failed:', e?.message || e));
+      break;
+    }
+
+    case 'await_input_dismiss': {
+      // Dismiss a non-mandatory demand: drop the wait and the rest of that sequence (its follow-up
+      // only makes sense once the word was said).
+      const pa = sessionState.pendingRangeAwait;
+      if (!pa || pa.kind !== 'input' || pa.mandatory) break;
+      sessionState.pendingRangeAwait = null;
+      broadcast('await_state', null);
+      console.log('[AwaitInput] dismissed by the player');
+      break;
+    }
+
     case 'choice_custom_answer': {
       // The player typed their own reply instead of tapping a Player Choice: dismiss the scripted
       // choice (a tree choice aborts like its ✕ Cancel — the player went off-script). Instructor
       // pre-req choices are mandatory and stay up. The typed chat_message follows separately.
       if (sessionState.pendingPrereqs) break;
-      if (sessionState.pendingDirectionPick) { sessionState.pendingDirectionPick = null; broadcast('checkpoint_choice_clear', {}); break; }
+      if (sessionState.pendingDirectionPick) { if (sessionState.pendingDirectionPick.mandatory) break; sessionState.pendingDirectionPick = null; broadcast('checkpoint_choice_clear', {}); break; }
       const pt = sessionState.pendingTreeChoice;
       if (pt && !pt.multi && !pt.selectMember && !pt.playerInput) {
         await resumeTreeChoice('__cancel__');
@@ -11088,7 +11233,7 @@ Write ONLY the summary in third-person narrator voice, no preamble or labels.`;
 
     // Clear both screen and context
     sessionState.chatHistory = [];
-    sessionState.chatMemorySummaryUpTo = 0;
+    sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
     // Allow checkpoint triggers to re-fire after a context wipe. We do NOT touch the
     // physical capacity (it must stay in sync with the real pump state).
     firedCheckpointTriggers.clear();
@@ -11151,7 +11296,7 @@ Write ONLY the summary in third-person narrator voice, no preamble or labels.`;
     const preserved = sessionState.chatHistory.map(m => ({ ...m, excludeFromContext: true }));
     sessionState.chatHistory = preserved;
     sessionState.chatMemorySummary = null;
-    sessionState.chatMemorySummaryUpTo = 0;
+    sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
     firedCheckpointTriggers.clear();
     sessionState.firedTreeNodes.clear();
     resetEventTriggerState();
@@ -11176,7 +11321,7 @@ Write ONLY the summary in third-person narrator voice, no preamble or labels.`;
     // Nuclear — clear everything
     sessionState.chatHistory = [];
     sessionState.chatMemorySummary = null;
-    sessionState.chatMemorySummaryUpTo = 0;
+    sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
     firedCheckpointTriggers.clear();
     sessionState.firedTreeNodes.clear();
     resetEventTriggerState();
@@ -11451,6 +11596,7 @@ function handleDeleteMessage(data) {
     // chatMemorySummaryUpTo is an absolute index into chatHistory. Deleting a message BEFORE the
     // summary boundary shifts everything down by one; without rebasing, an unsummarized message would
     // slide under the boundary and fall out of the context window forever (permanent memory hole).
+    if (typeof sessionState.historyWindowStart === 'number' && msgIndex < sessionState.historyWindowStart) sessionState.historyWindowStart = Math.max(0, sessionState.historyWindowStart - 1);
     if (typeof sessionState.chatMemorySummaryUpTo === 'number' && msgIndex < sessionState.chatMemorySummaryUpTo) {
       sessionState.chatMemorySummaryUpTo = Math.max(0, sessionState.chatMemorySummaryUpTo - 1);
     }
@@ -12205,6 +12351,10 @@ function dedupeReplySentences(text) {
     if (!text || typeof text !== 'string') return text;
     const st = loadData(DATA_FILES.settings) || {};
     if (st.globalCharacterControls?.dedupeReplies === false) return text;
+    // Acronym tics flagged as overused (e.g. "FYI") are stripped even if the model ignores the note.
+    for (const w of (sessionState.ticWords || [])) {
+      text = text.replace(new RegExp(`(^|[\\s"“*(])${w}\\b[,:;]?\\s*([a-z])?`, 'g'), (m, pre, next) => `${pre}${next ? next.toUpperCase() : ''}`);
+    }
     // Doubled speaker labels at a line start ("Coach: Coach: …" / "Priya: Priya: …") → one.
     text = text.replace(/^([ \t]*)([A-Z][\w'’.-]*(?:[ ][A-Z][\w'’.-]*){0,2}):[ \t]*\2:[ \t]*/gm, '$1$2: ');
     const seen = []; // content-word sets of narration sentences kept so far
@@ -14205,6 +14355,35 @@ function buildAttributeBlock(activeAttributes) {
 // Narration drift: when the last character reply narrated its *actions* in first person ("*I lean
 // in*"), the model keeps copying itself. Only then, a one-line correction rides the depth-0 note —
 // plus physical consistency (a reply that has her cross her arms "while keeping one hand on" a belly).
+// Verbal tics across replies ("FYI" in five replies running): acronyms and 3-word phrases that show
+// up in 3+ of the last 5 character replies. Story vocabulary and cast names are never flagged.
+const TIC_STORY_WORDS = /\b(belly|bellies|stomach|pump\w*|air|inflat\w*|swell\w*|swollen|pressure|tube|nozzle|full\w*|tight\w*|stretch\w*|capacity|burst\w*|pop\w*|water|liquid|skin|breath\w*)\b/i;
+function detectReplyTics(character) {
+  const replies = (sessionState.chatHistory || []).filter(m => m && m.sender === 'character' && !m.streaming && m.content).slice(-5);
+  if (replies.length < 3) return { words: [], phrases: [] };
+  let pName = sessionState.playerName || '';
+  try { const pid = (loadData(DATA_FILES.settings) || {}).activePersonaId; if (pid) pName = loadPersona(pid)?.displayName || pName; } catch (e) { /* ignore */ }
+  const names = new Set([character?.name, pName, ...((character?.multiChar?.characters || []).map(m => m?.name))].filter(Boolean)
+    .flatMap(n => [String(n), ...String(n).split(/\s+/)]).map(n => n.toLowerCase()));
+  const wordHits = new Map(); const phraseHits = new Map();
+  for (const r of replies) {
+    const text = String(r.content).replace(/\[[^\]\n]*\]/g, ' ');
+    const acr = new Set((text.match(/\b[A-Z]{3,6}\b/g) || []).filter(w => !names.has(w.toLowerCase())));
+    for (const w of acr) wordHits.set(w, (wordHits.get(w) || 0) + 1);
+    const toks = text.toLowerCase().replace(/[^a-z'’.\s-]/g, ' ').split(/\s+/).filter(Boolean);
+    const seen = new Set();
+    for (let i = 0; i + 2 < toks.length; i++) {
+      const tri = toks.slice(i, i + 3);
+      const ph = tri.join(' ').replace(/\.+$/, '');
+      if (seen.has(ph) || tri.some(t => names.has(t.replace(/['’]s$/, '').replace(/[.'’]+$/g, ''))) || TIC_STORY_WORDS.test(ph)) continue;
+      if (tri.every(t => DEDUPE_STOP.has(t.replace(/[.'’]+/g, '')))) continue;
+      seen.add(ph); phraseHits.set(ph, (phraseHits.get(ph) || 0) + 1);
+    }
+  }
+  const words = [...wordHits].filter(([, n]) => n >= 3).map(([w]) => w).slice(0, 4);
+  const phrases = [...phraseHits].filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).map(([p]) => p).slice(0, 3);
+  return { words, phrases };
+}
 function buildNarrationDriftNote(character) {
   try {
     const last = [...(sessionState.chatHistory || [])].reverse().find(m => m && m.sender === 'character' && !m.streaming && m.content);
@@ -14233,6 +14412,10 @@ function buildNarrationDriftNote(character) {
       const ex = (mm.length ? mm : [character?.name || 'the character'])[0];
       notes.push(`[Style fix: write *actions* in THIRD person — "*${ex} leans in*", never "*I lean in*". "I" belongs only inside "spoken dialogue". Keep bodies physically consistent within the reply: track each person's hands and posture (nobody crosses their arms while a hand is still on something).]`);
     }
+    const tics = detectReplyTics(character);
+    sessionState.ticWords = tics.words;
+    const overused = [...tics.words, ...tics.phrases];
+    if (overused.length) notes.push(`[Overused lately — do NOT use these again: ${overused.map(t => `"${t}"`).join(', ')}. Say it differently or leave it out.]`);
     return notes.length ? notes.join('\n') + '\n' : '';
   } catch (e) { return ''; }
 }
@@ -14428,7 +14611,8 @@ function buildPumpReadyDirective(character, activePersona) {
     // Spell out the plumbing: whose body the tube goes INTO vs who merely works it — small models
     // otherwise move the pump onto whoever is holding it ("the bulb connected to the tube in HER ass").
     const opTxt = op ? (op === 'self' ? ` ${b.name} works it themselves.` : ` Worked by ${op} — ${op} only holds/operates it; it is NOT connected to ${op}.`) : '';
-    let line = `- ${b.name}'s pump: ${d.label}${d.desc && d.desc !== d.label ? ` (${d.desc})` : ''} — its tube goes into ${b.name}.${opTxt}`;
+    const fl = pumpFluidFor(b.key);
+    let line = `- ${b.name}'s pump: ${d.label}${d.desc && d.desc !== d.label ? ` (${d.desc})` : ''}${fl ? `, filled with ${fl.label} — ${fl.feel}` : ''} — its tube goes into ${b.name}.${opTxt}`;
     if (d.operate) line += `\n    Operate it by: ${d.operate}.`;
     if (d.never) line += ` Never describe it with: ${d.never}.`;
     return line;
@@ -16430,6 +16614,32 @@ function manualPumpBatchBlock(cp) {
 /**
  * Get chat memory settings with defaults
  */
+// Learn the real chars-per-token of the loaded model (llama.cpp only), at most once a minute.
+let _cptAt = 0;
+function calibrateCharsPerToken(settings, sample) {
+  try {
+    const llm = settings?.llm || {};
+    const url = String(llm.llmUrl || '').replace(/\/+$/, '').replace(/\/v1$/, '');
+    if (!url || !/llama/i.test(String(llm.endpointStandard || '')) || Date.now() - _cptAt < 60000 || String(sample || '').length < 2000) return;
+    _cptAt = Date.now();
+    const text = String(sample).slice(-12000);
+    fetch(`${url}/tokenize`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text }), signal: AbortSignal.timeout(5000) })
+      .then(r => r.json()).then(j => {
+        const n = Array.isArray(j?.tokens) ? j.tokens.length : 0;
+        if (n > 100) { sessionState.charsPerToken = text.length / n; }
+      }).catch(() => {});
+  } catch (e) { /* calibration is best-effort */ }
+}
+
+// History window mode. 'budget' (default): send as many recent messages as fit the model's window;
+// when it fills, the window start jumps forward in one chunk (to ~65%) so the prompt prefix stays
+// stable for several replies (llama.cpp reuses its cache) and the jumped-over messages get summarized.
+// 'count': the old fixed message count. A card's own History Depth (instructors) always wins.
+function historyBudgetMode(settings, character) {
+  if (Number(character?.historyDepth) > 0) return false;
+  return (settings?.chatMemory?.historyMode || 'budget') !== 'count';
+}
+
 function getChatMemorySettings(settings) {
   const mem = settings?.chatMemory || {};
   return {
@@ -16445,9 +16655,39 @@ function getChatMemorySettings(settings) {
  * Merges any existing summary with newly overflowed messages to produce a rolling summary.
  * Called before building context when there are messages beyond the window.
  */
-async function summarizeOverflowMessages(settings) {
+// The window just moved (budget mode): memory (RAG) switches on for the card by itself, so what left
+// the prompt stays searchable, and a slim divider marks the cut in the chat (nothing is removed).
+async function handleWindowMove(settings) {
+  if (!sessionState.pendingWindowMarker) return;
+  sessionState.pendingWindowMarker = false;
+  try {
+    const { card, story } = loadActiveCardAndStory();
+    if (card && story && !isInstructor(card) && !memoryEnabledFor(card)) {
+      story.memoryEnabled = true;
+      const saved = await saveCharacterAsync(card);
+      broadcastCharacterDelta(saved || card);
+      console.log(`[Context] memory switched on for ${card.name} (the window started moving)`);
+    }
+    const hist = sessionState.chatHistory || [];
+    const at = Math.min(hist.length, Number(sessionState.historyWindowStart) || 0);
+    if (at <= 0) return;
+    // One divider at the newest cut: an older one right before it is moved instead of stacking up.
+    for (let i = hist.length - 1; i >= 0; i--) if (hist[i]?.windowMarker) { hist.splice(i, 1); if (i < at) { sessionState.historyWindowStart--; if (sessionState.chatMemorySummaryUpTo > i) sessionState.chatMemorySummaryUpTo--; } }
+    const at2 = Math.min(hist.length, Number(sessionState.historyWindowStart) || 0);
+    const { v4: uuidv4 } = require('uuid');
+    hist.splice(at2, 0, { id: uuidv4(), sender: 'system', systemLabel: '🧠 Memory', windowMarker: true, excludeFromContext: true, timestamp: Date.now(),
+      content: 'Earlier messages moved to memory — the story so far is summarized and they can still be recalled.' });
+    if (sessionState.chatMemorySummaryUpTo >= at2) sessionState.chatMemorySummaryUpTo++;
+    sessionState.historyWindowStart = at2 + 1;
+    broadcast('chat_cleared', { messages: hist }); // same messages + the divider
+    autosaveSession();
+  } catch (e) { console.error('[Context] window move handling failed:', e?.message || e); }
+}
+
+async function summarizeOverflowMessages(settings, { force = false } = {}) {
+  await handleWindowMove(settings);
   const memSettings = getChatMemorySettings(settings);
-  if (!memSettings.summarizationEnabled) return;
+  if (!memSettings.summarizationEnabled && !force) return;
 
   // Use the SAME effective window the prompt uses (a card may override the global depth). Summarizing
   // against the global depth while the context uses a smaller card depth left the gap between them
@@ -16458,11 +16698,11 @@ async function summarizeOverflowMessages(settings) {
   const depth = cardDepth > 0 ? cardDepth : memSettings.chatHistoryDepth;
   const totalMessages = sessionState.chatHistory.length;
 
-  // Nothing to summarize if history fits in the window
-  if (totalMessages <= depth) return;
-
   // The overflow boundary: messages before this index are outside the context window
-  const overflowEnd = totalMessages - depth;
+  const overflowEnd = historyBudgetMode(settings, activeChar)
+    ? Math.min(totalMessages, Number(sessionState.historyWindowStart) || 0)
+    : totalMessages - depth;
+  if (overflowEnd <= 0) return;
 
   // Already summarized up to this point
   if (sessionState.chatMemorySummaryUpTo >= overflowEnd) return;
@@ -16486,6 +16726,9 @@ async function summarizeOverflowMessages(settings) {
     const speaker = msg.sender === 'player' ? playerName : (msg.characterName || charName);
     messageBlock += `${speaker}: ${msg.content}\n`;
   });
+
+  // A big overflow (Resume packing a whole window at once) must still fit the model: keep the latest ~28k chars.
+  if (messageBlock.length > 28000) messageBlock = '…' + messageBlock.slice(-28000);
 
   // Build the summarization prompt
   const existingSummary = sessionState.chatMemorySummary;
@@ -16611,7 +16854,10 @@ function buildHistoryRepresentations(recentMessages, opts) {
       return;
     }
     const name = isPlayerTurn ? playerName : (msg.characterName || characterName);
-    const line = `${name}: ${msg.content}`;
+    // A group reply already carries its own speaker labels ("Mara: … Daphne: …"). Prefixing the card
+    // name on top ("Daphne Fairfax: Mara: …") told the model Daphne said Mara's lines, every reply.
+    const selfLabelled = !isPlayerTurn && /^\s*[A-Z][\w'’.-]*(?:[ ][A-Z][\w'’.-]*){0,2}:\s/.test(String(msg.content || ''));
+    const line = selfLabelled ? String(msg.content) : `${name}: ${msg.content}`;
     flat += `${line}\n`;
 
     // Role is relative to who we are generating AS:
@@ -17838,7 +18084,9 @@ function buildChatContext(character, settings, opts = {}) {
   const effectiveDepth = cardDepth > 0 ? cardDepth : memSettingsChat.chatHistoryDepth;
   // opts.ignoreHistory (the AI-message action's "Ignore Chat History" tickbox): generate from the
   // card + guidance alone — no transcript and no rolling summary of it.
-  const recentMessages = opts.ignoreHistory ? [] : sessionState.chatHistory.slice(-effectiveDepth);
+  const budgetMode = historyBudgetMode(settings, character);
+  const winStart = Math.max(0, Math.min(Number(sessionState.historyWindowStart) || 0, Math.max(0, sessionState.chatHistory.length - 2)));
+  const recentMessages = opts.ignoreHistory ? [] : (budgetMode ? sessionState.chatHistory.slice(winStart) : sessionState.chatHistory.slice(-effectiveDepth));
   let prompt = '';
 
   // Inject rolling summary of older messages if available
@@ -17874,7 +18122,12 @@ function buildChatContext(character, settings, opts = {}) {
   // (n_keep in llm-service is the backstop; this clamp avoids truncation at
   // all). chars/3.2 deliberately overestimates tokens.
   if (recentMessages.length) {
-    const estTok = (s) => Math.ceil(String(s || '').length / 3.2);
+    // chars-per-token: measured from the model's own tokenizer when the backend offers one (llama.cpp
+    // /tokenize, refreshed in the background), else a cautious 3.2. Tekken-family models run ~4.4, so
+    // the old fixed 3.2 overstated usage ~40% and cut history far earlier than needed.
+    const cpt = Math.min(5, Math.max(2.8, Number(sessionState.charsPerToken) || 3.2)) * 0.95; // 5% safety margin
+    const estTok = (s) => Math.ceil(String(s || '').length / cpt);
+    calibrateCharsPerToken(settings, systemPrompt + '\n' + prompt + recentMessages.map(m => m.content).join('\n'));
     // The profile's contextTokens can disagree with what the server actually
     // holds (-c flag); the server's live n_ctx (via the /props caps cache) wins
     // when known, since overflowing THAT is what triggers front-truncation.
@@ -17882,12 +18135,32 @@ function buildChatContext(character, settings, opts = {}) {
     const ctxTokens = Math.min(Number(settings?.llm?.contextTokens) || 8192, serverCtx);
     const reserved = (Number(settings?.llm?.maxTokens) || 300)
       + estTok(systemPrompt) + estTok(prompt) + 800; // template head, author's note, speaker tags
-    const budget = Math.max(1024, ctxTokens - reserved);
+    // Budget mode fills only part of the window (Settings → Chat Memory → Window fill, default 55%):
+    // facts, summary and recall carry the long-term story, so more raw history mostly gives the model
+    // more of its own old text to copy. Count mode keeps the full-window safety clamp.
+    const fill = Math.min(0.95, Math.max(0.3, Number(settings?.chatMemory?.windowFill) || 0.55));
+    const budget = budgetMode ? Math.max(1024, Math.round(ctxTokens * fill) - reserved) : Math.max(1024, ctxTokens - reserved);
     let used = recentMessages.reduce((n, m) => n + estTok(m.content) + 8, 0);
-    while (recentMessages.length > 4 && used > budget) {
-      used -= estTok(recentMessages[0].content) + 8;
-      recentMessages.shift();
+    let dropped = 0;
+    if (used > budget) {
+      // Budget mode trims in ONE chunk down to ~65% so the next several replies share this prefix.
+      const target = budgetMode ? budget * 0.65 : budget;
+      while (recentMessages.length > 4 && used > target) {
+        used -= estTok(recentMessages[0].content) + 8;
+        recentMessages.shift();
+        dropped++;
+      }
+      if (budgetMode && recentMessages.length) {
+        const idx = sessionState.chatHistory.indexOf(recentMessages[0]);
+        if (idx >= 0) { sessionState.historyWindowStart = idx; sessionState.pendingWindowMarker = true; }
+        console.log(`[Context] window moved: ${dropped} older message(s) leave the prompt (summarized + recallable)`);
+      }
     }
+    // Context meter (chat): how full the model's window is this reply, and whether history had to be
+    // cut to fit. Drives the "Resume (RAG)" / "Continue Anyway" prompt.
+    const outOfWindow = budgetMode ? (Number(sessionState.historyWindowStart) || 0) : Math.max(0, sessionState.chatHistory.length - recentMessages.length);
+    sessionState.contextUsage = { pct: Math.min(100, Math.round(((reserved + used) / ctxTokens) * 100)), dropped, outOfWindow, ctx: ctxTokens, memoryOn: memoryEnabledFor(character), inWindow: recentMessages.length };
+    broadcast('context_usage', sessionState.contextUsage);
   }
 
   const history = buildHistoryRepresentations(recentMessages, {
@@ -18014,6 +18287,12 @@ function applyCharacterGuidance(context, character, guidanceText) {
   const primer = isMulti ? '[Characters]:' : `${character.name}:`;
   const subject = isMulti ? "The characters'" : `${character.name}'s`;
   const instructor = isInstructor(character);
+  // Guidance written as "you …" (you say, you pause the pump, your hands …): say who "you" is —
+  // the member picked for this guided reply, else the main character. On a group card the model
+  // otherwise has to guess which character does it.
+  const soloMember = isMulti && sessionState.soloSpeaker ? (character.multiChar.characters || []).find(m => m.id === sessionState.soloSpeaker) : null;
+  const youIs = soloMember?.name || character.name;
+  const youLine = /\b(you|your|yours|yourself)\b/i.test(String(guidanceText || '')) ? `In this note "you" / "your" means ${youIs} — ${youIs} is the one who does it.\n` : '';
 
   // Guidance at DEPTH 0, in the same "=== MANDATORY ===" shape the model already
   // obeys for checkpoints. Mistral/Tekken-family models weight the most recent
@@ -18028,7 +18307,7 @@ function applyCharacterGuidance(context, character, guidanceText) {
   // agent voice restated inside the note itself.
   const directive = instructor
     ? `\n=== MANDATORY — DIRECTOR'S NOTE FOR THIS REPLY ===\n${subject} next message MUST carry out this direction as the MAIN CONTENT of the reply, now:\n"${guidanceText}"\nThis is a hard requirement: do NOT postpone it, summarize it, water it down, or substitute something similar. Deliver it in your normal operating voice — a computerized agent speaking aloud: direct statements, commands, and answers. No "quoted dialogue", no *asterisk actions*, no narration, no roleplay prose, no human mannerisms. Do NOT quote or mention this note.\n=== END NOTE ===\n`
-    : `\n=== MANDATORY — DIRECTOR'S NOTE FOR THIS REPLY ===\n${subject} next message MUST act this out as the MAIN EVENT of the reply, happening now:\n"${guidanceText}"\nThis is a hard requirement, not a theme: depict it explicitly, in character. Do NOT postpone it, summarize it, water it down, or substitute something similar. Everything else in the reply is secondary to it. Stay in character. Do NOT quote or mention this note.\n=== END NOTE ===\n`;
+    : `\n=== MANDATORY — DIRECTOR'S NOTE FOR THIS REPLY ===\n${subject} next message MUST act this out as the MAIN EVENT of the reply, happening now:\n"${guidanceText}"\n${youLine}This is a hard requirement, not a theme: depict it explicitly, in character. Do NOT postpone it, summarize it, water it down, or substitute something similar. Everything else in the reply is secondary to it. Stay in character. Do NOT quote or mention this note.\n=== END NOTE ===\n`;
 
   // Flat prompt (text-completion): insert just before the trailing primer.
   if (typeof context.prompt === 'string') {
@@ -18396,7 +18675,7 @@ app.post('/api/settings', async (req, res) => {
         sessionState.gaugeVisible = snap.gaugeVisible;
         sessionState.chatHistory = snap.chatHistory;
         sessionState.chatMemorySummary = snap.chatMemorySummary || null;
-        sessionState.chatMemorySummaryUpTo = snap.chatMemorySummaryUpTo || 0;
+        sessionState.chatMemorySummaryUpTo = snap.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = snap.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(snap.storyFacts) ? snap.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(snap.storyFactsPinned) ? snap.storyFactsPinned : [];
         sessionState.flowVariables = snap.flowVariables || {};
         eventEngine.variables = { ...(snap.flowVariables || {}) }; // keep the canonical [CharVar:] map in step with the restore
         switchRestored = true;
@@ -21834,6 +22113,18 @@ app.post('/api/release-button/press', async (req, res) => {
 
 // ---- Memory API (active campaign / character + persona) ----
 const memKeyOrFail = (res) => { const k = memoryKey(); if (!k) { res.status(400).json({ error: 'no active character' }); return null; } return k; };
+// Story Facts + the running summary — viewable and editable (chat 🧠 panel). Pinned facts are the
+// player's own: the background updater never rewrites or drops them.
+app.get('/api/story-facts', (req, res) => res.json({ facts: sessionState.storyFacts || [], pinned: sessionState.storyFactsPinned || [], summary: sessionState.chatMemorySummary || '' }));
+app.put('/api/story-facts', (req, res) => {
+  const clean = (a) => (Array.isArray(a) ? a : []).map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 300)).filter(Boolean).slice(0, 40);
+  if (req.body?.facts !== undefined) sessionState.storyFacts = clean(req.body.facts);
+  if (req.body?.pinned !== undefined) sessionState.storyFactsPinned = clean(req.body.pinned);
+  if (req.body?.summary !== undefined) sessionState.chatMemorySummary = String(req.body.summary || '').trim() || null;
+  autosaveSession();
+  res.json({ facts: sessionState.storyFacts, pinned: sessionState.storyFactsPinned, summary: sessionState.chatMemorySummary || '' });
+});
+
 app.get('/api/memory', (req, res) => {
   const k = memKeyOrFail(res); if (!k) return;
   const d = memoryStore.load(k.a, k.b);
@@ -23111,7 +23402,7 @@ app.post('/api/session/reset', async (req, res) => {
   sessionState.capacityModifier = initialValues.capacityModifier ?? storyDefaults.capacityModifier;
   sessionState.chatHistory = [];
   sessionState.chatMemorySummary = null;
-  sessionState.chatMemorySummaryUpTo = 0;
+  sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
   firedCheckpointTriggers.clear();
   sessionState.firedTreeNodes.clear();
   resetEventTriggerState();
@@ -23375,7 +23666,7 @@ app.post('/api/sessions/save', (req, res) => {
     capacityOffset: sessionState.capacityOffset || 0,
     pumpRuntimeTracker: sessionState.pumpRuntimeTracker,
     chatMemorySummary: sessionState.chatMemorySummary || null,
-    chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo || 0,
+    chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo || 0, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [],
     createdAt: Date.now(),
     updatedAt: Date.now()
   };
@@ -23450,7 +23741,7 @@ app.post('/api/sessions/:id/load', (req, res) => {
   sessionState.gaugeVisible = session.gaugeVisible;
   sessionState.capacityOffset = session.capacityOffset || 0;
   sessionState.chatMemorySummary = session.chatMemorySummary || null;
-  sessionState.chatMemorySummaryUpTo = session.chatMemorySummaryUpTo || 0;
+  sessionState.chatMemorySummaryUpTo = session.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = session.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(session.storyFacts) ? session.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(session.storyFactsPinned) ? session.storyFactsPinned : [];
   sessionState.pendingTreeChoice = null;
   sessionState.pendingTreeResume = null;
   sessionState.pendingTreeGame = null;

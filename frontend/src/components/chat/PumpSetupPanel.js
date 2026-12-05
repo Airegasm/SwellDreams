@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { PUMP_DEVICE_OPTIONS, OutfitDatalist } from '../common/TriggerRow';
+import { PUMP_DEVICE_OPTIONS, PUMP_FLUID_OPTIONS, FLUID_PUMP_DEVICES, OutfitDatalist } from '../common/TriggerRow';
 
 // Live Pump Setup (⚙ menu): which device is on each body and who operates it — changes apply to
 // the very next reply. The card/story only provides the starting values; this is the real state.
@@ -87,8 +87,13 @@ function PumpSetupPanel({ onClose }) {
               </button>
               <select value={cur.pumpDevice || ''} onChange={(e) => setField(b.key, 'pumpDevice', e.target.value)} title="Device">
                 <option value="">Default ({b.key === 'player' && (sessionState.pumpType === 'bulb' || sessionState.pumpType === 'bike') ? sessionState.pumpType : 'electric on/off'})</option>
-                {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value} title={o.desc}>{o.label}</option>)}
               </select>
+              {FLUID_PUMP_DEVICES.includes(cur.pumpDevice) && (
+                <select value={cur.pumpFluid || 'water'} onChange={(e) => setField(b.key, 'pumpFluid', e.target.value)} title="Fluid">
+                  {PUMP_FLUID_OPTIONS.map(o => <option key={o.value} value={o.value}>Fluid: {o.label}</option>)}
+                </select>
+              )}
               <select value={people.includes(op) || op === 'self' || op === '' || op === 'auto' ? op : '__other__'}
                 onChange={(e) => setField(b.key, 'pumpOperator', e.target.value === '__other__' ? op : e.target.value)} title="Operated by">
                 <option value="">Operated by: nobody / automatic</option>

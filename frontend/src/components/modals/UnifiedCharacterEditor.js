@@ -6,7 +6,7 @@ import { apiFetch } from '../../utils/api';
 import CheckpointProfiles from '../common/CheckpointProfiles';
 import StoryBeatsEvents from '../common/StoryBeatsEvents';
 import { convertStoryCheckpointsToBeats } from '../../utils/checkpointConverter';
-import { PUMP_DEVICE_OPTIONS, OutfitDatalist } from '../common/TriggerRow';
+import { PUMP_DEVICE_OPTIONS, PUMP_FLUID_OPTIONS, FLUID_PUMP_DEVICES, OutfitDatalist } from '../common/TriggerRow';
 import CardLoreSection from '../common/CardLoreSection';
 import CollapsibleSection from '../common/CollapsibleSection';
 import LoreEntryEditor from '../common/LoreEntryEditor';
@@ -1550,7 +1550,7 @@ Write only the scenario description itself, no explanations.`;
                           onClick={() => updateStoryField('randomWelcomeVersion', !activeStory?.randomWelcomeVersion)}
                           title={activeStory?.randomWelcomeVersion ? 'Random version on session start (ON)' : 'Random version on session start (OFF)'}>R</button>
                         <select value={activeStory?.activeWelcomeMessageId || ''} onChange={(e) => handleWelcomeMessageChange(e.target.value)} className="version-select">
-                          {(activeStory?.welcomeMessages || []).map((wm, idx) => <option key={wm.id} value={wm.id}>Ver {idx + 1}</option>)}
+                          {(activeStory?.welcomeMessages || []).map((wm, idx) => <option key={wm.id} value={wm.id}>Ver {idx + 1}{wm.label ? ` — ${wm.label}` : ''}</option>)}
                         </select>
                         <button type="button" className="btn-icon btn-add" onClick={handleAddWelcomeMessage} title="Add version">+</button>
                         <button type="button" className="btn-icon btn-delete" onClick={() => handleDeleteWelcomeMessage(activeStory?.activeWelcomeMessageId)}
@@ -2017,9 +2017,18 @@ Write only the scenario description itself, no explanations.`;
                             <span>Pump device</span>
                             <select value={v.pumpDevice || ''} onChange={(e) => setSS(r.key, 'pumpDevice', e.target.value)}>
                               <option value="">Default</option>
-                              {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                              {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value} title={o.desc}>{o.label}</option>)}
                             </select>
+                            {PUMP_DEVICE_OPTIONS.find(o => o.value === v.pumpDevice)?.desc && <small className="ss-hint">{PUMP_DEVICE_OPTIONS.find(o => o.value === v.pumpDevice).desc}</small>}
                           </label>
+                          {FLUID_PUMP_DEVICES.includes(v.pumpDevice) && (
+                            <label className="ss-field">
+                              <span>Fluid</span>
+                              <select value={v.pumpFluid || 'water'} onChange={(e) => setSS(r.key, 'pumpFluid', e.target.value)}>
+                                {PUMP_FLUID_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                              </select>
+                            </label>
+                          )}
                           <label className="ss-field">
                             <span>Operated by</span>
                             <input type="text" placeholder="name, self, or blank" value={v.pumpOperator || ''} onChange={(e) => setSS(r.key, 'pumpOperator', e.target.value)} />

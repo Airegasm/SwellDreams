@@ -2020,3 +2020,4 @@
   .ss-grid { grid-template-columns: 1fr 1fr; }
   .ss-wide { grid-column: 1 / -1; }
 }
+.ss-field .ss-hint { display: block; font-size: 11px; opacity: 0.65; margin-top: 2px; line-height: 1.3; }

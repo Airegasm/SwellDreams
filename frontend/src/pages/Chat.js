@@ -2033,17 +2033,29 @@ function Chat() {
                         {msg.streaming && <span className="streaming-cursor">▌</span>}
                       </div>
                     )}
-                    {/* Await Input options (#19): on-screen only, not in context. Clicking a word
-                        sends it as a player message → fires the word-activated trigger. */}
-                    {msg.sender === 'character' && sessionState.awaitState?.kind === 'input' && (sessionState.awaitState.words || []).length > 0 && (
+                    {/* Await Input options (#19): on-screen only, not in context. Clicking a word writes a
+                        short in-character line for the player that includes it (the impersonate action
+                        resolves the gate) — it used to post the bare word ("mercy") as the message. */}
+                    {msg.sender === 'character' && sessionState.awaitState?.kind === 'input' && (sessionState.awaitState.words || []).length > 0
+                      && !filteredMsgs.slice(index + 1).some(m => m.sender === 'character') && (
                       <div className="await-options">
                         <span className="await-options-label">Options:</span>
                         {sessionState.awaitState.words.map((w, wi) => (
                           <button key={wi} type="button" className="await-option-chip"
-                            onClick={() => { if (isGenerating || !w.trim()) return; setIsGenerating(true); sendChatMessage(w); setMessageHistory(prev => [...prev, w]); setHistoryIndex(-1); }}>
+                            onClick={() => {
+                              if (sessionState.actionBusy || !w.trim()) return;
+                              setSessionState(prev => ({ ...prev, awaitState: null })); // gone at once
+                              sendWsMessage('await_input_choose', { word: w });
+                            }}>
                             {w}
                           </button>
                         ))}
+                        {!sessionState.awaitState.mandatory && (
+                          <button type="button" className="await-option-chip await-dismiss" title="Skip this — the story moves on without it"
+                            onClick={() => { setSessionState(prev => ({ ...prev, awaitState: null })); sendWsMessage('await_input_dismiss', {}); }}>
+                            Dismiss
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2113,6 +2125,20 @@ function Chat() {
         {inspectMsg && <PromptInspector message={inspectMsg} onClose={() => setInspectMsg(null)} />}
 
         {/* Release Button — persistent until pressed (trigger action); pressing ends a locked pump + fires its event. */}
+        {/* Context meter. The window manages itself: it fills to the Window-fill budget, then moves
+            in a chunk — memory switches on, older messages are summarized + recallable, and a slim
+            divider marks the cut. Nothing to click. */}
+        {sessionState?.contextUsage && (() => {
+          const cu = sessionState.contextUsage;
+          return (
+            <div className="context-bar">
+              <span className="context-meter" title={`About ${cu.pct}% of the model's ${cu.ctx || '?'}-token window used on this reply. ${cu.inWindow ?? '?'} recent message(s) in view${cu.outOfWindow ? `; ${cu.outOfWindow} older one(s) are summarized and recallable from memory` : ''}.`}>
+                Context {cu.pct}%{cu.outOfWindow ? ` · ${cu.outOfWindow} older in memory` : ''}
+              </span>
+            </div>
+          );
+        })()}
+
         {sessionState?.releaseButton && (
           <div className="release-bar">
             {sessionState.releaseButton.hint && <span className="release-hint">{sessionState.releaseButton.hint}</span>}

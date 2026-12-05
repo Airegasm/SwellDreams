@@ -388,6 +388,9 @@ export function AppProvider({ children }) {
         }
         break;
 
+      case 'context_usage':
+        setSessionState(prev => ({ ...prev, contextUsage: data || null }));
+        break;
       case 'release_button':
         setSessionState(prev => ({ ...prev, releaseButton: data?.button || null, pumpLocked: !!data?.button?.lockPump }));
         break;

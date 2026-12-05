@@ -92,6 +92,91 @@ function StoryBeatsEvents({ story, updateStory, bodies, cardName = 'card', rowPr
     setBeats([...beats, b]); setSelBeatId(b.id);
   };
   const deleteBeat = () => { if (!selBeat) return; setBeats(beats.filter(b => b.id !== selBeat.id)); setSelBeatId(null); };
+  // ---- Drag on the timeline: ◆ moves its %, a ▬ bar shifts (or resizes from either end), and
+  // dropping on another lane retargets the beat to that person. Live preview; saved on release. ----
+  const [drag, setDrag] = useState(null);
+  const startDrag = (e, b, mode) => {
+    if (e.button !== undefined && e.button !== 0) return; // right-click is delete
+    e.stopPropagation();
+    const track = e.currentTarget.closest('.sbe-lane-track');
+    if (!track) return;
+    setSelBeatId(b.id);
+    setDrag({ id: b.id, mode, x0: e.clientX, y0: e.clientY, width: track.getBoundingClientRect().width || 1, body0: b.body || 'player', body: b.body || 'player',
+      at: b.at ?? 0, from: b.from ?? 0, to: b.to ?? 100, o: { at: b.at ?? 0, from: b.from ?? 0, to: b.to ?? 100 }, moved: false });
+  };
+  const moveDrag = (e) => {
+    if (!drag) return;
+    const d = Math.round(((e.clientX - drag.x0) / drag.width) * TL_MAX);
+    const clamp = (v) => Math.max(0, Math.min(TL_MAX, v));
+    const next = { ...drag, moved: drag.moved || Math.abs(e.clientX - drag.x0) > 3 || Math.abs(e.clientY - drag.y0) > 6 };
+    if (drag.mode === 'at') next.at = clamp(drag.o.at + d);
+    else if (drag.mode === 'move') { const len = drag.o.to - drag.o.from; next.from = clamp(Math.min(drag.o.from + d, TL_MAX - len)); next.to = next.from + len; }
+    else if (drag.mode === 'from') next.from = Math.min(clamp(drag.o.from + d), drag.o.to - 1);
+    else if (drag.mode === 'to') next.to = Math.max(clamp(drag.o.to + d), drag.o.from + 1);
+    const lane = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.sbe-lane');
+    if (lane?.dataset?.body && drag.mode !== 'from' && drag.mode !== 'to') next.body = lane.dataset.body;
+    setDrag(next);
+  };
+  // A beat moved to another person: its gauge, the person named in its wording, and its own
+  // actions'/triggers' targets follow (shared Events are left alone — they may serve other beats).
+  const retarget = (b, from, to) => {
+    if (from === to) return b;
+    const fromB = bodies.find(x => x.key === from); const toB = bodies.find(x => x.key === to);
+    const toFull = to === 'player' ? '[Player]' : (toB?.name || '');
+    const toFirst = to === 'player' ? '[Player]' : (toFull.split(' ')[0] || toFull);
+    const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pairs = [];
+    if (from === 'player') { pairs.push(['[Player]', toFull]); if (fromB?.name && fromB.name !== 'Player') pairs.push([fromB.name, toFull]); }
+    else if (fromB?.name) { pairs.push([fromB.name, toFull]); const f = fromB.name.split(' ')[0]; if (f && f !== fromB.name) pairs.push([f, toFirst]); }
+    const swapText = (t) => {
+      if (!t || !toFull) return t;
+      let r = String(t);
+      for (const [a, z] of pairs) r = a.startsWith('[') ? r.split(a).join(z) : r.replace(new RegExp(`\\b${esc(a)}\\b`, 'g'), z);
+      return r;
+    };
+    const KEYS = ['who', 'target', 'targetMember', 'on', 'body', 'member'];
+    const swapKeys = (o) => {
+      if (Array.isArray(o)) return o.map(swapKeys);
+      if (!o || typeof o !== 'object') return typeof o === 'string' ? swapText(o) : o;
+      const out = {};
+      for (const [k, v] of Object.entries(o)) out[k] = KEYS.includes(k) && v === from ? to : (k === 'id' || k === 'ref' || k === 'eventId' ? v : swapKeys(v));
+      return out;
+    };
+    return { ...b, body: to, label: swapText(b.label), steer: swapText(b.steer), steerEnd: swapText(b.steerEnd),
+      ...(b.sequence ? { sequence: swapKeys(b.sequence) } : {}), ...(b.actions?.inline ? { actions: swapKeys(b.actions) } : {}) };
+  };
+  const endDrag = () => {
+    if (!drag) return;
+    const d = drag; setDrag(null);
+    if (!d.moved) return;
+    setBeats(beats.map(x => {
+      if (x.id !== d.id) return x;
+      const pos = d.mode === 'at' ? { at: d.at } : { from: d.from, to: d.to };
+      return retarget({ ...x, ...pos }, d.body0, d.body);
+    }));
+  };
+  // Track the drag on the WINDOW: dropping onto another lane re-creates the marker under that lane,
+  // so element-level move/up handlers would lose the release.
+  useEffect(() => {
+    if (!drag) return undefined;
+    const mv = (e) => moveDrag(e);
+    const up = () => endDrag();
+    const cancel = () => setDrag(null);
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    return () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel); };
+  }); // re-bound every render so the handlers see the latest drag/beats
+  // Where a beat draws right now (its drag preview while dragging).
+  const view = (b) => (drag && drag.id === b.id ? { ...b, body: drag.body, at: drag.at, from: drag.from, to: drag.to } : b);
+
+  // Right-click (long-press on touch) a beat on the timeline or in the list → delete it.
+  const ctxDeleteBeat = (e, b) => {
+    e.preventDefault(); e.stopPropagation();
+    if (!window.confirm(`Delete beat "${b.label || (b.mode === 'while' ? `${b.from}–${b.to}%` : `${b.at}%`)}"?`)) return;
+    setBeats(beats.filter(x => x.id !== b.id));
+    if (selBeatId === b.id) setSelBeatId(null);
+  };
 
   // Convert this story's checkpoints into Beats — losslessly. Every profile × range set becomes a beat
   // set: steer text → ▬ While beats; sequential trigger blocks → ◆ At beats that run the ORIGINAL
@@ -198,6 +283,11 @@ function StoryBeatsEvents({ story, updateStory, bodies, cardName = 'card', rowPr
               {dir.pick && dir.pick !== 'off' && (<>for <input type="number" min="1" max="50" value={dir.replies ?? 3}
                 onChange={(e) => setDir({ replies: Math.max(1, parseInt(e.target.value, 10) || 1) })} /> replies</>)}
             </div>
+            {dir.pick === 'player' && (
+              <label className="inline-check" style={{ marginTop: 4 }} title="Mandatory: the choice bar has no ✕ — the story waits for a pick (use when the choice changes the story)">
+                <input type="checkbox" checked={!!dir.mandatory} onChange={(e) => setDir({ mandatory: e.target.checked })} /> Mandatory (no dismiss)
+              </label>
+            )}
             {dir.pick && dir.pick !== 'off' && <p className="section-hint" style={{ margin: '2px 0 0' }}>Follow-ups can react to this pick: <code>[LastPick]</code>, <code>[LastPickBy]</code>, <code>[EventPick:{selEvent.name || 'this event'}]</code> — and option conditions like <code>LastPick contains "Teases"</code>.</p>}
             {dir.pick && dir.pick !== 'off' && (
               <div className="sbe-opts">
@@ -335,7 +425,7 @@ function StoryBeatsEvents({ story, updateStory, bodies, cardName = 'card', rowPr
           <div className="sbe-timeline">
             <div className="sbe-scale">{[0, 25, 50, 75, 100].map(p => <span key={p} style={{ left: `${(p / TL_MAX) * 100}%` }}>{p}%</span>)}</div>
             {bodies.map(body => (
-              <div key={body.key} className="sbe-lane">
+              <div key={body.key} className={`sbe-lane ${drag?.moved && drag.body === body.key && drag.body !== drag.body0 ? 'drop' : ''}`} data-body={body.key}>
                 <div className="sbe-lane-name" title={body.name}>{body.name}</div>
                 <div className="sbe-lane-track" title="Click to add an At beat here"
                   onClick={(e) => {
@@ -343,15 +433,21 @@ function StoryBeatsEvents({ story, updateStory, bodies, cardName = 'card', rowPr
                     const pct = Math.max(0, Math.min(TL_MAX, Math.round((((e.clientX - r.left) / r.width) * TL_MAX) / 5) * 5));
                     addBeat(body.key, 'at', pct);
                   }}>
-                  {beats.filter(b => (b.body || 'player') === body.key && b.mode === 'while').map(b => (
-                    <div key={b.id} className={`sbe-seg ${selBeatId === b.id ? 'sel' : ''}`} title={beatSummary(b)}
+                  {beats.map(view).filter(b => (b.body || 'player') === body.key && b.mode === 'while').map(b => (
+                    <div key={b.id} className={`sbe-seg ${selBeatId === b.id ? 'sel' : ''}`} title={`${beatSummary(b)}\n(drag to move — onto another person to retarget · right-click to delete)`}
                       style={{ left: `${(Math.min(TL_MAX, b.from ?? 0) / TL_MAX) * 100}%`, width: `${Math.max(1, (Math.min(TL_MAX, b.to ?? 100) - Math.min(TL_MAX, b.from ?? 0)) / TL_MAX * 100)}%` }}
-                      onClick={(e) => { e.stopPropagation(); setSelBeatId(b.id); }} />
+                      onClick={(e) => { e.stopPropagation(); setSelBeatId(b.id); }} onContextMenu={(e) => ctxDeleteBeat(e, beats.find(x => x.id === b.id) || b)}
+                      onPointerDown={(e) => startDrag(e, beats.find(x => x.id === b.id) || b, 'move')}>
+                      <span className="sbe-seg-h left" onPointerDown={(e) => startDrag(e, beats.find(x => x.id === b.id) || b, 'from')} />
+                      <span className="sbe-seg-h right" onPointerDown={(e) => startDrag(e, beats.find(x => x.id === b.id) || b, 'to')} />
+                      {drag?.id === b.id && drag.moved && <span className="sbe-drag-tip">{b.from}–{b.to}%</span>}
+                    </div>
                   ))}
-                  {beats.filter(b => (b.body || 'player') === body.key && b.mode !== 'while').map(b => (
-                    <div key={b.id} className={`sbe-mark ${selBeatId === b.id ? 'sel' : ''}`} title={beatSummary(b)}
+                  {beats.map(view).filter(b => (b.body || 'player') === body.key && b.mode !== 'while').map(b => (
+                    <div key={b.id} className={`sbe-mark ${selBeatId === b.id ? 'sel' : ''}`} title={`${beatSummary(b)}\n(drag to move — onto another person to retarget · right-click to delete)`}
                       style={{ left: `${(Math.min(TL_MAX, b.at ?? 0) / TL_MAX) * 100}%` }}
-                      onClick={(e) => { e.stopPropagation(); setSelBeatId(b.id); }}>◆</div>
+                      onClick={(e) => { e.stopPropagation(); setSelBeatId(b.id); }} onContextMenu={(e) => ctxDeleteBeat(e, beats.find(x => x.id === b.id) || b)}
+                      onPointerDown={(e) => startDrag(e, beats.find(x => x.id === b.id) || b, 'at')}>◆{drag?.id === b.id && drag.moved && <span className="sbe-drag-tip">{b.at}%</span>}</div>
                   ))}
                 </div>
               </div>
@@ -398,7 +494,7 @@ function StoryBeatsEvents({ story, updateStory, bodies, cardName = 'card', rowPr
                 <div key={body.key}>
                   <div className="sbe-list-h">{body.name}</div>
                   {mine.map(b => (
-                    <button key={b.id} type="button" className={`sbe-list-row ${selBeatId === b.id ? 'sel' : ''}`} onClick={() => setSelBeatId(b.id)}>{beatSummary(b)}</button>
+                    <button key={b.id} type="button" className={`sbe-list-row ${selBeatId === b.id ? 'sel' : ''}`} onClick={() => setSelBeatId(b.id)} onContextMenu={(e) => ctxDeleteBeat(e, b)} title="Right-click to delete">{beatSummary(b)}</button>
                   ))}
                 </div>
               );

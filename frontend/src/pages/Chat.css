@@ -4581,3 +4581,17 @@
 /* Mobile ⚙ menu: the gear sits at the LEFT of the mobile header, so open the menu rightward
    (right:0 pushed it off the left edge of the screen). */
 .mch-gear-wrap .clear-menu { right: auto; left: 0; max-width: calc(100vw - 24px); }
+.await-option-chip.await-dismiss { opacity: 0.75; border-style: dashed; }
+
+/* Context meter + almost-full prompt (above the input, like the Release bar). */
+.context-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding: 2px 10px; font-size: 11px; }
+.context-meter { opacity: 0.55; }
+.context-bar.warn { justify-content: center; padding: 6px 10px; margin: 4px 8px; border-radius: 10px; background: rgba(224, 160, 48, 0.14); border: 1px solid rgba(224, 160, 48, 0.45); font-size: 12px; }
+.context-bar.warn .context-meter { opacity: 0.9; font-weight: 700; }
+.context-warn-text { flex-basis: 100%; text-align: center; }
+.context-btn { padding: 5px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.3); background: rgba(0,0,0,0.35); color: #fff; font-size: 12px; cursor: pointer; }
+.context-btn.primary { background: #2e7d32; border-color: #2e7d32; font-weight: 700; }
+.context-btn:disabled { opacity: 0.5; cursor: default; }
+.mem-fact { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+.mem-fact input { flex: 1; min-width: 0; font-size: 13px; padding: 5px 8px; }
+.mem-fact.pinned input { border-color: rgba(224, 160, 48, 0.6); }
