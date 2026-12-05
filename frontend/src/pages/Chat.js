@@ -246,6 +246,8 @@ function Chat() {
 
   const activeCharacter = characters.find(c => c.id === settings?.activeCharacterId);
   const activePersona = personas.find(p => p.id === settings?.activePersonaId);
+  // Player cc: a session override (Scene & pump setup / Scene State trigger) wins over the persona's.
+  const playerMaxCc = parseInt(sessionState?.sceneState?.player?.volumeAt100, 10) || maxVolumeFor(null, activePersona, false);
 
   // Calculate effective pop threshold based on auto-pop settings
   const effectivePopThreshold = useMemo(() => {
@@ -1597,7 +1599,7 @@ function Chat() {
               sendWsMessage('update_pain', { pain: level });
             }}
             capacity={sessionState.capacity || 0}
-            volumeText={ccText(sessionState.capacity, maxVolumeFor(null, activePersona, false))}
+            volumeText={ccText(sessionState.capacity, playerMaxCc)}
             onCapacityChange={(cap) => {
               setSessionState(prev => ({ ...prev, capacity: cap }));
               sendWsMessage('update_capacity', { capacity: cap });
@@ -2398,7 +2400,7 @@ function Chat() {
                     sendWsMessage('update_pain', { pain: level });
                   }}
                   capacity={sessionState.capacity || 0}
-                  volumeText={ccText(sessionState.capacity, maxVolumeFor(null, activePersona, false))}
+                  volumeText={ccText(sessionState.capacity, playerMaxCc)}
                   onCapacityChange={(cap) => {
                     setSessionState(prev => ({ ...prev, capacity: cap }));
                     sendWsMessage('update_capacity', { capacity: cap });

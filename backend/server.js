@@ -1511,6 +1511,15 @@ function clampMaxTokens(value, fallback = 320) {
 
 // Per-character "Individual Response Tokens" override. Returns a patch object to spread
 // over an llm settings object ({ maxTokens } when the card sets responseTokens, else {}).
+// Guided replies (the player typed guidance) get room to carry the whole idea: the normal budget
+// plus ~2 tokens per guidance token, never less than the base and at most double it. Plain turns
+// keep the normal budget — that's where padding/restating happens.
+function guidedReplyTokens(base, guidedText) {
+  const b = clampMaxTokens(base);
+  const g = String(guidedText || '').trim();
+  if (!g) return b;
+  return clampMaxTokens(Math.min(b * 2, b + Math.ceil(g.length / 4) * 2 + 60), b);
+}
 function charTokenOverride(character) {
   const rt = Number(character?.responseTokens);
   return rt > 0 ? { maxTokens: clampMaxTokens(rt) } : {};
@@ -4828,7 +4837,7 @@ async function executeTrigger(trigger, source, character, settings) {
           const rawAtxt = substituteAllVariables(aiResult.text);
           let atxt = stripLeakedDirectives(rawAtxt); // always drop leaked === MANDATORY === echoes
           if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) atxt = stripStrayBrackets(atxt);
-          if (rpFormatOn(settings, character)) atxt = enforceRpFormatting(atxt, character);
+          if (rpFormatOn(settings, character)) atxt = dedupeReplySentences(enforceRpFormatting(atxt, character));
           logTagDiag('trigger:ai_message', rawAtxt, atxt);
           // Execute + strip device tags ([pump on] etc.) like every other reply path — this path
           // used to skip it, so a trigger/checkpoint/button message that emitted [pump on] left the
@@ -4941,7 +4950,7 @@ async function executeTrigger(trigger, source, character, settings) {
           const rawMemText = substituteAllVariables(memRes.text);
           let memText = stripLeakedDirectives(rawMemText); // always drop leaked === MANDATORY === echoes
           if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) memText = stripStrayBrackets(memText);
-          if (rpFormatOn(settings, character)) memText = enforceRpFormatting(memText, character);
+          if (rpFormatOn(settings, character)) memText = dedupeReplySentences(enforceRpFormatting(memText, character));
           logTagDiag('trigger:member_message', rawMemText, memText);
           if (tgt) { // solo member reply — strip any echoed "Name:" speaker labels
             const otherN = (character.multiChar?.characters || []).filter(m => m.id !== tgt.id && m.name).map(m => m.name);
@@ -7862,6 +7871,17 @@ function broadcastCharacterDelta(changed, deleted = []) {
 }
 
 function broadcast(type, data) {
+  // Pain follows capacity on EVERY capacity change (sim pump, triggers, timed runs, manual pump) —
+  // it used to update only when the browser reported capacity, so server-driven fills left pain at 0.
+  if (type === 'capacity_update' && typeof data?.capacity === 'number') {
+    try {
+      const st = loadData(DATA_FILES.settings) || {};
+      if (st.globalCharacterControls?.autoLinkCapacityToPain !== false) {
+        const p = painFromCapacity(data.capacity, activePersonaPainTolerance());
+        if (p !== sessionState.pain) { sessionState.pain = p; setImmediate(() => broadcast('pain_update', { pain: p })); }
+      }
+    } catch (e) { /* never break a broadcast */ }
+  }
   // Release Button lock: a locked pump that reaches the ceiling (over-inflation off) releases itself.
   if (type === 'capacity_update' && sessionState.pumpLocked && !sessionState._lockLimitFiring && Number(data?.capacity) >= 100) {
     try {
@@ -8733,7 +8753,7 @@ async function sendWelcomeMessage(character, settings) {
         if (isInstructor(character)) messageContent = stripInstructorRoleplay(messageContent);
         else {
           if (settings?.globalCharacterControls?.stripModelScaffolding !== false) messageContent = stripModelScaffolding(messageContent);
-          if (rpFormatOn(settings, character)) messageContent = enforceRpFormatting(messageContent, character);
+          if (rpFormatOn(settings, character)) messageContent = dedupeReplySentences(enforceRpFormatting(messageContent, character));
         }
         console.log('[WELCOME] LLM enhanced message:', messageContent.substring(0, 100) + '...');
       } else {
@@ -9076,7 +9096,7 @@ If announcing the result, say "${result}" - not something else.
         }
         // Remove stray [bracketed] stage directions/meta (device tags preserved for the pass below).
         if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) finalText = stripStrayBrackets(finalText);
-        if (rpFormatOn(settings, activeCharacter)) finalText = enforceRpFormatting(finalText, activeCharacter);
+        if (rpFormatOn(settings, activeCharacter)) finalText = dedupeReplySentences(enforceRpFormatting(finalText, activeCharacter));
         logTagDiag('main-reply', rawForTagDiag, finalText);
         // Instructors never roleplay — strip asterisk actions / quoted dialogue here too.
         if (!isPlayerVoice && isInstructor(activeCharacter)) finalText = stripInstructorRoleplay(finalText);
@@ -11165,7 +11185,7 @@ async function handleSwipeMessage(data) {
     if (!isPlayerMsg && isInstructor(activeCharacter)) resultText = stripInstructorRoleplay(resultText);
     // Remove stray [bracketed] meta (device tags preserved for the pass below).
     if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) resultText = stripStrayBrackets(resultText);
-    if (!isPlayerMsg && rpFormatOn(settings, activeCharacter)) resultText = enforceRpFormatting(resultText, activeCharacter);
+    if (!isPlayerMsg && rpFormatOn(settings, activeCharacter)) resultText = dedupeReplySentences(enforceRpFormatting(resultText, activeCharacter));
 
     // Process AI device commands (e.g., [pump on], [vibe off]).
     const devices = loadData(DATA_FILES.devices) || [];
@@ -11494,7 +11514,7 @@ async function handleButtonSendMessage(action, characterId, personaId) {
         ? stripInstructorRoleplay(substituteAllVariables(result.text))
         : substituteAllVariables(result.text);
       if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) guidedText = stripStrayBrackets(guidedText);
-      if (rpFormatOn(settings, character)) guidedText = enforceRpFormatting(guidedText, character);
+      if (rpFormatOn(settings, character)) guidedText = dedupeReplySentences(enforceRpFormatting(guidedText, character));
       placeholderMessage.content = guidedText;
       delete placeholderMessage.excludeFromContext; // now a real reply — include it in future context
 
@@ -11974,6 +11994,48 @@ function stripModelScaffolding(text) {
 // as one *action*; dialogue (including *emphasis* inside it) and device tags are untouched, and "Name:"
 // speaker labels (group replies) stay bare. Correctly formatted text comes out unchanged.
 // Off via globalCharacterControls.enforceRpFormatting === false; never applied to instructors.
+// Same-reply restating ("her belly is drum-tight… her stomach feels taut and stretched"): small
+// models pad a reply by saying the same beat twice in different words. Within *narration* only
+// (dialogue is never touched), a sentence whose content words mostly repeat an EARLIER sentence of
+// this reply is dropped. Sentences with [tags] are kept. Off: globalCharacterControls.dedupeReplies=false.
+const DEDUPE_STOP = new Set('the a an and or but of to in on at for with as by from into onto over under her his their its she he they them it is was are were be been being this that these those then than just still even more very so too up down out off all any some every each one own same now here there what which who whom while when where how about against between through during before after again further once only both few most other such no nor not can will would could should may might must do does did done have has had having your you yours our we us my me i him hers'.split(' '));
+const SYN = { stomach: 'belly', tummy: 'belly', gut: 'belly', abdomen: 'belly', taut: 'tight', drum: 'tight', stretched: 'tight', swollen: 'big', distended: 'big', bloated: 'big', huge: 'big', enormous: 'big' };
+function contentWords(t) {
+  return new Set(String(t).toLowerCase().replace(/[^a-z\s'-]/g, ' ').split(/\s+/)
+    .map(w => w.replace(/'s$/, '').replace(/^'+|'+$/g, ''))
+    .filter(w => w.length > 2 && !DEDUPE_STOP.has(w))
+    .map(w => SYN[w] || w).map(w => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, '') : w.length > 3 ? w.replace(/s$/, '') : w))
+    .map(w => SYN[w] || w).map(w => w.slice(0, 5)));
+}
+function dedupeReplySentences(text) {
+  try {
+    if (!text || typeof text !== 'string') return text;
+    const st = loadData(DATA_FILES.settings) || {};
+    if (st.globalCharacterControls?.dedupeReplies === false) return text;
+    const seen = []; // content-word sets of narration sentences kept so far
+    let dropped = 0;
+    const out = text.replace(/\*([^*\n]+)\*/g, (span, inner) => {
+      const sentences = inner.match(/[^.!?…]+[.!?…]+["”']?\s*|[^.!?…]+$/g) || [inner];
+      const kept = sentences.filter(sen => {
+        if (/\[/.test(sen)) return true;
+        const w = contentWords(sen);
+        if (w.size < 4) { seen.push(w); return true; }
+        const dup = seen.some(prev => {
+          if (prev.size < 4) return false;
+          let inter = 0; for (const x of w) if (prev.has(x)) inter++;
+          return inter / Math.min(w.size, prev.size) >= 0.65;
+        });
+        if (dup) { dropped++; return false; }
+        seen.push(w); return true;
+      });
+      const joined = kept.join('').trim();
+      return joined ? `*${joined}*` : '';
+    });
+    if (!dropped) return text;
+    console.log(`[Dedupe] dropped ${dropped} restated sentence(s)`);
+    return out.replace(/ {2,}/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^[ \t]+|[ \t]+$/gm, '').trim();
+  } catch (e) { return text; }
+}
 function enforceRpFormatting(text, character) {
   if (!text || typeof text !== 'string') return text;
   const names = [];
@@ -12200,7 +12262,7 @@ async function runIndividualSequence(orderedIds, activeCharacter, settings, acti
     const rawForTagDiag = finalText;
     if (settings?.globalCharacterControls?.stripModelScaffolding !== false) finalText = stripModelScaffolding(finalText);
     if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) finalText = stripStrayBrackets(finalText);
-    if (rpFormatOn(settings, activeCharacter)) finalText = enforceRpFormatting(finalText, activeCharacter);
+    if (rpFormatOn(settings, activeCharacter)) finalText = dedupeReplySentences(enforceRpFormatting(finalText, activeCharacter));
     logTagDiag(`individual:${member.name}`, rawForTagDiag, finalText);
     if (!finalText) {
       if (streamMsg) { sessionState.chatHistory = sessionState.chatHistory.filter(m => m.id !== streamMsg.id); broadcast('message_deleted', { id: streamMsg.id }); }
@@ -13216,6 +13278,8 @@ async function handleSpecialGenerate(data) {
   // Determine who is generating based on mode
   const isPlayerVoice = mode === 'impersonate' || mode === 'guided_impersonate';
   const generatingFor = isPlayerVoice ? (activePersona?.displayName || 'Player') : smBubbleName;
+  const guidedBase = smTokens || (isPlayerVoice ? Number(settings.llm?.impersonateMaxTokens) : Number(charTokenOverride(activeCharacter).maxTokens)) || Number(settings.llm?.maxTokens);
+  const smTokensEff = String(guidedText || '').trim() ? guidedReplyTokens(guidedBase, guidedText) : smTokens;
 
   // Notify UI that we're generating
   broadcast('generating_start', { characterName: generatingFor, isPlayerVoice });
@@ -13286,7 +13350,7 @@ async function handleSpecialGenerate(data) {
         systemPrompt: context.systemPrompt,
         settings: {
           ...settings.llm,
-          ...(smTokens ? { maxTokens: smTokens } : {}),
+          ...(smTokensEff ? { maxTokens: smTokensEff } : {}),
           stopSequences: [...(settings.llm?.stopSequences || []), ...(context.stopSequences || [])]
         },
         onToken: (token, fullText) => {
@@ -13305,7 +13369,7 @@ async function handleSpecialGenerate(data) {
       if (!isPlayerVoice) {
         if (!isInstructor(activeCharacter) && settings?.globalCharacterControls?.stripModelScaffolding !== false) finalText = stripModelScaffolding(finalText);
         if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) finalText = stripStrayBrackets(finalText);
-        if (rpFormatOn(settings, activeCharacter)) finalText = enforceRpFormatting(finalText, activeCharacter);
+        if (rpFormatOn(settings, activeCharacter)) finalText = dedupeReplySentences(enforceRpFormatting(finalText, activeCharacter));
       }
       message.content = substituteAllVariables(finalText);
 
@@ -13366,7 +13430,7 @@ async function handleSpecialGenerate(data) {
         systemPrompt: context.systemPrompt,
         settings: {
           ...settings.llm,
-          ...(smTokens ? { maxTokens: smTokens } : {}),
+          ...(smTokensEff ? { maxTokens: smTokensEff } : {}),
           stopSequences: [...(settings.llm?.stopSequences || []), ...(context.stopSequences || [])]
         }
       });
@@ -13408,7 +13472,7 @@ async function handleSpecialGenerate(data) {
         systemPrompt: retryContext.systemPrompt,
         settings: {
           ...settings.llm,
-          ...(smTokens ? { maxTokens: smTokens } : {}),
+          ...(smTokensEff ? { maxTokens: smTokensEff } : {}),
           stopSequences: [...(settings.llm?.stopSequences || []), ...(retryContext.stopSequences || [])]
         }
       });
@@ -13431,7 +13495,7 @@ async function handleSpecialGenerate(data) {
     if (!isPlayerVoice) {
       if (!isInstructor(activeCharacter) && settings?.globalCharacterControls?.stripModelScaffolding !== false) finalText = stripModelScaffolding(finalText);
       if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) finalText = stripStrayBrackets(finalText);
-      if (rpFormatOn(settings, activeCharacter)) finalText = enforceRpFormatting(finalText, activeCharacter);
+      if (rpFormatOn(settings, activeCharacter)) finalText = dedupeReplySentences(enforceRpFormatting(finalText, activeCharacter));
     }
     finalText = substituteAllVariables(finalText);
 
@@ -13552,6 +13616,7 @@ async function handleImpersonateRequest(data) {
     if (settings.llm?.impersonateMaxTokens) {
       impersonateSettings.maxTokens = settings.llm.impersonateMaxTokens;
     }
+    if (String(guidedText || '').trim()) impersonateSettings.maxTokens = guidedReplyTokens(impersonateSettings.maxTokens, guidedText);
 
     const result = await llmService.generate({
       prompt: context.prompt,
@@ -13926,6 +13991,40 @@ function buildAttributeBlock(activeAttributes) {
  * Build a hardcoded physical state preface injected before every generation.
  * This grounds the LLM in the current reality regardless of what checkpoints say.
  */
+// Narration drift: when the last character reply narrated its *actions* in first person ("*I lean
+// in*"), the model keeps copying itself. Only then, a one-line correction rides the depth-0 note —
+// plus physical consistency (a reply that has her cross her arms "while keeping one hand on" a belly).
+function buildNarrationDriftNote(character) {
+  try {
+    const last = [...(sessionState.chatHistory || [])].reverse().find(m => m && m.sender === 'character' && !m.streaming && m.content);
+    if (!last) return '';
+    const spans = String(last.content).match(/\*[^*\n]{3,}\*/g) || [];
+    const fp = spans.filter(sp => /(^\*|[.!?]\s+)(I|My)\b|\b(I|my|myself)\b/.test(sp)).length;
+    const notes = [];
+    // Same opening, reply after reply ("*Kendra watches Cora…*" three times): compare each recent
+    // reply's first sentence — the model copies its own structure once it starts.
+    const recent = (sessionState.chatHistory || []).filter(m => m && m.sender === 'character' && !m.streaming && m.content).slice(-3);
+    const openers = recent.map(m => String(m.content).replace(/^[\s*"“]+/, '').split(/(?<=[.!?…])\s/)[0] || '');
+    const sameOpen = (a, b) => {
+      const wa = contentWords(a), wb = contentWords(b);
+      if (wa.size < 3 || wb.size < 3) return false;
+      let i = 0; for (const x of wa) if (wb.has(x)) i++;
+      const first = (t) => t.toLowerCase().split(/\s+/).slice(0, 3).join(' ');
+      return first(a) === first(b) || i / Math.min(wa.size, wb.size) >= 0.6;
+    };
+    let repeats = 0;
+    for (let i = 1; i < openers.length; i++) if (sameOpen(openers[i - 1], openers[i])) repeats++;
+    if (repeats >= 1 && openers.length >= 2) {
+      notes.push(`[Variety: your recent replies opened the same way. Open this one differently — with dialogue or a NEW action — and move the scene forward instead of re-describing what was already said.]`);
+    }
+    if (spans.length && fp / spans.length >= 0.34) {
+      const mm = character?.multiChar?.enabled ? (character.multiChar.characters || []).map(m => m?.name).filter(Boolean) : [];
+      const ex = (mm.length ? mm : [character?.name || 'the character'])[0];
+      notes.push(`[Style fix: write *actions* in THIRD person — "*${ex} leans in*", never "*I lean in*". "I" belongs only inside "spoken dialogue". Keep bodies physically consistent within the reply: track each person's hands and posture (nobody crosses their arms while a hand is still on something).]`);
+    }
+    return notes.length ? notes.join('\n') + '\n' : '';
+  } catch (e) { return ''; }
+}
 function buildStatePreface(playerName, charName, character) {
   const playerCap = sessionState.capacity || 0;
   const charCap = sessionState.characterCapacity || 0;
@@ -17546,7 +17645,7 @@ function buildChatContext(character, settings, opts = {}) {
     const hardInstructText = String(character.hardInstruct || '').trim();
     if (hardInstructText) hardInstructNote = hiNote(`${character.name} MUST speak this way for the whole reply: "${substituteVars(hardInstructText)}"`);
   }
-  const statePreface = (isInstructor(character) ? '' : buildStatePreface(playerLabel, character.name, character)) + hardInstructNote;
+  const statePreface = (isInstructor(character) ? '' : buildStatePreface(playerLabel, character.name, character) + buildNarrationDriftNote(character)) + hardInstructNote;
 
   if (character.multiChar?.enabled) {
     // Analyze recent speaker frequency to encourage diversity (skip in solo mode — the quiet-member
