@@ -652,10 +652,351 @@
           "defaultRangeSetId": "rs-iris",
           "treeRefs": {
             "introEnabled": false
-          }
+          },
+          "migratedToBeats": true
         }
       ],
-      "defaultCheckpointProfileId": "prof-iris"
+      "defaultCheckpointProfileId": "prof-iris",
+      "beatSets": [
+        {
+          "id": "bs-mxa85bz04ogs",
+          "name": "Research Protocol",
+          "beats": [
+            {
+              "id": "bt-mxa85byzoe5i",
+              "label": "Range 1-10%",
+              "body": "player",
+              "mode": "while",
+              "from": 0,
+              "to": 10,
+              "steer": "Baseline data collection. Dr. Chen verifies the seal, notes initial readings, narrates the protocol in clinical language.",
+              "when": ""
+            },
+            {
+              "id": "bt-mxa85byz65xb",
+              "label": "Entering 1-10%",
+              "body": "player",
+              "mode": "at",
+              "at": 0,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b1x",
+                  "type": "system_message",
+                  "content": "Dr. Chen taps her clipboard and begins the log."
+                },
+                {
+                  "id": "t-b1y",
+                  "type": "flow_var",
+                  "variable": "data_points",
+                  "operation": "inc",
+                  "value": "1"
+                },
+                {
+                  "id": "t-b1z",
+                  "type": "flow_var",
+                  "variable": "psi",
+                  "operation": "set",
+                  "value": "2"
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85byzacsv",
+              "label": "Range 21-30%",
+              "body": "player",
+              "mode": "while",
+              "from": 21,
+              "to": 30,
+              "steer": "Early distension. She records circumference and vocalizations, comparing [Player] to 'previous subjects', unmoved by discomfort.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "c-b2a",
+                      "kind": "container",
+                      "type": "if",
+                      "once": true,
+                      "params": {},
+                      "children": [
+                        {
+                          "id": "br-b27",
+                          "kind": "container",
+                          "type": "branch",
+                          "params": {
+                            "match": "all",
+                            "conditions": [
+                              {
+                                "varType": "flow",
+                                "variable": "compliance",
+                                "operator": "<",
+                                "value": "40"
+                              }
+                            ]
+                          },
+                          "children": [
+                            {
+                              "id": "a-b26",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Compliance is trending low; Dr. Chen's tone cools further as she notes 'subject resistance' and corrects [Player] flatly.",
+                                "llmEnhance": true
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "br-b29",
+                          "kind": "container",
+                          "type": "branch",
+                          "params": {
+                            "else": true
+                          },
+                          "children": [
+                            {
+                              "id": "a-b28",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Compliance is acceptable; Dr. Chen proceeds methodically, almost approvingly, logging clean data.",
+                                "llmEnhance": true
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "c-b2c",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 35
+                      },
+                      "children": [
+                        {
+                          "id": "a-b2b",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "Dr. Chen pauses to adjust a monitor, murmuring a reading into her recorder without looking at [Player]'s face.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85byz7yjx",
+              "label": "Entering 21-30%",
+              "body": "player",
+              "mode": "at",
+              "at": 20.5,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b20",
+                  "type": "flow_var",
+                  "variable": "data_points",
+                  "operation": "inc",
+                  "value": "1"
+                },
+                {
+                  "id": "t-b21",
+                  "type": "flow_var",
+                  "variable": "psi",
+                  "operation": "set",
+                  "value": "5"
+                },
+                {
+                  "id": "t-b22",
+                  "type": "ai_message",
+                  "context": "Dr. Chen records the current circumference and notes it as 'consistent with the model'.",
+                  "llmEnhance": true
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85byzz57a",
+              "label": "Range 51-60%",
+              "body": "player",
+              "mode": "while",
+              "from": 51,
+              "to": 60,
+              "steer": "Mid-range pressure. Meticulous notes, adjustments 'for the data'. She may increase increments if compliance is high.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "c-b2k",
+                      "kind": "container",
+                      "type": "player_choice",
+                      "once": true,
+                      "params": {
+                        "prompt": "Dr. Chen: \"I need a compliance reading. Your response is noted.\""
+                      },
+                      "children": [
+                        {
+                          "id": "ch-b2g",
+                          "kind": "container",
+                          "type": "choice",
+                          "params": {
+                            "label": "Cooperate with the protocol"
+                          },
+                          "children": [
+                            {
+                              "id": "a-b2d",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Dr. Chen notes [Player]'s cooperation with clinical satisfaction and rewards it only with a slightly gentler increment.",
+                                "llmEnhance": true
+                              }
+                            },
+                            {
+                              "id": "a-b2e",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "compliance",
+                                "operation": "inc",
+                                "value": "15"
+                              }
+                            },
+                            {
+                              "id": "a-b2f",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "data_points",
+                                "operation": "inc",
+                                "value": "1"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ch-b2j",
+                          "kind": "container",
+                          "type": "choice",
+                          "params": {
+                            "label": "Resist"
+                          },
+                          "children": [
+                            {
+                              "id": "a-b2h",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Dr. Chen documents the resistance without emotion — 'noted for the record' — and does not slow the protocol.",
+                                "llmEnhance": true
+                              }
+                            },
+                            {
+                              "id": "a-b2i",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "compliance",
+                                "operation": "dec",
+                                "value": "15"
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85byz6lq6",
+              "label": "Range 71-80%",
+              "body": "player",
+              "mode": "while",
+              "from": 71,
+              "to": 80,
+              "steer": "Approaching threshold. Clinical fascination sharpens; she monitors vitals closely and comments on capacity limits with detached interest.",
+              "when": ""
+            },
+            {
+              "id": "bt-mxa85byzzs06",
+              "label": "Entering 71-80%",
+              "body": "player",
+              "mode": "at",
+              "at": 70.5,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b23",
+                  "type": "flow_var",
+                  "variable": "data_points",
+                  "operation": "inc",
+                  "value": "1"
+                },
+                {
+                  "id": "t-b24",
+                  "type": "flow_var",
+                  "variable": "psi",
+                  "operation": "set",
+                  "value": "9"
+                },
+                {
+                  "id": "t-b25",
+                  "type": "ai_message",
+                  "context": "Dr. Chen leans in with clinical fascination and notes that Subject #47 is approaching the documented threshold.",
+                  "llmEnhance": true
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85byzva0s",
+              "label": "Range 91-100%",
+              "body": "player",
+              "mode": "while",
+              "from": 91,
+              "to": 100,
+              "steer": "Critical capacity. Dr. Chen is intensely focused on the threshold data — precise, cold, documenting every reading.",
+              "when": ""
+            }
+          ],
+          "fromProfile": "prof-iris",
+          "fromRangeSet": "rs-iris"
+        }
+      ],
+      "defaultBeatSetId": "bs-mxa85bz04ogs",
+      "checkpointsMigrated": true
     }
   ],
   "assignedFlows": [],

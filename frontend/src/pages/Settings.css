@@ -152,10 +152,12 @@
 @media (max-width: 720px) {
   .triggers-layout {
     flex-direction: column;
+    align-items: stretch; /* flex-start sized the editor to its widest row → off-screen */
   }
   .triggers-list-col {
     width: 100%;
-    max-height: 30vh;
+    max-height: 34vh;
     overflow-y: auto;
   }
+  .triggers-editor-col { width: 100%; }
 }

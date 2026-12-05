@@ -13,7 +13,7 @@ import './StoryBeatsEvents.css';
 //            and/or actions (a tree). Fired by beats, the "⚡ Fire Event" trigger, buttons, choices.
 //   BEATS  = "when", on a capacity timeline per body: an AT beat fires once when that body's capacity
 //            crosses a point; a WHILE beat steers the story the whole time capacity is inside a range.
-// Beat Sets are swappable (Set Beat Set trigger). The old Checkpoints tab keeps working alongside.
+// Beat Sets are swappable (Set Beat Set trigger). Classic checkpoints are converted automatically.
 
 const rid = (p) => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const TL_MAX = 110; // timeline shows 0–110% so over-inflation beats are visible
@@ -314,14 +314,6 @@ function StoryBeatsEvents({ story, updateStory, bodies, cardName = 'card', rowPr
         {selSet && <button type="button" className="btn btn-sm btn-secondary" disabled={selSet.id === story?.defaultBeatSetId} onClick={() => updateStory('defaultBeatSetId', selSet.id)}>Set Default</button>}
         {selSet && <button type="button" className="btn btn-sm btn-danger" onClick={deleteSet}>Delete</button>}
       </div>
-      {!story?.checkpointsMigrated ? (
-        <button type="button" className="btn btn-sm btn-secondary" style={{ marginBottom: 8 }} onClick={convertOld}
-          title="Moves everything capacity-based from the old Checkpoints tab into beat sets — steer text, trigger blocks (same Fire%/gates), random blocks and Range Scripts. The old data is kept as a backup.">
-          Convert this story's checkpoints → beats
-        </button>
-      ) : (
-        <p className="section-hint" style={{ margin: '0 0 8px' }}>✓ Converted from checkpoints — the old ranges no longer run for this story. <button type="button" className="btn btn-sm btn-link" style={{ padding: 0 }} onClick={undoConvert}>Undo conversion</button></p>
-      )}
 
       {selSet && (
         <>

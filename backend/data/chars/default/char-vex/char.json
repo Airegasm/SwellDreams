@@ -1174,10 +1174,369 @@
           "defaultRangeSetId": "rs-vex",
           "treeRefs": {
             "introEnabled": false
-          }
+          },
+          "migratedToBeats": true
         }
       ],
-      "defaultCheckpointProfileId": "prof-vex"
+      "defaultCheckpointProfileId": "prof-vex",
+      "beatSets": [
+        {
+          "id": "bs-mxa85bz81u4g",
+          "name": "The Inflation Game Show",
+          "beats": [
+            {
+              "id": "bt-mxa85bz8q1yb",
+              "label": "Range 1-10%",
+              "body": "player",
+              "mode": "while",
+              "from": 0,
+              "to": 10,
+              "steer": "Show open! Big energy, spotlight on the contestant, rules explained with flair. The pressure 'could start aaaany moment'.",
+              "when": ""
+            },
+            {
+              "id": "bt-mxa85bz8njkw",
+              "label": "Entering 1-10%",
+              "body": "player",
+              "mode": "at",
+              "at": 0,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b2u",
+                  "type": "system_message",
+                  "content": "🎪 The show begins! Applause."
+                },
+                {
+                  "id": "t-b2v",
+                  "type": "flow_var",
+                  "variable": "rounds",
+                  "operation": "inc",
+                  "value": "1"
+                },
+                {
+                  "id": "t-b2w",
+                  "type": "ai_message",
+                  "context": "Vex throws to the audience: 'Give it UP for our contestant, folks!'",
+                  "llmEnhance": true
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85bz8yu1r",
+              "label": "Range 31-40%",
+              "body": "player",
+              "mode": "while",
+              "from": 31,
+              "to": 40,
+              "steer": "Round's heating up. Vex plays the crowd, teases the next 'prize', milks every reaction for the audience.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "a-b32",
+                      "kind": "action",
+                      "type": "ai_message",
+                      "once": true,
+                      "params": {
+                        "context": "Vex slaps the big red button — 'Let's SPIN THE WHEEL, folks!'",
+                        "llmEnhance": true
+                      }
+                    },
+                    {
+                      "id": "c-b35",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 55
+                      },
+                      "children": [
+                        {
+                          "id": "c-b33",
+                          "kind": "container",
+                          "type": "call_minigame",
+                          "once": true,
+                          "params": {
+                            "miniGameId": "mg-default-wheel",
+                            "exitGotos": {}
+                          },
+                          "children": []
+                        },
+                        {
+                          "id": "a-b34",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "The wheel stops on '[CharVar:GameResult]'! Vex reacts to that prize with explosive showmanship and works the outcome into the game.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85bz81il3",
+              "label": "Range 51-60%",
+              "body": "player",
+              "mode": "while",
+              "from": 51,
+              "to": 60,
+              "steer": "Mid-game spectacle. Wheels, buzzers, escalating stakes. Vex ups the drama with each puff.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "c-b38",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 45
+                      },
+                      "children": [
+                        {
+                          "id": "c-b36",
+                          "kind": "container",
+                          "type": "call_minigame",
+                          "once": true,
+                          "params": {
+                            "miniGameId": "mg-default-dice",
+                            "exitGotos": {}
+                          },
+                          "children": []
+                        },
+                        {
+                          "id": "a-b37",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "Vex rattles the dice and throws — the total is [CharVar:GameResult]! He plays the roll for everything it's worth for the crowd.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "c-b3d",
+                      "kind": "container",
+                      "type": "if",
+                      "once": true,
+                      "params": {},
+                      "children": [
+                        {
+                          "id": "br-b3a",
+                          "kind": "container",
+                          "type": "branch",
+                          "params": {
+                            "match": "all",
+                            "conditions": [
+                              {
+                                "varType": "flow",
+                                "variable": "jackpot",
+                                "operator": ">=",
+                                "value": "1"
+                              }
+                            ]
+                          },
+                          "children": [
+                            {
+                              "id": "a-b39",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Vex reminds the crowd the contestant already hit a JACKPOT this show, ratcheting the hype even higher.",
+                                "llmEnhance": true
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "br-b3c",
+                          "kind": "container",
+                          "type": "branch",
+                          "params": {
+                            "else": true
+                          },
+                          "children": [
+                            {
+                              "id": "a-b3b",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Vex teases that the big jackpot is 'still out there, folks — keep playing!'",
+                                "llmEnhance": true
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85bz8qvn9",
+              "label": "Entering 51-60%",
+              "body": "player",
+              "mode": "at",
+              "at": 50.5,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b2x",
+                  "type": "flow_var",
+                  "variable": "rounds",
+                  "operation": "inc",
+                  "value": "1"
+                },
+                {
+                  "id": "t-b2y",
+                  "type": "flow_var",
+                  "variable": "score",
+                  "operation": "inc",
+                  "value": "10"
+                },
+                {
+                  "id": "t-b2z",
+                  "type": "ai_message",
+                  "context": "Vex announces the contestant has cleared another round — points on the board! The crowd goes wild.",
+                  "llmEnhance": true
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85bz81z1g",
+              "label": "Range 71-80%",
+              "body": "player",
+              "mode": "while",
+              "from": 71,
+              "to": 80,
+              "steer": "Lightning round! Fast, chaotic, cruel-but-playful. Vex counts down and whips the crowd into a frenzy.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "a-b3e",
+                      "kind": "action",
+                      "type": "ai_message",
+                      "once": true,
+                      "params": {
+                        "context": "Vex yanks a giant lever — 'PULL IT for the LIGHTNING ROUND!'",
+                        "llmEnhance": true
+                      }
+                    },
+                    {
+                      "id": "c-b3h",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 55
+                      },
+                      "children": [
+                        {
+                          "id": "c-b3f",
+                          "kind": "container",
+                          "type": "call_minigame",
+                          "once": true,
+                          "params": {
+                            "miniGameId": "mg-default-slots",
+                            "exitGotos": {}
+                          },
+                          "children": []
+                        },
+                        {
+                          "id": "a-b3g",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "The slot reels land on '[CharVar:GameResult]'! Vex reacts to the result with sirens, confetti, and full-volume commentary.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "a-b3i",
+                      "kind": "action",
+                      "type": "flow_var",
+                      "once": true,
+                      "params": {
+                        "variable": "jackpot",
+                        "operation": "inc",
+                        "value": "1"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85bz8ttfn",
+              "label": "Range 91-100%",
+              "body": "player",
+              "mode": "while",
+              "from": 91,
+              "to": 100,
+              "steer": "THE FINALE. Maximum theatrics, drumroll, 'will they POP or will they DROP?!' Vex is loving every second.",
+              "when": ""
+            },
+            {
+              "id": "bt-mxa85bz823hk",
+              "label": "Entering 91-100%",
+              "body": "player",
+              "mode": "at",
+              "at": 90.5,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b30",
+                  "type": "system_message",
+                  "content": "🥁 FINALE ROUND"
+                },
+                {
+                  "id": "t-b31",
+                  "type": "ai_message",
+                  "context": "Vex grabs the mic: 'Ladies and gentlemen — THE FINAL ROUND. Anything can happen!'",
+                  "llmEnhance": true
+                }
+              ]
+            }
+          ],
+          "fromProfile": "prof-vex",
+          "fromRangeSet": "rs-vex"
+        }
+      ],
+      "defaultBeatSetId": "bs-mxa85bz81u4g",
+      "checkpointsMigrated": true
     }
   ],
   "assignedFlows": [],

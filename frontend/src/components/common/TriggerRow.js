@@ -2,6 +2,7 @@ import React from 'react';
 import { API_BASE } from '../../config';
 import { TOAST_PRESETS } from '../../toastPresets';
 import MemberTargetPicker from './MemberTargetPicker';
+import { toUnified, whoOptions, DISPOSITION_FIELDS } from '../../utils/unifiedTriggers';
 import { EMOTIONS } from '../../constants/stateValues';
 import './TriggerRow.css';
 
@@ -17,9 +18,10 @@ const DESIRE_OPTIONS = [
 
 const POP_DESIRE_OPTIONS = [
   { value: 'terrified', label: 'Terrified' },
-  { value: 'avoidant', label: 'Avoidant' },
-  { value: 'nervous', label: 'Nervous' },
+  { value: 'dreading', label: 'Dreading' },
+  { value: 'anxious', label: 'Anxious' },
   { value: 'resigned', label: 'Resigned' },
+  { value: 'indifferent', label: 'Indifferent' },
   { value: 'curious', label: 'Curious' },
   { value: 'willing', label: 'Willing' },
   { value: 'eager', label: 'Eager' }
@@ -28,10 +30,11 @@ const POP_DESIRE_OPTIONS = [
 const INFLATE_OTHERS_OPTIONS = [
   { value: 'none', label: 'None' },
   { value: 'reluctant', label: 'Reluctant' },
-  { value: 'neutral', label: 'Neutral' },
-  { value: 'curious', label: 'Curious' },
+  { value: 'indifferent', label: 'Indifferent' },
+  { value: 'willing', label: 'Willing' },
   { value: 'eager', label: 'Eager' },
-  { value: 'obsessed', label: 'Obsessed' }
+  { value: 'obsessed', label: 'Obsessed' },
+  { value: 'sadistic', label: 'Sadistic' }
 ];
 
 const POP_OTHERS_OPTIONS = [
@@ -57,10 +60,10 @@ const PUMP_MODES = [
 // Action categories for the picker (UI only — every action still saves as its original type).
 export const ACTION_CATEGORIES = [
   { key: 'msg', label: '💬 Messages', types: ['impersonate', 'ai_message', 'ai_message_member', 'system_message', 'toast'] },
-  { key: 'pump', label: '🎈 Pumps & devices', types: ['pump_on', 'char_inflate_start', 'char_inflate_stop', 'custom_device', 'set_pump_mode', 'device_on', 'device_off', 'start_cycle', 'stop_cycle', 'pulse_pump', 'player_pump_ready', 'char_pump_ready', 'groupmem_pump_ready', 'char_pumps_follow_story', 'toggle_device_control'] },
-  { key: 'cap', label: '📈 Capacity & limits', types: ['set_player_capacity', 'char_capacity', 'set_player_burst', 'set_char_burst', 'toggle_pumpable', 'set_pre_req'] },
-  { key: 'who', label: '🎭 Characters & scene', types: ['set_scene_state', 'set_gauge_visible', 'set_response_context', 'set_attribute', 'set_persona_attribute', 'nudge_attribute', 'nudge_persona_attribute', 'set_char_inflate_desire', 'set_char_pop_desire', 'set_char_desire_inflate_others', 'set_char_desire_pop_others', 'set_persona_inflate_desire', 'set_persona_pop_desire', 'set_persona_inflate_others', 'set_persona_pop_others'] },
-  { key: 'story', label: '📖 Story & switches', types: ['release_button', 'story_pump', 'fire_event', 'use_story_device', 'remove_story_device', 'set_beat_set', 'set_range_set', 'set_instructor_profile', 'set_skin', 'toggle_auto_reply', 'toggle_library_entry', 'toggle_dictionary', 'toggle_button'] },
+  { key: 'pump', label: '🎈 Pumps & devices', types: ['pump', 'pump_connected', 'custom_device', 'set_pump_mode', 'device_on', 'device_off', 'start_cycle', 'stop_cycle', 'pulse_pump', 'char_pumps_follow_story', 'toggle_device_control'] },
+  { key: 'cap', label: '📈 Capacity & limits', types: ['set_capacity', 'set_burst', 'toggle_pumpable', 'set_pre_req'] },
+  { key: 'who', label: '🎭 Characters & scene', types: ['set_scene_state', 'set_disposition', 'attribute', 'set_gauge_visible', 'set_response_context'] },
+  { key: 'story', label: '📖 Story & switches', types: ['release_button', 'story_pump', 'fire_event', 'story_device', 'set_beat_set', 'set_instructor_profile', 'set_skin', 'toggle_auto_reply', 'toggle_library_entry', 'toggle_dictionary', 'toggle_button'] },
   { key: 'var', label: '🔢 Variables', types: ['flow_var', 'random_number'] },
   { key: 'media', label: '🖼 Media', types: ['show_image', 'play_video', 'play_audio'] },
   { key: 'wait', label: '⏸ Wait & branch', types: ['delay', 'await_input', 'await_pump', 'capacity_inrange'] },
@@ -69,6 +72,9 @@ const CATEGORY_OF = Object.fromEntries(ACTION_CATEGORIES.flatMap(c => c.types.ma
 
 // All available trigger types
 function getTriggerTypes(isPumpable, isManualPump) {
+  // People-actions are unified: one entry each, with the same Who / By pickers in the row. The old
+  // player/char twin types stay listed as hidden so saved rows still have a label (they render
+  // converted — see utils/unifiedTriggers.js).
   const types = [
     { value: 'impersonate', label: 'Player Message' },
     { value: 'ai_message', label: 'Char AI Message' },
@@ -76,84 +82,38 @@ function getTriggerTypes(isPumpable, isManualPump) {
     { value: 'system_message', label: 'System Message' },
     { value: 'toast', label: 'Toast (on-screen note)' },
     { value: 'flow_var', label: 'Set CharVar (variable)' },
-  ];
-
-  if (isPumpable) {
-    types.push({ value: 'char_inflate_start', label: 'Char Pump ON/OFF' });
-    types.push({ value: 'char_inflate_stop', label: 'Char Pump OFF', hidden: true });
-  }
-
-  types.push(
-    // ONE condensed entry: the row's On/Off radio flips trigger.type between pump_on and pump_off,
-    // so saved cards with either type render (and keep executing) unchanged.
-    { value: 'pump_on', label: 'Primary Pump ON/OFF' },
+    { value: 'pump', label: 'Pump on / off (anyone)' },
+    { value: 'pump_connected', label: 'Pump connected (who can be inflated)' },
+    { value: 'set_capacity', label: 'Capacity (set / raise / lower)' },
+    { value: 'set_burst', label: 'Burst limit' },
+    { value: 'set_disposition', label: 'Desire (inflate / pop / others)' },
+    { value: 'attribute', label: 'Attribute (set / nudge)' },
+    { value: 'story_device', label: '🧰 Story Item (put on / take off)' },
+    { value: 'set_scene_state', label: 'Scene State (emotion/outfit/restraint/nozzle)' },
     { value: 'custom_device', label: 'Custom Device Control' },
-    { value: 'set_attribute', label: 'Attribute (char / player · set / nudge)' },
-    { value: 'set_persona_attribute', label: 'Set Player Attribute', hidden: true },
     { value: 'set_response_context', label: 'Set Response Context' },
-    { value: 'set_scene_state', label: 'Set Scene State (emotion/outfit/restraint)' },
     { value: 'set_gauge_visible', label: 'Readable Gauge in Scene (ON/OFF)' },
     { value: 'release_button', label: 'Release Button (pump runs until the player presses it)' },
     { value: 'story_pump', label: 'Story Pump (disable / enable in the story)' },
     { value: 'fire_event', label: '⚡ Fire Event' },
-    { value: 'use_story_device', label: '🧰 Story Device (put on / take off)' },
-    { value: 'remove_story_device', label: '🧰 Remove Story Device', hidden: true },
     { value: 'set_beat_set', label: 'Set Beat Set' },
-    { value: 'set_player_capacity', label: 'Set Player Capacity' },
     { value: 'set_pre_req', label: 'Inflation Pre-Req (Met/Unmet)' },
-  );
-
-  if (isPumpable) {
-    // Supersedes 'set_char_capacity' (kept rendering/executing for saved cards): adds member
-    // targeting + set/inc/dec. Base char by default; pumpable group members selectable.
-    types.push({ value: 'char_capacity', label: 'Char Capacity' });
-  }
-
-  types.push(
     { value: 'toggle_device_control', label: 'Toggle Char Device Control' },
     { value: 'set_pump_mode', label: 'Modify Pump Mode/Timer' },
     { value: 'toggle_auto_reply', label: 'Toggle Char Auto-Response' },
     { value: 'char_pumps_follow_story', label: 'Char Pumps Follow Story (ON/OFF)' },
-    { value: 'player_pump_ready', label: 'PumpReady (player / char / group member)' },
-    { value: 'char_pump_ready', label: 'Char PumpReady', hidden: true },
-    { value: 'groupmem_pump_ready', label: 'GroupMem PumpReady', hidden: true },
-  );
-
-  // Always listed — it's how a non-pumpable character (or group member) becomes an inflation target.
-  types.push({ value: 'toggle_pumpable', label: 'Toggle Char Pumpable Status' });
-
-  types.push({ value: 'set_player_burst', label: 'Modify Player Burst Limit' });
-
-  if (isPumpable) {
-    types.push({ value: 'set_char_burst', label: 'Modify Char Burst Limit' });
-  }
-
-  types.push(
-    { value: 'set_char_inflate_desire', label: 'Desire (char / player · which desire)' },
-    { value: 'set_char_pop_desire', label: 'Set Char Pop Desire', hidden: true },
-    { value: 'set_char_desire_inflate_others', label: 'Set Char Desire to Inflate Others', hidden: true },
-    { value: 'set_char_desire_pop_others', label: 'Set Char Desire to Pop Others', hidden: true },
-    { value: 'set_persona_inflate_desire', label: 'Set Player Inflate Desire', hidden: true },
-    { value: 'set_persona_pop_desire', label: 'Set Player Pop Desire', hidden: true },
-    { value: 'set_persona_inflate_others', label: 'Set Player Desire to Inflate Others', hidden: true },
-    { value: 'set_persona_pop_others', label: 'Set Player Desire to Pop Others', hidden: true },
-    { value: 'nudge_attribute', label: 'Nudge Char Attribute (+/-)', hidden: true },
-    { value: 'nudge_persona_attribute', label: 'Nudge Player Attribute (+/-)', hidden: true },
+    // Always listed — it's how a non-pumpable character (or group member) becomes an inflation target.
+    { value: 'toggle_pumpable', label: 'Toggle Char Pumpable Status' },
     { value: 'set_skin', label: 'Set Display Skin' },
     { value: 'set_instructor_profile', label: 'Set Instructor Profile' },
-    { value: 'set_range_set', label: 'Set Range Set' },
     { value: 'toggle_library_entry', label: 'Toggle Library Entry' },
     { value: 'toggle_dictionary', label: 'Toggle Dictionary Item' },
     // Await gates — pause the sequence here; the triggers AFTER this one wait until satisfied.
     { value: 'await_input', label: '⏸ Await Input (wait for keyword)' },
     // Branch gate — runs the block after it (until the next Capacity In-Range gate) only if capacity is in range.
     { value: 'capacity_inrange', label: '◧ Capacity In-Range (branch by %)' },
-  );
-  if (isManualPump) {
-    types.push({ value: 'await_pump', label: '⏸ Await Pump Amount (wait for N pumps)' });
-  }
-
-  // Flow-parity media + misc actions
+  ];
+  if (isManualPump) types.push({ value: 'await_pump', label: '⏸ Await Pump Amount (wait for N pumps)' });
   types.push(
     { value: 'send_player_message', label: 'Player Message', hidden: true }, // reached via the Player Message mode picker (Verbatim)
     { value: 'show_image', label: 'Show Image' },
@@ -168,7 +128,14 @@ function getTriggerTypes(isPumpable, isManualPump) {
     { value: 'toggle_button', label: 'Toggle Button (enable/disable)' },
     { value: 'delay', label: 'Delay (seconds)' },
   );
-
+  // Legacy twins (rendered converted; kept for labels only).
+  for (const v of ['pump_on', 'pump_off', 'char_inflate_start', 'char_inflate_stop', 'set_player_capacity', 'set_char_capacity', 'char_capacity',
+    'set_player_burst', 'set_char_burst', 'set_attribute', 'set_persona_attribute', 'nudge_attribute', 'nudge_persona_attribute',
+    'player_pump_ready', 'char_pump_ready', 'groupmem_pump_ready', 'use_story_device', 'remove_story_device', 'set_range_set',
+    'set_char_inflate_desire', 'set_char_pop_desire', 'set_char_desire_inflate_others', 'set_char_desire_pop_others',
+    'set_persona_inflate_desire', 'set_persona_pop_desire', 'set_persona_inflate_others', 'set_persona_pop_others']) {
+    types.push({ value: v, label: v.replace(/_/g, ' '), hidden: true });
+  }
   return types;
 }
 
@@ -200,7 +167,9 @@ export const PUMP_DEVICE_OPTIONS = [
   { value: 'fluid_pump', label: 'Electric fluid pump' },
 ];
 
-function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPumpable, isManualPump, reminders = [], globalReminders = [], members = [], profiles = [], showFirePercent = false, firePercentMax = 100, onMoveUp, onMoveDown, onDuplicate }) {
+function TriggerRow({ trigger: rawTrigger, onChange, onRemove, hideRemove, dragProps, isPumpable, isManualPump, reminders = [], globalReminders = [], members = [], profiles = [], showFirePercent = false, firePercentMax = 100, onMoveUp, onMoveDown, onDuplicate }) {
+  // Old player/char twin actions render (and save, once edited) as their unified action.
+  const trigger = React.useMemo(() => toUnified(rawTrigger), [rawTrigger]);
   // Reusable "target character" picker for multichar attribute triggers
   const renderMemberTarget = (update) => members.length > 0 ? (
     <MemberTargetPicker members={members} value={trigger.targetMember || ''} onChange={(v) => update('targetMember', v)} />
@@ -275,6 +244,35 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
   const typeRef = React.useRef(null);
   const [skinsList, setSkinsList] = React.useState(null);
   const update = (field, value) => onChange({ ...trigger, [field]: value });
+
+  // THE who / by picker — the same list on every people-action. who = target, by = actor.
+  const renderWho = (field, { multi = false, actor = false, pumpableOnly = false, only = null, title } = {}) => {
+    const v = trigger[field] ?? (actor ? '' : 'player');
+    const isCV = /^\[CharVar:/i.test(String(v));
+    let opts = whoOptions(members, { multi, actor, pumpableOnly });
+    if (only) opts = opts.filter(o => only.includes(o.value));
+    const known = isCV || opts.some(o => o.value === v);
+    return (
+      <>
+        <select className="who-select" value={isCV ? '__cv__' : v} title={title}
+          onChange={(e) => update(field, e.target.value === '__cv__' ? '[CharVar:]' : e.target.value)}>
+          {opts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          {!only && <option value="__cv__">From a CharVar…</option>}
+          {!known && <option value={v}>{v}</option>}
+        </select>
+        {isCV && (
+          <input type="text" value={String(v).replace(/^\[CharVar:/i, '').replace(/\]$/, '')} style={{ width: '90px' }}
+            onChange={(e) => update(field, `[CharVar:${e.target.value.trim()}]`)} placeholder="variable" title="Resolved at fire time (a member name or id)" />
+        )}
+      </>
+    );
+  };
+  const [deviceLib, setDeviceLib] = React.useState(null);
+  React.useEffect(() => {
+    if (trigger.type === 'story_device' && !deviceLib) {
+      fetch(`${API_BASE}/api/story-devices`).then(r => r.json()).then(d => setDeviceLib(d?.devices || [])).catch(() => setDeviceLib([]));
+    }
+  }, [trigger.type, deviceLib]);
 
   // Nested actions for the Capacity In-Range block (trigger.triggers). Child rows reuse this same
   // component so they get the full action palette; rowProps are forwarded so pickers keep working.
@@ -411,7 +409,130 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
         <option value="send_player_message">Verbatim (Suppress LLM)</option>
       </select>
     );
+    const word = (w) => <span className="trg-word">{w}</span>;
     switch (trigger.type) {
+      case 'pump': {
+        const isOn = trigger.state !== 'off';
+        const forPlayer = (trigger.who || 'player') === 'player';
+        const pctMode = trigger.durationMode === 'percent';
+        const untilMode = trigger.durationMode === 'percent_until';
+        return (
+          <>
+            <select value={isOn ? 'on' : 'off'} onChange={(e) => update('state', e.target.value)} className="who-select">
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+            {word('for')}{renderWho('who', { multi: true, pumpableOnly: true, title: "Whose pump" })}
+            {word('by')}{renderWho('by', { actor: true, title: 'Who switches it — the next reply shows them doing it. "Story decides" = no one in particular.' })}
+            {isOn && forPlayer && (
+              <>
+                <select value={pctMode ? 'percent' : untilMode ? 'percent_until' : 'seconds'} onChange={(e) => update('durationMode', e.target.value)} className="who-select"
+                  title="Seconds: run for a time (blank = stay on). Percentage: until that much capacity is added. Until %: until the gauge reaches that %.">
+                  <option value="seconds">Seconds</option>
+                  <option value="percent">+ %</option>
+                  <option value="percent_until">Until %</option>
+                </select>
+                <input type="text" value={trigger.duration ?? ''} onChange={(e) => update('duration', e.target.value)} style={{ width: '90px' }}
+                  placeholder={untilMode ? 'target %' : pctMode ? '% to add' : 'blank = stays on'} title="Accepts a variable like [CharVar:Roll]" />
+                {(pctMode || untilMode || String(trigger.duration ?? '').trim() !== '') && (
+                  <label className="inline-check" title="Hold the sequence here until the timed run finishes">
+                    <input type="checkbox" checked={trigger.awaitCompletion === true} onChange={(e) => update('awaitCompletion', e.target.checked)} /> wait
+                  </label>
+                )}
+              </>
+            )}
+          </>
+        );
+      }
+      case 'pump_connected':
+        return (
+          <>
+            {renderWho('who', { multi: true, title: 'Whose pump connection' })}
+            <select value={trigger.enabled ? 'on' : 'off'} onChange={(e) => update('enabled', e.target.value === 'on')} className="who-select">
+              <option value="on">connected</option>
+              <option value="off">not connected</option>
+            </select>
+          </>
+        );
+      case 'set_capacity':
+        return (
+          <>
+            {renderWho('who', { multi: true, pumpableOnly: true, title: 'Whose capacity' })}
+            <select value={trigger.operation || 'set'} onChange={(e) => update('operation', e.target.value)} className="who-select">
+              <option value="set">set to</option>
+              <option value="inc">raise by</option>
+              <option value="dec">lower by</option>
+            </select>
+            <input type="text" value={trigger.value ?? ''} onChange={(e) => update('value', e.target.value)} placeholder="%" style={{ width: '64px' }} title="Percent (accepts a variable or math)" />
+          </>
+        );
+      case 'set_burst':
+        return (
+          <>
+            {renderWho('who', { only: ['player', 'base'], title: 'Whose burst limit' })}
+            {word('to')}
+            <input type="number" min={1} max={300} value={trigger.value ?? ''} onChange={(e) => update('value', parseInt(e.target.value, 10) || '')} placeholder="%" style={{ width: '64px' }} />
+          </>
+        );
+      case 'set_disposition': {
+        const f = trigger.field || 'inflateDesire';
+        const opts = f === 'popDesire' ? POP_DESIRE_OPTIONS : f === 'inflateOthers' ? INFLATE_OTHERS_OPTIONS : f === 'popOthers' ? POP_OTHERS_OPTIONS : DESIRE_OPTIONS;
+        return (
+          <>
+            {renderWho('who', { multi: true, title: 'Whose desire' })}
+            <select value={f} onChange={(e) => onChange({ ...trigger, field: e.target.value, value: '' })} className="who-select">
+              {DISPOSITION_FIELDS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            {word('=')}
+            <select value={trigger.value || opts[0].value} onChange={(e) => update('value', e.target.value)} className="who-select">
+              {opts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </>
+        );
+      }
+      case 'attribute': {
+        const keys = (trigger.who || 'player') === 'player' ? PERSONA_ATTRIBUTE_KEYS : [...new Set([...ATTRIBUTE_KEYS, ...((trigger.who === 'all' || trigger.who === 'random') ? PERSONA_ATTRIBUTE_KEYS : [])])];
+        const nudge = trigger.mode === 'nudge';
+        return (
+          <>
+            {renderWho('who', { multi: true, title: 'Whose attribute' })}
+            <select value={nudge ? 'nudge' : 'set'} onChange={(e) => update('mode', e.target.value)} className="who-select">
+              <option value="set">set</option>
+              <option value="nudge">nudge ±</option>
+            </select>
+            <select value={trigger.trait || 'dominant'} onChange={(e) => update('trait', e.target.value)} className="who-select">
+              {keys.map(k => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)}</option>)}
+            </select>
+            <input type="number" min={nudge ? -100 : 0} max={100} value={trigger.value ?? (nudge ? 10 : 50)} onChange={(e) => update('value', parseInt(e.target.value, 10) || 0)} style={{ width: '60px' }} />
+          </>
+        );
+      }
+      case 'story_device': {
+        const on = trigger.state !== 'off';
+        return (
+          <>
+            <select value={on ? 'on' : 'off'} onChange={(e) => update('state', e.target.value)} className="who-select">
+              <option value="on">Put on</option>
+              <option value="off">Take off</option>
+            </select>
+            <select value={trigger.value || ''} onChange={(e) => update('value', e.target.value)} className="who-select" title="From the Story Items library (Beats & Events → 🧰)">
+              <option value="">{on ? '(pick an item)' : '(whatever is on)'}</option>
+              {(deviceLib || []).map(d => <option key={d.id} value={d.name}>{d.name}</option>)}
+              {trigger.value && deviceLib && !deviceLib.some(d => d.name === trigger.value || d.id === trigger.value) && <option value={trigger.value}>{trigger.value} (missing)</option>}
+            </select>
+            {word(on ? 'on' : 'from')}{renderWho('who', { multi: true, title: 'On whom' })}
+            {on && (<>
+              {word('by')}{renderWho('by', { actor: true, title: 'Who puts it on — the reply shows them doing it' })}
+              {word('for')}
+              <input type="number" min="0" max="50" value={trigger.rounds ?? 3} onChange={(e) => update('rounds', Math.max(0, parseInt(e.target.value, 10) || 0))} style={{ width: '50px' }}
+                title="Replies it stays in the story. 0 = until taken off" />
+              {word('replies')}
+              <input type="text" value={trigger.endText || ''} onChange={(e) => update('endText', e.target.value)} placeholder="when it comes off… (optional)" style={{ flex: 1, minWidth: '120px' }} />
+              <input type="text" value={trigger.roundNotes || ''} onChange={(e) => update('roundNotes', e.target.value)} placeholder="each reply: a | b | c (optional)" style={{ flex: 1, minWidth: '140px' }} />
+            </>)}
+          </>
+        );
+      }
       case 'pump_on':
       case 'pump_off': {
         // ONE condensed row: the On/Off radio rewrites trigger.type between pump_on/pump_off (the
@@ -897,12 +1018,7 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
         const field = trigger.field || 'emotion';
         return (
           <>
-            <select value={trigger.target === 'player' ? 'player' : 'char'} onChange={(e) => update('target', e.target.value)}
-              style={{ width: '80px', flexShrink: 0 }} title="Whose state changes">
-              <option value="player">Player</option>
-              <option value="char">Char</option>
-            </select>
-            {trigger.target !== 'player' && renderMemberRefPicker({ baseLabel: members[0]?.name || 'Base character', title: 'Which character' })}
+            {renderWho('who', { multi: true, title: 'Whose state changes' })}
             <select value={field} onChange={(e) => update('field', e.target.value)} style={{ width: '90px', flexShrink: 0 }} title="Which state">
               <option value="emotion">Emotion</option>
               <option value="outfit">Outfit</option>

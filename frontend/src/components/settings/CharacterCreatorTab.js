@@ -94,7 +94,7 @@ const STORY_FEATURES = [
   { key: 'randomEvents', label: 'Random Events', hint: 'Chance-based interruptions in four bands (knock at the door, a call, someone walks in…).' },
   { key: 'plotTwist', label: 'Plot Twist', hint: 'A mid-story reveal around 65%.' },
   { key: 'stakes', label: 'Stakes & Endings', hint: 'Something is at stake, and (without Enforce Bursting) a random ending type.' },
-  { key: 'minigame', label: 'Minigame Checkpoint', hint: 'A game at 31–40% (dice, coin, rock-paper-scissors or wheel) — losing has consequences.' },
+  { key: 'minigame', label: 'Minigame Beat', hint: 'A game at 31–40% (dice, coin, rock-paper-scissors or wheel) — losing has consequences.' },
   { key: 'groupDynamics', label: 'Group Dynamics', hint: 'Multi-Char only — rivalry, a member switching sides, or competition over the pump.', multiOnly: true },
   { key: 'keywordGate', label: 'Keyword Gate', hint: 'At 81–90% the story waits until [Player] says a demanded word.' },
   { key: 'lore', label: 'Lore Entries', hint: 'A dictionary group for this card (the place, the group or reason behind the plot, side characters) — keyword-triggered, so it only costs context when mentioned.' },
@@ -332,7 +332,7 @@ function CharacterCreatorTab() {
   const [createCheckpoints, setCreateCheckpoints] = useState(true);
   const [checkpointLevel, setCheckpointLevel] = useState('balanced');
   const [enforceBursting, setEnforceBursting] = useState(false);
-  const [outputBeats, setOutputBeats] = useState(true); // write Beats & Events instead of classic checkpoints
+  const outputBeats = true; // checkpoints are retired — generated steps always land as Beats & Events
   const [welcomeCount, setWelcomeCount] = useState(1);
   const [multiChar, setMultiChar] = useState(false);
   const [extraCount, setExtraCount] = useState(1);
@@ -1216,7 +1216,7 @@ No dialogue. Nobody touches or adjusts the pump.`, 240, { fmt: true }));
             if (!evs[i]) return;
             const k = tkey(rk);
             const cur = triggers[k] || { sequential: [], random: [] };
-            cur.random = [...(cur.random || []), { id: uid('blk'), chance: Number(eventChance) || 25, repeats: 1, mode: 'group', setId: '',
+            cur.random = [...(cur.random || []), { id: uid('blk'), chance: Number(eventChance) || 25, repeats: 1, mode: 'group',
               triggers: [{ id: uid('trg'), type: 'ai_message', context: beatContext(`An interruption happens: ${evs[i]} Everyone reacts, then the scene carries on.`) }] }];
             triggers[k] = cur;
           });
@@ -1789,7 +1789,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
             <div className="cc-sub">
               {check(randomizeTargets, setRandomizeTargets, 'Randomize Inflation Targets')}
               {check(randomizeOperators, setRandomizeOperators, 'Randomize Pump Operators')}
-              {check(checkpointsPerWelcome, setCheckpointsPerWelcome, 'Checkpoints for Each Welcome')}
+              {check(checkpointsPerWelcome, setCheckpointsPerWelcome, 'Story Beats for Each Welcome')}
               {randomizeTargets && !checkpointsPerWelcome && (
                 <span className="section-hint" style={{ marginTop: -2 }}>
                   If the random targets mix [Player]-inflated and character-only welcomes, each welcome gets its own set anyway — one shared set can only follow one belly.
@@ -1800,7 +1800,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
                 { off: randomizeTargets || randomizeOperators })}
               {(randomizeTargets || randomizeOperators) && (
                 <span className="section-hint" style={{ marginTop: -2 }}>
-                  Locked on: each welcome has a different {randomizeTargets && randomizeOperators ? 'target and pump operator' : randomizeTargets ? 'inflation target' : 'pump operator'}, and the scenario and checkpoints name who that is — one shared scenario would contradict the other welcomes.
+                  Locked on: each welcome has a different {randomizeTargets && randomizeOperators ? 'target and pump operator' : randomizeTargets ? 'inflation target' : 'pump operator'}, and the scenario and story beats name who that is — one shared scenario would contradict the other welcomes.
                 </span>
               )}
             </div>
@@ -1812,13 +1812,13 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
                 : newScenarioEach
                   ? 'Each welcome gets its own scenario; one is picked at random each session.'
                   : 'Alternate openings for the same scenario; one is picked at random each session.')
-              + (checkpointsPerWelcome ? ' Each welcome also gets its own checkpoint set, switched in automatically when that welcome is picked.' : ' All welcomes share ONE checkpoint set.')
+              + (checkpointsPerWelcome ? ' Each welcome also gets its own beat set, switched in automatically when that welcome is picked.' : ' All welcomes share ONE beat set.')
               : 'One opening message (LLM-enhanced at session start).'}
           </p>
         </div>
 
         <div className="form-group">
-          {check(createCheckpoints, setCreateCheckpoints, 'Create Checkpoints', { title: true })}
+          {check(createCheckpoints, setCreateCheckpoints, 'Create Story Beats', { title: true })}
           {createCheckpoints && (
             <select value={checkpointLevel} disabled={disabled} onChange={(e) => setCheckpointLevel(e.target.value)} style={{ marginTop: 4 }}>
               {CHECKPOINT_LEVELS.map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
@@ -1834,10 +1834,6 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         <div className="form-group">
           {check(enforceBursting, setEnforceBursting, 'Enforce Bursting', { title: true })}
           <p className="section-hint" style={{ marginTop: 6 }}>The story builds to a burst instead of stopping at the edge.</p>
-        </div>
-        <div className="form-group">
-          {check(outputBeats, setOutputBeats, 'Output as Beats & Events', { title: true })}
-          <p className="section-hint" style={{ marginTop: 6 }}>Recommended. The generated steps land in the Beats &amp; Events tab (timeline). Off = classic Checkpoints.</p>
         </div>
       </div>
 

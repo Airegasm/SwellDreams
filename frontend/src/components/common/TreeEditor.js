@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { toUnified } from '../../utils/unifiedTriggers';
 import TriggerRow from './TriggerRow';
 import { API_BASE } from '../../config';
 import { useApp } from '../../context/AppContext';
@@ -167,7 +168,6 @@ const ADD_GROUPS = [
       { kind: 'action', type: 'wait', label: 'Wait (spacer)' },
       { kind: 'action', type: 'next_button', label: 'Next Button (>> gate)' },
       { kind: 'action', type: 'cancel_current', label: 'Cancel Current (abort others)' },
-      { kind: 'action', type: 'checkpoint_control', label: 'Checkpoint Control (groups on/off)' },
       { kind: 'action', type: 'event_toggle', label: 'Event Trigger Toggle (on/off)' },
     ]
   },
@@ -253,6 +253,26 @@ function cloneNodeDeep(n) {
 }
 
 // One-row summary shown when a node is collapsed.
+// Unified who/by actions (utils/unifiedTriggers.js).
+const whoLabel = (w, members) => {
+  if (!w || w === 'player') return 'Player';
+  if (w === 'base') return (members && members[0]?.name) || 'Char';
+  if (w === 'all') return 'Everyone';
+  if (w === 'all_chars') return 'All characters';
+  if (w === 'random') return 'Random person';
+  if (w === 'story') return 'Story character';
+  const m = (members || []).find(x => x.id === w);
+  return m ? m.name : w;
+};
+const UNIFIED_SUMMARY = {
+  pump: (p, wl) => `Pump ${p.state === 'off' ? 'OFF' : 'ON'} · ${wl(p.who)}${p.by ? ` · by ${wl(p.by)}` : ''}${p.state !== 'off' && p.duration ? ` · ${p.duration}${p.durationMode === 'seconds' || !p.durationMode ? 's' : '%'}` : ''}`,
+  set_capacity: (p, wl) => `Capacity · ${wl(p.who)} ${p.operation === 'inc' ? '+' : p.operation === 'dec' ? '−' : '='} ${p.value ?? '?'}%`,
+  set_burst: (p, wl) => `Burst limit · ${wl(p.who)} = ${p.value ?? '?'}%`,
+  set_disposition: (p, wl) => `Desire · ${wl(p.who)} · ${p.field || 'inflateDesire'} = ${p.value || '?'}`,
+  attribute: (p, wl) => `Attribute · ${wl(p.who)} · ${p.trait || 'dominant'} ${p.mode === 'nudge' ? '±' : '='} ${p.value ?? ''}`,
+  pump_connected: (p, wl) => `Pump ${p.enabled ? 'connected' : 'disconnected'} · ${wl(p.who)}`,
+  story_device: (p, wl) => `${p.state === 'off' ? 'Take off' : 'Put on'} ${p.value || 'item'} · ${wl(p.who)}${p.by ? ` · by ${wl(p.by)}` : ''}`,
+};
 function summarize(node) {
   const t = node.type;
   const p = node.params || {};
@@ -275,6 +295,7 @@ function summarize(node) {
     if (t === 'end_intro') return `End Gated Intro${p.manualRelease ? ' (GO! gate)' : ''}${p.loadProfileId ? ' → load profile' : ' → default'}`;
     if (t === 'ai_message') return `Message${p.llmEnhance === false ? ' (verbatim)' : ''}: ${(p.context || '').slice(0, 48) || '(empty)'}`;
     if (t === 'toast') return `Toast (${p.preset || 'midnight'}): ${(p.text || '').split('\n')[0].slice(0, 40) || '(empty)'}`;
+    { const un = toUnified({ ...p, type: t }); if (UNIFIED_SUMMARY[un.type]) return UNIFIED_SUMMARY[un.type](un, whoLabel); }
     if (t === 'pump_on') return p.durationMode === 'percent' ? `Primary Pump ON · +${p.duration || '?'}% capacity` : p.durationMode === 'percent_until' ? `Primary Pump ON · until ${p.duration || '?'}% capacity` : `Primary Pump ON${p.duration ? ` · ${p.duration}s` : ' · latch'}`;
     if (t === 'pump_off') return 'Primary Pump OFF';
     if (t === 'custom_device') return `Custom Device "${p.deviceName || '?'}" ${p.mode === 'off' ? 'OFF' : p.mode === 'timed' ? `ON ${p.seconds || '?'}s` : 'ON'}`;
@@ -764,7 +785,7 @@ function NodeBody({ node, onChange, rowProps }) {
     return (
       <div className="tree-params">
         <label className="tree-field">
-          <span>On end, load checkpoint profile</span>
+          <span>On end, load scene profile</span>
           <select value={node.params?.loadProfileId || ''} onChange={(e) => setParams({ loadProfileId: e.target.value })}>
             <option value="">— Default (fall into 0–10%) —</option>
             {profiles.map(p => <option key={p.id} value={p.id}>{p.name || p.id}</option>)}
@@ -775,7 +796,7 @@ function NodeBody({ node, onChange, rowProps }) {
           <span>Wait for manual <strong>GO!</strong> button before opening the pump gate</span>
         </label>
         <p className="section-hint">Ends the gated intro. {node.params?.manualRelease
-          ? 'The pump gate stays CLOSED until the player presses GO! — then the profile loads and pumping/checkpoints begin. Prevents premature pumping during long buildups.'
+          ? 'The pump gate stays CLOSED until the player presses GO! — then the profile loads and pumping/beats begin. Prevents premature pumping during long buildups.'
           : 'Opens the pump gate immediately.'} Place this behind an On Player Keyword / Player Choice so it only fires when the player meets the condition.</p>
       </div>
     );

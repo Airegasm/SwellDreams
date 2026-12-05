@@ -166,3 +166,13 @@
 .scope-lib-menu summary { cursor: pointer; font-size: 12px; color: var(--text-secondary, #aaa); list-style: none; }
 .scope-lib-menu summary::-webkit-details-marker { display: none; }
 .scope-lib-menu[open] .scope-lib-body { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+
+/* Phones: shallow indentation, wrapping heads and rows, nothing wider than the screen. */
+@media (max-width: 720px) {
+  .tree-editor { max-width: 100%; overflow-x: hidden; }
+  .tree-node-body { padding: 4px 4px 6px 8px; }
+  .tree-branch-body { padding-left: 6px; }
+  .tree-node-head { flex-wrap: wrap; row-gap: 2px; }
+  .tree-node-summary { max-width: 100%; white-space: normal; }
+  .tree-editor input[type="text"], .tree-editor textarea, .tree-editor select { max-width: 100%; }
+}

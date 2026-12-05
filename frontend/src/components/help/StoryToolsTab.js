@@ -22,7 +22,8 @@ const SECTIONS = [
         <li><strong>▬ While</strong> — steers the story the whole time capacity is inside the range, and can run actions every reply.</li>
         <li><strong>Beat Sets</strong> — alternate timelines; a welcome version or the “Set Beat Set” action switches them.</li>
         <li><strong>Preview</strong> — drag to a % to see what's steering and what would have fired.</li>
-        <li><strong>Converting old checkpoints</strong> — “Convert this story's checkpoints → beats” moves everything over losslessly (Undo available).</li>
+        <li><strong>Old checkpoints</strong> — converted to beats automatically (on startup and whenever a card is saved or imported); the original card is backed up in <code>data/backup/pre-beats/</code>.</li>
+        <li><strong>Who / By</strong> — every action that touches a person (Pump, Capacity, Burst limit, Desire, Attribute, Pump connected, Story Item, Scene State) uses the same two dropdowns: <em>who</em> it happens to (Player, any character, Everyone, All characters, Random person, Selected member, or a CharVar) and, where it makes sense, <em>by</em> whom — the next reply then shows that person doing it (“Kendra switches Chelsea's pump on”).</li>
       </ul>
     </>
   ) },
@@ -56,7 +57,7 @@ const SECTIONS = [
   ) },
   { key: 'memory', title: 'Memory & Campaigns', body: (
     <>
-      <p><strong>Memory</strong> lets a character remember you across sessions (per persona). Every message is indexed as it happens; when you start a <strong>New Session</strong>, the one that ended is summarised into a short <em>chapter</em>. Each reply then gets the latest chapters plus a few past moments relevant to what is happening now, fenced as <em>the past</em> so they never get confused with the current scene. Capacity numbers and device tags are never remembered — live state always comes from the scene. Turn memory off per story with <code>memoryEnabled: false</code>.</p>
+      <p><strong>Memory</strong> lets a character remember you across sessions (per persona). Every message is indexed as it happens; when you start a <strong>New Session</strong>, the one that ended is summarised into a short <em>chapter</em>. Each reply then gets the latest chapters plus a few past moments relevant to what is happening now, fenced as <em>the past</em> so they never get confused with the current scene. Capacity numbers and device tags are never remembered — live state always comes from the scene. Memory is <strong>off</strong> for a plain card unless you tick <em>Remember past sessions</em> on its Scene tab, and always on for characters in the active Campaign.</p>
       <p>Chat → ⚙ → <strong>🧠 Memory</strong> shows what is remembered: edit, pin or delete chapters, add a pinned note, search and delete moments, or forget a session / everything. Search is keyword-based out of the box; for meaning-based recall, point <em>Advanced</em> at an embeddings endpoint (e.g. a llama.cpp server started with <code>--embedding</code>).</p>
       <p><strong>Campaigns</strong> (Characters → Campaigns) group characters into one continuing story with shared memory: a premise, ▶ Play per character, options to recap last time, carry capacity and carry the player's scene state between sessions, and <strong>chapters</strong> — goals that steer each session. A chapter advances when a session's recap says its goal was reached. <strong>✨ Chapter Generator</strong> writes an escalating chapter plan from the premise and cast. Use <code>[Remembers:phrase]</code> in [If] conditions or text.</p>
     </>

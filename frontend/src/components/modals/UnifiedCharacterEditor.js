@@ -105,7 +105,6 @@ function UnifiedCharacterEditor({ isOpen, onClose, onSave, character, defaultAut
 
   // Custom Buttons editor state (ported from CharacterEditorModal).
   const [devices, setDevices] = useState([]);
-  const [triggerSets, setTriggerSets] = useState([]);
   const [showButtonForm, setShowButtonForm] = useState(false);
   const [editingButtonId, setEditingButtonId] = useState(null);
   const [buttonForm, setButtonForm] = useState({ name: '', buttonId: null, actions: [], enabled: true });
@@ -164,11 +163,10 @@ function UnifiedCharacterEditor({ isOpen, onClose, onSave, character, defaultAut
 
   useEffect(() => {
     if (!isOpen) return;
-    Promise.all([api.getInstructorProfiles?.(), api.getInstructorLibrary?.(), api.getTriggerSets?.()])
-      .then(([p, g, ts]) => {
+    Promise.all([api.getInstructorProfiles?.(), api.getInstructorLibrary?.()])
+      .then(([p, g]) => {
         setProfiles(p?.profiles || []);
         setGroups(g?.groups || []);
-        setTriggerSets(Array.isArray(ts) ? ts : (ts?.triggerSets || []));
       })
       .catch(() => {});
     api.getDevices?.().then(d => setDevices(Array.isArray(d) ? d : [])).catch(() => {});
@@ -1220,10 +1218,8 @@ Write only the scenario description itself, no explanations.`;
     ...(isInstructorMode ? [] : [{ id: 'directions', label: 'Directions' }]),
     ...(isInstructorMode ? [] : [{ id: 'scene', label: 'Scene' }]),
     { id: 'beats', label: 'Beats & Events' },
-    // Checkpoints: instructors keep the full system; other cards see only the classic capacity
-    // ranges, and not at all once the story has been converted to beats.
-    ...(isInstructorMode ? [{ id: 'checkpoints', label: 'Checkpoints' }]
-      : (hasClassicRanges ? [{ id: 'checkpoints', label: 'Checkpoints (classic)' }] : [])),
+    // Checkpoints are retired (cards convert to Beats & Events on save/startup); instructors keep theirs.
+    ...(isInstructorMode ? [{ id: 'checkpoints', label: 'Checkpoints' }] : []),
     { id: 'library', label: 'Library' },
     ...(isInstructorMode ? [{ id: 'instructor', label: 'Instructor Settings' }] : []),
     { id: 'events', label: 'Custom Buttons' },
@@ -1965,13 +1961,13 @@ Write only the scenario description itself, no explanations.`;
             <p className="section-hint">After each character reply, a quick background check updates outfits (incl. nude), restraints, nozzle in/out, emotions and story devices when the reply clearly changes them — with a 📝 note in chat. Costs one short extra AI call per reply; replies themselves aren't slowed or changed. You can always override in ⚙ → Scene &amp; pump setup.</p>
           </div>
 
-          {/* Long-term memory (per character + persona, or per campaign): on by default. */}
+          {/* Long-term memory: opt-in per story (always on inside an active campaign). */}
           <div className="form-group">
             <label className="inline-check">
-              <input type="checkbox" checked={activeStory?.memoryEnabled !== false} onChange={(e) => updateStoryField('memoryEnabled', e.target.checked)} />
+              <input type="checkbox" checked={activeStory?.memoryEnabled === true} onChange={(e) => updateStoryField('memoryEnabled', e.target.checked)} />
               Remember past sessions (long-term memory)
             </label>
-            <p className="section-hint">The character remembers earlier sessions with this persona: a short recap of each one plus relevant past moments. See and edit it in chat → ⚙ → 🧠 Memory. Turn off for one-shot scenes that should always start blank.</p>
+            <p className="section-hint">The character remembers earlier sessions with this persona: a short recap of each one plus relevant past moments. Leave off for scenes that restart from the same opening — recaps of earlier runs would contradict the fresh start. Characters in an active Campaign always remember. See and edit it in chat → ⚙ → 🧠 Memory.</p>
           </div>
 
           {/* Starting scene state — emotion / outfit / restraint per character (+ player outfit/restraint).
@@ -2438,7 +2434,7 @@ Write only the scenario description itself, no explanations.`;
             <p className="section-hint" style={{ marginTop: 0 }}>How the session opens and what runs regardless of capacity. Capacity-driven story beats live in <strong>Beats &amp; Events</strong>.</p>
             {activeStory
               ? <CheckpointProfiles section="scene" story={activeStory} updateStory={updateStoryField} defaultPumpType={formData.defaultPumpType}
-                  cardName={formData.name || 'card'} triggerSets={triggerSets}
+                  cardName={formData.name || 'card'}
                   rowProps={{ isPumpable: pumpUiActive, members, onForkClosure: forkTreeClosure, cardGames: formData.miniGames || [] }} />
               : <p className="section-hint">No story yet.</p>}
           </div>
@@ -2477,7 +2473,7 @@ Write only the scenario description itself, no explanations.`;
                 )}
                 {ckptStory
                   ? <CheckpointProfiles section={isInstructorMode ? 'all' : 'ranges'} story={ckptStory} updateStory={ckptUpdate} defaultPumpType={formData.defaultPumpType}
-                      cardName={formData.name || 'card'} triggerSets={triggerSets}
+                      cardName={formData.name || 'card'}
                       rowProps={{ isPumpable: pumpUiActive, members, onForkClosure: forkTreeClosure, cardGames: formData.miniGames || [] }} />
                   : <p className="section-hint">No story yet.</p>}
               </>
@@ -2778,7 +2774,7 @@ Write only the scenario description itself, no explanations.`;
                       onForkClosure={forkTreeClosure}
                       defaultName={`${buttonForm.name || 'Button'} Steps`}
                       source={`from button: ${buttonForm.name || 'unnamed'}`}
-                      rowProps={{ isPumpable: pumpUiActive, members, triggerSets, profiles: activeStory?.checkpointProfiles || [], cardGames: formData.miniGames || [] }}
+                      rowProps={{ isPumpable: pumpUiActive, members, profiles: activeStory?.checkpointProfiles || [], cardGames: formData.miniGames || [] }}
                     />
                     <button type="button" className="btn btn-sm btn-link" style={{ padding: 0, fontSize: 12, opacity: 0.7 }} onClick={() => setShowButtonAdvanced(true)}>Advanced: older action types…</button>
                   </div>
@@ -2803,7 +2799,6 @@ Write only the scenario description itself, no explanations.`;
                               <option value="message">Send Message</option>
                               <option value="turn_on">Turn On Device</option>
                               <option value="cycle">Cycle Device</option>
-                              <option value="run_trigger_set">Run Trigger Set</option>
                               <option value="trigger_blocks">Trigger Blocks</option>
                               <option value="run_tree">Run Trigger Tree</option>
                             </select>
@@ -2835,12 +2830,6 @@ Write only the scenario description itself, no explanations.`;
                                 <input type="number" value={action.config.interval || 2} onChange={(e) => handleUpdateAction(index, 'interval', parseInt(e.target.value))} placeholder="Interval (s)" min="1" />
                               </div>
                             )}
-                            {action.type === 'run_trigger_set' && (
-                              <select value={action.config.triggerSetId || ''} onChange={(e) => handleUpdateAction(index, 'triggerSetId', e.target.value)}>
-                                <option value="">Select Trigger Set...</option>
-                                {triggerSets.map(ts => <option key={ts.id} value={ts.id}>{ts.name}</option>)}
-                              </select>
-                            )}
                             {action.type === 'run_tree' && (
                               <ScopeTreeSection
                                 label="" hint="build the tree inline, or link a library tree"
@@ -2849,11 +2838,11 @@ Write only the scenario description itself, no explanations.`;
                                 onForkClosure={forkTreeClosure}
                                 defaultName={`${buttonForm.name || 'Button'} Tree`}
                                 source={`from button: ${buttonForm.name || 'unnamed'}`}
-                                rowProps={{ isPumpable: pumpUiActive, members, triggerSets, profiles: activeStory?.checkpointProfiles || [], cardGames: formData.miniGames || [] , eventNames: [...new Set((activeStory?.checkpointProfiles || []).flatMap(pr => pr?.treeRefs?.events || []).map(b => b?.name).filter(Boolean))] }}
+                                rowProps={{ isPumpable: pumpUiActive, members, profiles: activeStory?.checkpointProfiles || [], cardGames: formData.miniGames || [] , eventNames: [...new Set((activeStory?.checkpointProfiles || []).flatMap(pr => pr?.treeRefs?.events || []).map(b => b?.name).filter(Boolean))] }}
                               />
                             )}
                             {action.type === 'trigger_blocks' && (
-                              <TriggerBlockComposer value={action.config.blocks || []} onChange={(v) => handleUpdateAction(index, 'blocks', v)} triggerSets={triggerSets}
+                              <TriggerBlockComposer value={action.config.blocks || []} onChange={(v) => handleUpdateAction(index, 'blocks', v)}
                                 rowProps={{ isPumpable: pumpUiActive, members, profiles: activeStory?.checkpointProfiles || [], eventNames: [...new Set((activeStory?.checkpointProfiles || []).flatMap(pr => pr?.treeRefs?.events || []).map(b => b?.name).filter(Boolean))] }} />
                             )}
                           </div>

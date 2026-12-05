@@ -153,3 +153,9 @@
 
 .inline-check { display: inline-flex !important; align-items: center; gap: 4px; white-space: nowrap; font-size: 0.85rem; cursor: pointer; }
 .inline-check input { width: auto !important; margin: 0 !important; }
+/* Unified who / by rows: compact selects that wrap cleanly on phones. */
+.who-select { width: auto !important; max-width: 170px; flex-shrink: 0; min-width: 0; }
+.trg-word { font-size: 0.8rem; opacity: 0.7; white-space: nowrap; }
+@media (max-width: 600px) {
+  .who-select { max-width: 46vw; }
+}

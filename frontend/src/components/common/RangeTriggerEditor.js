@@ -12,7 +12,7 @@ const norm = (v) => Array.isArray(v)
 // Per-range trigger editor: a Sequential list (fire in order on entry) + Random Chance
 // blocks (roll each message; group of triggers, or one-at-random from a Trigger Set).
 // `rowProps` (isPumpable, reminders, globalReminders, members, profiles) pass through to TriggerRow.
-function RangeTriggerEditor({ value, onChange, triggerSets = [], ...rowProps }) {
+function RangeTriggerEditor({ value, onChange, ...rowProps }) {
   const data = norm(value);
   const emit = (patch) => onChange({ ...data, ...patch });
 
@@ -40,7 +40,7 @@ function RangeTriggerEditor({ value, onChange, triggerSets = [], ...rowProps }) 
 
   // --- Random blocks ---
   const updBlock = (i, patch) => emit({ random: data.random.map((b, idx) => (idx === i ? { ...b, ...patch } : b)) });
-  const addBlock = () => emit({ random: [...data.random, { id: newId('blk'), chance: 50, repeats: 1, mode: 'group', triggers: [], setId: '' }] });
+  const addBlock = () => emit({ random: [...data.random, { id: newId('blk'), chance: 50, repeats: 1, mode: 'group', triggers: [] }] });
   const rmBlock = (i) => emit({ random: data.random.filter((_, idx) => idx !== i) });
   const dupBlock = (i) => {
     const c = JSON.parse(JSON.stringify(data.random[i]));
@@ -74,19 +74,14 @@ function RangeTriggerEditor({ value, onChange, triggerSets = [], ...rowProps }) 
             <div className="rte-block-head">
               <label className="ci-num" title="% chance per message">%<input type="number" min={0} max={100} value={b.chance ?? 50} onChange={(e) => updBlock(i, { chance: parseInt(e.target.value) || 0 })} /></label>
               <label className="ci-num" title="Max fires (-1 = unlimited)">reps<input type="number" min={-1} value={b.repeats ?? 1} onChange={(e) => updBlock(i, { repeats: parseInt(e.target.value) })} /></label>
-              <select value={b.mode || 'group'} onChange={(e) => updBlock(i, { mode: e.target.value })}>
-                <option value="group">Group</option>
-                <option value="set">From Set (random 1)</option>
+              <select value={b.mode === 'set' ? 'one' : (b.mode || 'group')} onChange={(e) => updBlock(i, { mode: e.target.value })}>
+                <option value="group">All of these</option>
+                <option value="one">Pick one at random</option>
               </select>
               <button type="button" className="ci-del" onClick={() => dupBlock(i)} title="Duplicate this block (fresh repeat budget)">⧉</button>
               <button type="button" className="ci-del" onClick={() => rmBlock(i)} title="Remove block">×</button>
             </div>
-            {b.mode === 'set' ? (
-              <select value={b.setId || ''} onChange={(e) => updBlock(i, { setId: e.target.value })} style={{ width: '100%', marginTop: 4 }}>
-                <option value="">Select Trigger Set…</option>
-                {triggerSets.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            ) : (
+            {(
               <div className="rte-block-triggers">
                 {(b.triggers || []).map((t, ti) => (
                   <TriggerRow key={t.id || ti} trigger={t} onChange={(u) => updBlockTrigger(i, ti, u)} onRemove={() => rmBlockTrigger(i, ti)}

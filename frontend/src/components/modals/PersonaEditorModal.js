@@ -110,8 +110,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
   const [showButtonForm, setShowButtonForm] = useState(false);
   const [editingButtonId, setEditingButtonId] = useState(null);
   const [buttonForm, setButtonForm] = useState({ name: '', buttonId: null, actions: [], enabled: true });
-  const [triggerSets, setTriggerSets] = useState([]);
-  useEffect(() => { if (isOpen && typeof api.getTriggerSets === 'function') { api.getTriggerSets().then(setTriggerSets).catch(() => {}); } }, [isOpen]);
 
   // Dropdown selections
   const [selectedButtonToAdd, setSelectedButtonToAdd] = useState('');
@@ -926,7 +924,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                                 <option value="turn_on">Turn On Device</option>
                                 <option value="cycle">Cycle Device</option>
                                 <option value="link_to_flow">Link to Flow</option>
-                                <option value="run_trigger_set">Run Trigger Set</option>
                                 <option value="trigger_blocks">Trigger Blocks</option>
                                 <option value="run_tree">Run Trigger Tree</option>
                               </select>
@@ -961,14 +958,8 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                                   {flows?.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
                                 </select>
                               )}
-                              {action.type === 'run_trigger_set' && (
-                                <select value={action.config.triggerSetId || ''} onChange={(e) => handleUpdateAction(index, 'triggerSetId', e.target.value)}>
-                                  <option value="">Select Trigger Set...</option>
-                                  {triggerSets.map(ts => <option key={ts.id} value={ts.id}>{ts.name}</option>)}
-                                </select>
-                              )}
                               {action.type === 'trigger_blocks' && (
-                                <TriggerBlockComposer value={action.config.blocks || []} onChange={(v) => handleUpdateAction(index, 'blocks', v)} triggerSets={triggerSets}
+                                <TriggerBlockComposer value={action.config.blocks || []} onChange={(v) => handleUpdateAction(index, 'blocks', v)}
                                   rowProps={{ members: activeCardMembers }} />
                               )}
                               {action.type === 'run_tree' && (
@@ -978,7 +969,7 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                                   onChange={(ref) => handleUpdateAction(index, 'treeRef', ref)}
                                   defaultName={`${buttonForm.name || 'Button'} Tree`}
                                   source={`from persona button: ${buttonForm.name || 'unnamed'}`}
-                                  rowProps={{ triggerSets, members: activeCardMembers }}
+                                  rowProps={{ members: activeCardMembers }}
                                 />
                               )}
                             </div>

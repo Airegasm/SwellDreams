@@ -2198,8 +2198,25 @@ function loadCharacter(charId) {
 // Save single character to its own folder + update index
 // New characters go to custom/, existing stay in their location
 // Uses new folder structure: chars/{custom|default}/{id}/char.json + img/
+// Any card saved with classic checkpoint content (an import, an old export, the editor) is
+// converted to Beats & Events on the way to disk — checkpoints are retired. Instructors excepted.
+function convertCardCheckpoints(card) {
+  if (!card || card?.instructor?.enabled || !Array.isArray(card.stories)) return card;
+  const { convertStoryCheckpointsToBeats } = require('./lib/checkpoint-converter');
+  let changed = false;
+  const stories = card.stories.map((st) => {
+    const patch = convertStoryCheckpointsToBeats(st);
+    if (!patch) return st;
+    const { _newSetCount, ...rest } = patch; // eslint-disable-line no-unused-vars
+    changed = true;
+    return { ...st, ...rest };
+  });
+  return changed ? { ...card, stories } : card;
+}
+
 async function saveCharacterAsync(char, forceCustom = false, syncFactory = false) {
   if (!isSafeId(char.id)) throw new Error('Invalid character id');
+  char = convertCardCheckpoints(char);
   // Determine if this is a default or custom character
   let isDefault = false;
   const customFolderPath = path.join(CHARS_CUSTOM_DIR, char.id, 'char.json');
@@ -2247,6 +2264,7 @@ async function saveCharacterAsync(char, forceCustom = false, syncFactory = false
 // default" should pass syncFactory=true.
 function saveCharacter(char, forceCustom = false, syncFactory = false) {
   if (!isSafeId(char.id)) throw new Error('Invalid character id');
+  char = convertCardCheckpoints(char);
   // For sync calls, just save without async image processing
   // This is used during migration - images will be processed on next save
   const isDefaultId = !forceCustom && (
@@ -4554,6 +4572,123 @@ function resolveMemberRef(ref, character) {
   return null;
 }
 
+// ============================================
+// Unified people-actions: every action that touches a person takes the same two fields —
+//   who (target): 'player' | 'base' | <member id/name> | 'all' | 'all_chars' | 'random' | [SelectedChar] | [CharVar:x]
+//   by  (actor):  '' (story decides) | 'player' | 'base' | <member id> | 'story' | free text/macros (legacy "[Char]")
+// Each target is run through the legacy action that already implements it (pump_on vs
+// char_inflate_start, …), so saved triggers using the old twin types behave exactly as before.
+// (UI side: frontend/src/utils/unifiedTriggers.js.)
+// ============================================
+const UNIFIED_TRIGGER_TYPES = new Set(['pump', 'set_capacity', 'set_burst', 'set_disposition', 'attribute', 'pump_connected', 'story_device']);
+const UNIFIED_DISP_FIELD = { inflateDesire: 'charInflateDesire', popDesire: 'charPopDesire', inflateOthers: 'desireToInflateOthers', popOthers: 'desireToPopOthers' };
+const UNIFIED_DISP_PLAYER = { inflateDesire: 'set_persona_inflate_desire', popDesire: 'set_persona_pop_desire', inflateOthers: 'set_persona_inflate_others', popOthers: 'set_persona_pop_others' };
+const UNIFIED_DISP_DEFAULT = { inflateDesire: 'neutral', popDesire: 'terrified', inflateOthers: 'none', popOthers: 'none' };
+function unifiedPeople(character) {
+  const mm = character?.multiChar?.enabled ? (character.multiChar.characters || []) : [];
+  return ['player', 'base', ...mm.slice(1).filter(m => m?.id).map(m => m.id)];
+}
+function bodyIsPumpable(key, character) {
+  const mm = character?.multiChar?.characters || [];
+  if (key === 'player') return true;
+  if (key === 'base') return !!(character?.isPumpable || (character?.multiChar?.enabled && mm[0]?.isPumpable));
+  return !!mm.find(m => m.id === key)?.isPumpable;
+}
+// who → body keys; [] when it matches no one.
+function resolveWhoKeys(who, character, { pumpableOnly = false } = {}) {
+  const w = String(who ?? 'player').trim() || 'player';
+  const mm = character?.multiChar?.characters || [];
+  let keys;
+  if (w === 'all') keys = unifiedPeople(character);
+  else if (w === 'all_chars') keys = unifiedPeople(character).slice(1);
+  else if (w === 'random') {
+    const pool = unifiedPeople(character).filter(k => !pumpableOnly || bodyIsPumpable(k, character));
+    keys = pool.length ? [pool[Math.floor(Math.random() * pool.length)]] : [];
+  } else if (w === 'player' || w === 'base') keys = [w];
+  else {
+    const ref = resolveMemberRef(w, character);
+    keys = ref === null ? [] : [ref && ref !== mm[0]?.id ? ref : 'base'];
+  }
+  if (pumpableOnly && (w === 'all' || w === 'all_chars')) keys = keys.filter(k => bodyIsPumpable(k, character));
+  return keys;
+}
+function personNameFor(key, character, settings) {
+  if (key === 'player') { const pid = settings?.activePersonaId; return (pid && loadPersona(pid)?.displayName) || sessionState.playerName || 'the player'; }
+  if (key === 'base') return character?.name || 'the character';
+  return (character?.multiChar?.characters || []).find(m => m.id === key)?.name || 'someone';
+}
+// by → { key, name } ('' name = nobody in particular).
+function resolveActor(by, character, settings) {
+  const b = String(by ?? '').trim();
+  if (!b) return { key: '', name: '' };
+  if (b === 'story') return { key: 'story', name: 'a supporting character' };
+  if (b === 'player' || b === 'base') return { key: b, name: personNameFor(b, character, settings) };
+  const m = (character?.multiChar?.characters || []).find(x => x.id === b);
+  if (m) return { key: m.id === character.multiChar.characters[0]?.id ? 'base' : m.id, name: m.name };
+  return { key: '', name: String(substituteAllVariables(b, { isPromptText: true }) || b) }; // legacy free text / macros
+}
+// One unified action for one body → the legacy action that implements it (null = unsupported).
+function legacyTriggerFor(t, key, character, actorName) {
+  const mm = character?.multiChar?.characters || [];
+  const tm = key === 'base' ? '' : key;
+  const { who, by, state, mode, field, ...rest } = t; // eslint-disable-line no-unused-vars
+  switch (t.type) {
+    case 'pump':
+      if (key === 'player') return { ...rest, type: state === 'off' ? 'pump_off' : 'pump_on' };
+      return { ...rest, type: state === 'off' ? 'char_inflate_stop' : 'char_inflate_start', targetMember: tm };
+    case 'set_capacity': {
+      const op = rest.operation === 'inc' || rest.operation === 'dec' ? rest.operation : 'set';
+      if (key !== 'player') return { ...rest, type: 'char_capacity', operation: op, targetMember: tm };
+      const amt = Number(eventEngine.evaluateExpression(eventEngine.substituteVariables(String(rest.value ?? '')))) || 0;
+      const cur = Number(sessionState.capacity) || 0;
+      return { type: 'set_player_capacity', value: Math.max(0, Math.round(op === 'inc' ? cur + amt : op === 'dec' ? cur - amt : amt)) };
+    }
+    case 'set_burst':
+      if (key === 'player') return { type: 'set_player_burst', value: rest.value };
+      return key === 'base' ? { type: 'set_char_burst', value: rest.value } : null;
+    case 'set_disposition':
+      return key === 'player' ? { type: UNIFIED_DISP_PLAYER[field || 'inflateDesire'], value: rest.value || UNIFIED_DISP_DEFAULT[field || 'inflateDesire'] } : null; // chars: handled inline
+    case 'attribute':
+      if (key === 'player') return { type: mode === 'nudge' ? 'nudge_persona_attribute' : 'set_persona_attribute', trait: rest.trait, value: rest.value };
+      return { type: mode === 'nudge' ? 'nudge_attribute' : 'set_attribute', trait: rest.trait, value: rest.value, targetMember: tm };
+    case 'pump_connected':
+      if (key === 'player') return { type: 'player_pump_ready', enabled: !!rest.enabled };
+      if (key === 'base' && !character?.multiChar?.enabled) return { type: 'char_pump_ready', enabled: !!rest.enabled };
+      return { type: 'groupmem_pump_ready', enabled: !!rest.enabled, targetMember: key === 'base' ? mm[0]?.id : key };
+    case 'story_device':
+      return state === 'off'
+        ? { type: 'remove_story_device', value: rest.value || '', target: key === 'player' ? 'player' : 'char', targetMember: tm }
+        : { ...rest, type: 'use_story_device', target: key === 'player' ? 'player' : 'char', targetMember: tm, by: actorName };
+    default: return null;
+  }
+}
+async function runUnifiedTrigger(t, source, character, settings) {
+  const pumpish = t.type === 'pump' || t.type === 'set_capacity';
+  const keys = resolveWhoKeys(t.who, character, { pumpableOnly: pumpish });
+  if (!keys.length) { console.warn(`[Trigger/${source}] ${t.type}: '${t.who}' matches no one${pumpish ? ' pumpable' : ''} — skipped`); return; }
+  const actor = resolveActor(t.by, character, settings);
+  for (const key of keys) {
+    if (t.type === 'set_scene_state') {
+      const { who, ...rest } = t; // eslint-disable-line no-unused-vars
+      await executeTrigger({ ...rest, target: key === 'player' ? 'player' : 'char', targetMember: key === 'base' ? '' : key }, source, character, settings);
+      continue;
+    }
+    if (t.type === 'set_disposition' && key !== 'player') {
+      const f = t.field || 'inflateDesire';
+      setSceneSub(key, 'disp', UNIFIED_DISP_FIELD[f], t.value || UNIFIED_DISP_DEFAULT[f]); // session-only
+      continue;
+    }
+    const legacy = legacyTriggerFor(t, key, character, actor.name);
+    if (!legacy?.type) { console.warn(`[Trigger/${source}] ${t.type}: not available for ${personNameFor(key, character, settings)} — skipped`); continue; }
+    await executeTrigger({ id: t.id, ...legacy }, source, character, settings);
+  }
+  // "by": the story shows that person doing it (the pump itself already switched).
+  if (t.type === 'pump' && actor.name) {
+    const whose = keys.map(k => (k === actor.key ? 'their own' : `${personNameFor(k, character, settings)}'s`)).join(' and ');
+    addSteer(`${actor.name} switches ${whose} pump ${t.state === 'off' ? 'off' : 'on'} right now — show ${actor.name} doing it in this reply.`, 1, `trigger:${source}:pump-by`);
+  }
+}
+
 async function executeTrigger(trigger, source, character, settings) {
   const personas = loadAllPersonas() || [];
   const activePersona = personas.find(p => p.id === settings?.activePersonaId);
@@ -4566,6 +4701,11 @@ async function executeTrigger(trigger, source, character, settings) {
       console.warn(`[Trigger/${source}] SKIPPED '${trigger.type}' — missing required parameter(s): ${missing.join(', ')} (fix the action in the editor)`);
       return;
     }
+  }
+
+  if (UNIFIED_TRIGGER_TYPES.has(trigger?.type) || (trigger?.type === 'set_scene_state' && trigger.who)) {
+    try { return await runUnifiedTrigger(trigger, source, character, settings); }
+    catch (e) { console.error(`[Trigger/${source}] ${trigger.type} failed:`, e?.message || e); return; }
   }
 
   try {
@@ -5780,6 +5920,15 @@ function buildMemberInflationLines(character) {
  * per-member lines for group members with their own capacity set.
  */
 function buildCharacterInflationContext(character) {
+  // Group card: the base member's disposition is edited per member (story.memberAttributes) and is
+  // what the CHARACTERS list states — use it here too so the two never disagree.
+  if (character?.multiChar?.enabled && (character.multiChar.characters || []).length > 1) {
+    const story = character.stories?.find(x => x.id === character.activeStoryId) || character.stories?.[0];
+    const ma = story?.memberAttributes?.[character.multiChar.characters[0]?.id] || {};
+    const pick = {};
+    for (const f of ['charInflateKnowledge', 'charInflateDesire', 'charPopDesire']) if (ma[f]) pick[f] = ma[f];
+    character = { ...character, ...pick };
+  }
   if (character) character = { ...character, ...dispOverrides('base') }; // session overrides (triggers)
   const memberLines = buildMemberInflationLines(character);
   if (!character?.isPumpable) return memberLines;
@@ -6210,7 +6359,12 @@ function buildSceneStateBlock(character, playerName) {
   } else if (character?.name) {
     describe(character.name, 'base', character.isPumpable ? charMaxVolumeOf(t0) : 0, charCapacityOf(t0));
   }
-  const steer = buildSteerBlock(character);
+  // Story direction (events, devices, steers, while-beats) is "what happens NOW": it rides the
+  // depth-0 state note (buildStatePreface) so it isn't buried under the device rules. Instructors
+  // have no state note, so theirs stays here. Built once per reply (it advances device rounds).
+  const steerText = buildSteerBlock(character);
+  let steer = '';
+  if (isInstructor(character)) { steer = steerText; sessionState.pendingSteerBlock = ''; } else sessionState.pendingSteerBlock = steerText;
   const about = buildPersonaProfileBlock(playerName, character) + (sessionState.memoryBlock || '');
   if (!lines.length) return about + steer;
   return about + `\n=== SCENE STATE (current — stay consistent with this) ===\n${lines.join('\n')}\n=== END SCENE STATE ===\n` + steer;
@@ -6548,7 +6702,6 @@ async function runWhileBeats(character, settings, treeIndex) {
   const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
   const set = activeBeatSet(story);
   if (!set) return;
-  const triggerSets = loadData(DATA_FILES.triggerSets) || [];
   const budget = sessionState.randomBlockBudget || (sessionState.randomBlockBudget = {});
   for (const b of (set.beats || [])) {
     if (!b || b.mode !== 'while') continue;
@@ -6573,8 +6726,8 @@ async function runWhileBeats(character, settings, treeIndex) {
         if (trg.type === 'ai_message') deliverTreeMsg(trg.context, trg.llmEnhance);
         else Promise.resolve(executeTrigger(trg, 'random-block', character, settings)).catch(e => console.error('[Beats] random trigger failed:', e?.message || e));
       };
-      if (block.mode === 'set') {
-        const trgs = triggerSets.find(x => x.id === block.setId)?.triggers || [];
+      if (block.mode === 'one' || block.mode === 'set') {
+        const trgs = block.triggers || [];
         if (trgs.length) fire(trgs[Math.floor(Math.random() * trgs.length)]);
       } else for (const t of (block.triggers || [])) fire(t);
     }
@@ -6701,6 +6854,10 @@ Lines:`;
     } else if (field === 'device_on' || field === 'device_off') {
       const dev = devices.find(d => d.name.toLowerCase() === val.toLowerCase());
       if (!dev) continue;
+      // The small tracker model guesses; only act when the reply itself names the device.
+      const words = dev.name.toLowerCase().split(/\s+/).filter(w => w.length > 3);
+      const said = String(msg.content || '').toLowerCase();
+      if (!(words.length ? words : [dev.name.toLowerCase()]).some(w => said.includes(w.replace(/s$/, '')))) continue;
       const inUse = (sessionState.activeDevices || []).some(d => d.on === who.key && d.deviceId === dev.id);
       if (field === 'device_on' && !inUse) {
         useStoryDevice(dev, who.key, '', 0, 'auto-track'); // until the story takes it off
@@ -6772,9 +6929,14 @@ function memoryKey(st) {
   const camp = activeCampaignFor(s);
   return { a: camp ? `campaign-${camp.id}` : s.activeCharacterId, b: s.activePersonaId || 'none', campaign: camp };
 }
+// Opt-in: on inside an active campaign (unless the story turns it off), otherwise only when the
+// story explicitly enables it. A plain card replays the same opening every New Session — feeding it
+// recaps of earlier restarts made the current scene contradict "the past".
 function memoryEnabledFor(card) {
   const story = card?.stories?.find(x => x.id === card.activeStoryId) || card?.stories?.[0];
-  return story?.memoryEnabled !== false;
+  if (story?.memoryEnabled === false) return false;
+  if (story?.memoryEnabled === true) return true;
+  return !!(card?.id && activeCampaignFor()?.characterIds?.includes(card.id));
 }
 // Text worth remembering: no device tags, no capacity numbers (state is tracked live, never recalled).
 function memoryClean(text) {
@@ -6808,6 +6970,15 @@ setInterval(async () => {
   finally { _memIndexBusy = false; }
 }, 4000);
 
+// Whole sentences only (never cut mid-word): up to max chars, at least the first sentence.
+function clipToSentences(text, max) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const parts = t.match(/[^.!?…]+[.!?…]+["”*]*\s*/g) || [t];
+  let out = '';
+  for (const p of parts) { if (out && (out + p).length > max) break; out += p; }
+  return (out || parts[0]).trim().slice(0, max * 2);
+}
 // Recall for the coming reply (called from runReplyScopes): latest chapters (+ pinned) and a few
 // moments relevant to the last messages, fenced as PAST so the model never confuses them with now.
 async function prepareMemoryRecall(character) {
@@ -6823,7 +6994,7 @@ async function prepareMemoryRecall(character) {
     const recent = pastChapters.filter(c => !c.pinned).slice(-2);
     const live = new Set((sessionState.chatHistory || []).map(m => m.id));
     const tail = (sessionState.chatHistory || []).filter(m => m.sender !== 'system').slice(-3).map(m => memoryClean(m.content)).join('\n');
-    const hits = tail ? await memoryStore.search(key.a, key.b, tail, { limit: 4, excludeMsgIds: live }) : [];
+    const hits = tail ? await memoryStore.search(key.a, key.b, tail, { limit: 2, excludeMsgIds: live }) : [];
     const lines = [];
     if (key.campaign?.premise) lines.push(`Campaign — ${key.campaign.name}: ${substituteAllVariables(key.campaign.premise, { isPromptText: true })}`);
     const plan = key.campaign?.plan || [];
@@ -6838,7 +7009,7 @@ async function prepareMemoryRecall(character) {
     }
     if (hits.length) {
       lines.push('Moments recalled from before (only bring up if relevant):');
-      for (const h of hits) lines.push(`- ${h.session ? `[session ${h.session}] ` : ''}${h.speaker ? `${h.speaker}: ` : ''}${h.text.slice(0, 280)}`);
+      for (const h of hits) lines.push(`- ${h.session ? `[session ${h.session}] ` : ''}${h.speaker ? `${h.speaker}: ` : ''}${clipToSentences(h.text, 260)}`);
     }
     const goal = sessionState.chapterGoalLine ? `\n=== CAMPAIGN DIRECTION ===\n${sessionState.chapterGoalLine}\n=== END ===\n` : '';
     if (!lines.length) { sessionState.memoryBlock = goal; return; }
@@ -7354,7 +7525,11 @@ function applyTokenRemovals(text, settings) {
     } else sentenceTriggers.push(...triggers);
   }
   if (sentenceTriggers.length) result = removeSentencesWith(result, sentenceTriggers);
-  result = result.replace(/ {2,}/g, ' ').replace(/\s+([,.!?])/g, '$1').replace(/\*\s*\*/g, '').trim();
+  // Tidy only what a removal can leave behind: doubled spaces, a space before punctuation, and an
+  // emptied *  * span. Spans are paired left→right so the gap BETWEEN two narration spans
+  // ("*a.*\n\n*b.*") is never treated as one — that once glued paragraphs together.
+  result = result.replace(/\*([^*\n]*)\*/g, (m, inner) => (inner.length && !inner.trim() ? '' : m))
+    .replace(/ {2,}/g, ' ').replace(/ +([,.!?])/g, '$1').trim();
   return unmaskTokenTags(result, tags);
 }
 
@@ -8556,7 +8731,10 @@ async function sendWelcomeMessage(character, settings) {
         messageContent = result.text.trim();
         // Instructors speak in plain directives — strip any RP prose the model added.
         if (isInstructor(character)) messageContent = stripInstructorRoleplay(messageContent);
-        else if (rpFormatOn(settings, character)) messageContent = enforceRpFormatting(messageContent, character);
+        else {
+          if (settings?.globalCharacterControls?.stripModelScaffolding !== false) messageContent = stripModelScaffolding(messageContent);
+          if (rpFormatOn(settings, character)) messageContent = enforceRpFormatting(messageContent, character);
+        }
         console.log('[WELCOME] LLM enhanced message:', messageContent.substring(0, 100) + '...');
       } else {
         console.log('[WELCOME] LLM returned no response, using template', result);
@@ -9207,9 +9385,6 @@ STRICT RULES:
     const ch = chars.find(c => c.id === s?.activeCharacterId);
     if (Array.isArray(data?.blocks) && data.blocks.length) {
       await fireTriggerBlocks(data.blocks, 'flow', ch, s);
-    } else if (data?.triggerSetId) {
-      const r = await fireTriggerSetById(data.triggerSetId);
-      console.log(`[Flow] fire_trigger_set ${data.triggerSetId}:`, r);
     }
   } else {
     // For other message types, broadcast normally
@@ -11165,8 +11340,8 @@ async function handleExecuteButton(data) {
           await handleButtonLinkToFlow(action, characterId, buttonId || eventId);
           break;
 
-        case 'run_trigger_set':
-          await handleButtonRunTriggerSet(action, characterId);
+        case 'run_trigger_set': // retired — migrated to run_tree on startup
+          console.warn('[Button] run_trigger_set is retired (Trigger Sets were removed) — re-save this button');
           break;
 
         case 'trigger_blocks':
@@ -11226,20 +11401,6 @@ async function handleButtonTriggerBlocks(action, characterId) {
   await fireTriggerBlocks(blocks, 'button', character, settings);
 }
 
-async function handleButtonRunTriggerSet(action, characterId) {
-  const setId = action.config?.triggerSetId;
-  if (!setId) { console.log('[Button] No triggerSetId specified for run_trigger_set'); return; }
-  const sets = loadData(DATA_FILES.triggerSets) || [];
-  const set = sets.find(s => s.id === setId);
-  if (!set) { console.log(`[Button] Trigger set ${setId} not found`); return; }
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === (characterId || settings?.activeCharacterId));
-  console.log(`[Button] Running trigger set "${set.name}" (${(set.triggers || []).length} triggers)`);
-  for (const trigger of (set.triggers || [])) {
-    await executeTrigger(trigger, 'button', character, settings);
-  }
-}
 
 async function handleButtonSendMessage(action, characterId, personaId) {
   // Use per-char storage if active, otherwise fall back to legacy
@@ -11768,6 +11929,8 @@ function stripModelScaffolding(text) {
     text = text.trim();
   }
   text = stripLeakedDirectives(text);
+  // Short markdown header lines ("# Kendra", "## Scene 1") are never roleplay — drop them anywhere.
+  text = String(text).replace(/^[ \t]*#{1,6}[ \t]+[^\n]{0,60}$\n?/gm, '').trim();
   const s = String(text);
   const firsts = ['"', '*'].map(ch => s.indexOf(ch)).filter(i => i >= 0);
   const lasts = ['"', '*'].map(ch => s.lastIndexOf(ch)).filter(i => i >= 0);
@@ -13844,6 +14007,7 @@ function buildStatePreface(playerName, charName, character) {
   const guarded = [playerName, ...inflatedBodies.map(b => b.name)];
   preface += `This is the ONLY size and sensation that exists right now — describe exactly this and nothing further. Do NOT depict ${guarded.join(' or ')} as bigger, fuller, rounder, or further along than ${isGaugeVisible() ? 'the percentage stated above' : 'described above'}, no matter what any character wants, intends, or is "eager" to do. The belly grows ONLY as the real state rises, never in narration or imagination. ${isGaugeVisible() ? 'If you state a number, use ONLY the exact percentage above.' : GAUGE_HIDDEN_RULE}\n`;
   preface += `]\n`;
+  if (sessionState.pendingSteerBlock) { preface += sessionState.pendingSteerBlock.trim() + '\n'; sessionState.pendingSteerBlock = ''; }
   return preface;
 }
 
@@ -13929,7 +14093,15 @@ function buildPumpReadyDirective(character, activePersona) {
   if (character?.multiChar?.enabled) {
     const mms = character.multiChar.characters || [];
     for (const m of mms) {
-      if (m?.name && pr.members?.[m.id]) { names.push(m.name); bodies.push({ name: m.name, key: m.id === mms[0]?.id ? 'base' : m.id }); }
+      if (!m?.name) continue;
+      const key = m.id === mms[0]?.id ? 'base' : m.id;
+      // An explicit Pump-ready toggle wins; otherwise a pumpable member whose nozzle is in (Scene tab /
+      // auto-tracker) or who is already inflating is connected — the scene says so, the prompt must too.
+      const cap = key === 'base' ? (sessionState.characterCapacity || 0) : (sessionState.memberCapacities?.[m.id] || 0);
+      const pumpable = key === 'base' ? !!(character.isPumpable || m.isPumpable) : !!m.isPumpable;
+      const explicit = pr.members?.[m.id];
+      const hooked = explicit !== undefined ? !!explicit : (pumpable && (sceneField(key, 'nozzle') === 'in' || cap > 0));
+      if (hooked) { names.push(m.name); bodies.push({ name: m.name, key }); }
     }
   } else if (character?.name && (pr.character || (sessionState.characterCapacity || 0) > 0)) {
     // Single character: pump-ready, OR actively inflating (capacity > 0) so we never contradict a
@@ -13957,6 +14129,9 @@ function buildPumpReadyDirective(character, activePersona) {
 }
 
 function buildInflationDispositionContext(character) {
+  // Group cards carry each member's disposition in the CHARACTERS list (from member attributes); the
+  // card-level legacy fields here would contradict it (e.g. "careless" vs "avoidant" about popping).
+  if (character?.multiChar?.enabled && (character.multiChar.characters || []).length > 1) return '';
   if (character) character = { ...character, ...dispOverrides('base') }; // session overrides (triggers)
   if (effectiveCharKnowledge(character) === 'unaware') return ''; // unaware ⇒ no inflation desires
   const inflateDesire = character?.desireToInflateOthers;
@@ -14530,7 +14705,6 @@ function rollCheckpointRandomTriggers(character) {
   // All card types: random checkpoint triggers come from the active profile (legacy fallback inside).
   const ct = getActiveProfileRangeTriggers(getActiveCheckpointProfile(character)) || {};
 
-  const triggerSets = loadData(DATA_FILES.triggerSets) || [];
   const budget = sessionState.randomBlockBudget || (sessionState.randomBlockBudget = {});
   const ORDER = ['1-10', '11-20', '21-30', '31-40', '41-50', '51-60', '61-70', '71-80', '81-90', '91-100', '100+'];
 
@@ -14562,8 +14736,8 @@ function rollCheckpointRandomTriggers(character) {
       const chance = Number(block.chance);
       if (!(chance > 0) || Math.random() * 100 >= chance) continue;
       budget[block.id] = (budget[block.id] || 0) + 1;
-      if (block.mode === 'set') {
-        const trgs = triggerSets.find(s => s.id === block.setId)?.triggers || [];
+      if (block.mode === 'one' || block.mode === 'set') {
+        const trgs = block.triggers || [];
         if (trgs.length) fireTrigger(trgs[Math.floor(Math.random() * trgs.length)]);
       } else {
         for (const t of (block.triggers || [])) fireTrigger(t);
@@ -16483,7 +16657,7 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
       if (hi && !silent) prompt += `  Voice (MANDATORY whenever ${c.name} speaks): ${substituteAllVariables(hi, { playerName, characterName: c.name, isPromptText: true })}\n`;
     }
     // Per-member inflation disposition (always-on; from memberAttributes desires)
-    prompt += buildMemberDispositionLine(c.name, memberAttrs[c.id]);
+    prompt += buildMemberDispositionLine(c.name, { ...(memberAttrs[c.id] || {}), ...dispOverrides(c.id === chars[0]?.id ? 'base' : c.id) });
     // Per-member voice examples
     if (Array.isArray(c.exampleDialogues) && c.exampleDialogues.length) {
       const ex = c.exampleDialogues.slice(0, 2)
@@ -18287,88 +18461,10 @@ app.delete('/api/personas/:id', (req, res) => {
   res.json({ success: true });
 });
 
-// --- Trigger Sets (global, button-assignable) ---
-app.get('/api/trigger-sets', (req, res) => {
-  res.json(loadData(DATA_FILES.triggerSets) || []);
-});
-// Validate a trigger-set body: triggers must be an array of plausible trigger objects.
-function validateTriggerSetBody(body) {
-  if (body.triggers !== undefined) {
-    if (!Array.isArray(body.triggers)) {
-      return 'triggers must be an array';
-    }
-    for (const t of body.triggers) {
-      if (!t || typeof t !== 'object' || Array.isArray(t)) {
-        return 'each trigger must be an object';
-      }
-    }
-  }
-  return null;
-}
-app.post('/api/trigger-sets', (req, res) => {
-  const err = validateTriggerSetBody(req.body || {});
-  if (err) return res.status(400).json({ error: err });
-  const sets = loadData(DATA_FILES.triggerSets) || [];
-  const newSet = { name: req.body.name || 'New Trigger Set', ...req.body, triggers: req.body.triggers || [], id: uuidv4(), createdAt: Date.now(), updatedAt: Date.now() };
-  sets.push(newSet);
-  saveData(DATA_FILES.triggerSets, sets);
-  broadcast('trigger_sets_update', sets);
-  res.json(newSet);
-});
-app.put('/api/trigger-sets/:id', (req, res) => {
-  if (!isSafeId(req.params.id)) return res.status(400).json({ error: 'Invalid trigger set id' });
-  const err = validateTriggerSetBody(req.body || {});
-  if (err) return res.status(400).json({ error: err });
-  const sets = loadData(DATA_FILES.triggerSets) || [];
-  const idx = sets.findIndex(s => s.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: 'Trigger set not found' });
-  sets[idx] = { ...sets[idx], ...req.body, id: sets[idx].id, updatedAt: Date.now() };
-  saveData(DATA_FILES.triggerSets, sets);
-  broadcast('trigger_sets_update', sets);
-  res.json(sets[idx]);
-});
-app.delete('/api/trigger-sets/:id', (req, res) => {
-  if (!isSafeId(req.params.id)) return res.status(400).json({ error: 'Invalid trigger set id' });
-  let sets = loadData(DATA_FILES.triggerSets) || [];
-  sets = sets.filter(s => s.id !== req.params.id);
-  saveData(DATA_FILES.triggerSets, sets);
-  broadcast('trigger_sets_update', sets);
-  res.json({ success: true });
-});
-// Fire every trigger in a saved trigger set against the active character/session.
-// Shared by the REST endpoint and the flow "Fire Trigger Set" action.
-async function fireTriggerSetById(setId) {
-  const sets = loadData(DATA_FILES.triggerSets) || [];
-  const set = sets.find(s => s.id === setId);
-  if (!set) return { error: 'Trigger set not found' };
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === settings?.activeCharacterId);
-  const triggers = set.triggers || [];
-  let fired = 0;
-  let failed = 0;
-  // Wrap each trigger so one bad trigger doesn't abort the whole sequence.
-  for (const trigger of triggers) {
-    try {
-      await executeTrigger(trigger, 'trigger-set', character, settings);
-      fired++;
-    } catch (tErr) {
-      failed++;
-      console.error('Error executing trigger in set:', tErr);
-    }
-  }
-  return { name: set.name, fired, failed };
-}
-
-// Resolve a block trigger entry: an inline trigger object, or a {setId, triggerId} reference
-// into a saved Trigger Set.
-function resolveBlockTrigger(t, sets) {
-  if (!t) return null;
-  if (t.setId && t.triggerId != null && t.triggerId !== '') {
-    const arr = sets.find(s => s.id === t.setId)?.triggers || [];
-    return arr.find(tr => tr.id === t.triggerId) || arr[Number(t.triggerId)] || null;
-  }
-  return t.type ? t : null;
+// Trigger Sets are retired: their actions were inlined into whatever used them (startup migration).
+// A block entry is an inline trigger object; a leftover {setId, triggerId} reference resolves to nothing.
+function resolveBlockTrigger(t) {
+  return t && t.type ? t : null;
 }
 
 // ===== Trigger Tree walker (step 2: see plan typed-dazzling-nygaard.md) =====
@@ -19165,10 +19261,9 @@ async function runTreeScope(tree, scopeKey, character, settings, opts = {}) {
 // random blocks fire exactly one trigger picked at random. Shared by buttons + the flow node.
 async function fireTriggerBlocks(blocks, source, character, settings) {
   if (!Array.isArray(blocks)) return;
-  const sets = loadData(DATA_FILES.triggerSets) || [];
   for (const block of blocks) {
     if (!block) continue;
-    let toFire = (block.triggers || []).map(t => resolveBlockTrigger(t, sets)).filter(Boolean);
+    let toFire = (block.triggers || []).map(t => resolveBlockTrigger(t)).filter(Boolean);
     if (block.type === 'random' && toFire.length) toFire = [toFire[Math.floor(Math.random() * toFire.length)]];
     for (const trg of toFire) {
       try { await executeTrigger(trg, source, character, settings); }
@@ -19177,17 +19272,6 @@ async function fireTriggerBlocks(blocks, source, character, settings) {
   }
 }
 
-app.post('/api/trigger-sets/:id/fire', async (req, res) => {
-  try {
-    if (!isSafeId(req.params.id)) return res.status(400).json({ error: 'Invalid trigger set id' });
-    const result = await fireTriggerSetById(req.params.id);
-    if (result.error) return res.status(404).json({ error: result.error });
-    res.json({ success: true, fired: result.fired, failed: result.failed });
-  } catch (err) {
-    console.error('Error firing trigger set:', err);
-    res.status(500).json({ error: err.message || 'Failed to fire trigger set' });
-  }
-});
 
 // --- Import Character Card (V2/V3/SwellD PNG) ---
 // ---- Character-card import (E1: extracted to lib/card-import.js) ----
@@ -23239,6 +23323,115 @@ const PORT = process.env.PORT || 8889;
   }
   console.log('[Startup] Factory defaults checked; missing/corrupt defaults restored');
 
+})();
+
+// Checkpoints are retired: convert every card's classic checkpoints into Beats & Events once, on
+// startup (lossless — the same converter as the old "Convert" button). The pre-conversion card is
+// backed up to data/backup/pre-beats/<id>.json. Instructor cards keep their own checkpoint flow.
+(function migrateCheckpointsToBeats() {
+  const { convertStoryCheckpointsToBeats } = require('./lib/checkpoint-converter');
+  let converted = 0;
+  for (const dir of [CHARS_DEFAULT_DIR, CHARS_CUSTOM_DIR]) {
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const file = path.join(dir, entry.name, 'char.json');
+      try {
+        if (!fs.existsSync(file)) continue;
+        const raw = fs.readFileSync(file, 'utf8');
+        const card = JSON.parse(raw);
+        if (card?.instructor?.enabled || !Array.isArray(card?.stories)) continue;
+        let changed = false;
+        card.stories = card.stories.map((st) => {
+          const patch = convertStoryCheckpointsToBeats(st);
+          if (!patch) return st;
+          const { _newSetCount, ...rest } = patch; // eslint-disable-line no-unused-vars
+          changed = true;
+          return { ...st, ...rest };
+        });
+        if (!changed) continue;
+        const bdir = path.join(DATA_DIR, 'backup', 'pre-beats');
+        fs.mkdirSync(bdir, { recursive: true });
+        const bfile = path.join(bdir, `${entry.name}.json`);
+        if (!fs.existsSync(bfile)) fs.writeFileSync(bfile, raw);
+        const tmp = `${file}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(card, null, 2));
+        fs.renameSync(tmp, file);
+        converted++;
+        console.log(`[Startup] Checkpoints → Beats: converted '${card.name || entry.name}'`);
+      } catch (e) {
+        console.warn(`[Startup] Checkpoints → Beats: skipped ${entry.name} (${e?.message || e})`);
+      }
+    }
+  }
+  if (converted) console.log(`[Startup] Checkpoints → Beats: ${converted} card(s) converted (backups in data/backup/pre-beats/)`);
+})();
+
+// Trigger Sets are retired. Once, on startup: every use of a set is replaced by a copy of its
+// actions — a button's "run trigger set" becomes a run_tree with an inline script, a block entry
+// {setId, triggerId} becomes that trigger, a random block in 'set' mode becomes 'one' (pick one of
+// its own triggers). Then trigger-sets.json moves to data/backup/.
+(function inlineTriggerSets() {
+  const file = DATA_FILES.triggerSets;
+  if (!fs.existsSync(file)) return;
+  let sets = [];
+  try { sets = JSON.parse(fs.readFileSync(file, 'utf8')) || []; } catch (e) { console.warn('[Startup] trigger-sets.json unreadable — leaving it'); return; }
+  const byId = new Map((Array.isArray(sets) ? sets : []).map(x => [x.id, x]));
+  const copy = (t) => ({ ...JSON.parse(JSON.stringify(t)), id: `trg-${Math.random().toString(36).slice(2, 10)}` });
+  let hits = 0;
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk).filter(x => x !== undefined);
+    if (!v || typeof v !== 'object') return v;
+    if (v.type === 'run_trigger_set' && v.config) {
+      const set = byId.get(v.config.triggerSetId);
+      const { triggerSetId, ...cfg } = v.config; // eslint-disable-line no-unused-vars
+      hits++;
+      const nodes = (set?.triggers || []).filter(t => t?.type).map(t => {
+        const { id, type, ...params } = copy(t);
+        return { id, kind: 'action', type, params };
+      });
+      return { ...v, type: 'run_tree', config: { ...cfg, treeRef: { inline: { nodes } } } };
+    }
+    if (v.setId && v.triggerId != null && v.triggerId !== '' && !v.type) {
+      const arr = byId.get(v.setId)?.triggers || [];
+      const t = arr.find(tr => tr.id === v.triggerId) || arr[Number(v.triggerId)];
+      hits++;
+      return t ? copy(t) : undefined;
+    }
+    const out = {};
+    for (const [k, x] of Object.entries(v)) out[k] = walk(x);
+    if (out.mode === 'set' && 'setId' in out) {
+      if (out.setId) { out.triggers = (byId.get(out.setId)?.triggers || []).map(copy); hits++; }
+      out.mode = 'one'; delete out.setId;
+    } else if ('setId' in out && out.setId === '' && Array.isArray(out.triggers)) delete out.setId;
+    return out;
+  };
+  const files = [];
+  for (const dir of [CHARS_DEFAULT_DIR, CHARS_CUSTOM_DIR]) {
+    if (fs.existsSync(dir)) for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) files.push(path.join(dir, e.name, 'char.json'));
+  }
+  const pdir = path.join(DATA_DIR, 'personas');
+  const scan = (d) => { if (!fs.existsSync(d)) return; for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) scan(f); else if (e.name === 'persona.json') files.push(f); } };
+  scan(pdir);
+  for (const f of files) {
+    try {
+      if (!fs.existsSync(f)) continue;
+      const raw = fs.readFileSync(f, 'utf8');
+      if (!/run_trigger_set|"setId"/.test(raw)) continue;
+      const before = hits;
+      const next = walk(JSON.parse(raw));
+      const out = JSON.stringify(next, null, 2);
+      if (out === JSON.stringify(JSON.parse(raw), null, 2)) continue;
+      fs.writeFileSync(`${f}.tmp`, out); fs.renameSync(`${f}.tmp`, f);
+      console.log(`[Startup] Trigger Sets → inlined ${hits - before} use(s) in ${path.relative(DATA_DIR, f)}`);
+    } catch (e) { console.warn(`[Startup] Trigger Sets: skipped ${f} (${e?.message || e})`); }
+  }
+  try {
+    const bdir = path.join(DATA_DIR, 'backup');
+    fs.mkdirSync(bdir, { recursive: true });
+    fs.renameSync(file, path.join(bdir, `trigger-sets.${Date.now()}.json`));
+    console.log('[Startup] Trigger Sets retired — trigger-sets.json moved to data/backup/');
+  } catch (e) { console.warn('[Startup] Trigger Sets: could not move trigger-sets.json:', e?.message || e); }
 })();
 
 // Default CHARACTERS are read-only and AUTHORITATIVE. On every startup, delete any custom/ shadow of

@@ -1338,3 +1338,32 @@
 @media (max-width: 768px) {
   .engine-debug-ui { display: none !important; }
 }
+
+/* Character / persona list on phones: name row wraps (the name was squeezed to "Ken/dra" by the
+   badges), header buttons wrap instead of clipping off the left edge, and the active card's
+   secondary text stays readable on dark skins. */
+@media (max-width: 768px) {
+  .list-item.card-style .name-row { flex-wrap: wrap; row-gap: 4px; }
+  .list-item.card-style .name-row .list-item-name { flex: 0 1 auto; max-width: 100%; }
+  .list-item.card-style.active .list-item-members,
+  .list-item.card-style.active .list-item-meta { color: inherit !important; opacity: 0.85; }
+  .tab-header-actions { flex-wrap: wrap; justify-content: stretch; gap: 6px; }
+  .tab-header-actions > .btn { flex: 1 1 40%; min-width: 0; }
+}
+
+/* Character / persona editor on phones: a steady full-screen sheet (it used to float and change
+   height per tab with the page showing behind), compact header, version tools on one scrollable row. */
+@media (max-width: 768px) {
+  .modal-overlay:has(> .character-editor-modal), .modal-overlay:has(> .persona-editor-modal) { padding: 0 !important; align-items: stretch !important; }
+  .modal.character-editor-modal, .modal.persona-editor-modal {
+    width: 100% !important; max-width: 100% !important;
+    height: 100% !important; max-height: 100% !important; border-radius: 0 !important; margin: 0 !important;
+  }
+  .character-modal-header { padding: 8px 12px !important; }
+  .character-modal-header h3 { font-size: 1.05rem !important; margin: 0; }
+  .character-modal-header h3 .section-hint { display: none; }
+  .character-modal-subbar { padding: 4px 12px !important; gap: 8px !important; flex-wrap: nowrap !important; overflow-x: auto; }
+  .character-modal-subbar .checkpoint-profile-bar { flex-wrap: nowrap; gap: 4px; }
+  .character-modal-subbar select { max-width: 120px; }
+  .character-modal-body { padding: 12px !important; }
+}

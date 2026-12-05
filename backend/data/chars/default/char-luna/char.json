@@ -1047,10 +1047,365 @@
           "defaultRangeSetId": "rs-luna",
           "treeRefs": {
             "introEnabled": false
-          }
+          },
+          "migratedToBeats": true
         }
       ],
-      "defaultCheckpointProfileId": "prof-luna"
+      "defaultCheckpointProfileId": "prof-luna",
+      "beatSets": [
+        {
+          "id": "bs-mxa85bz4yahc",
+          "name": "Intimate Evening",
+          "beats": [
+            {
+              "id": "bt-mxa85bz4nzv3",
+              "label": "Range 1-10%",
+              "body": "player",
+              "mode": "while",
+              "from": 0,
+              "to": 10,
+              "steer": "Warm, unhurried beginning. Luna checks the tube seal, strokes hair, promises to go at [Player]'s pace. Barely any pressure yet.",
+              "when": ""
+            },
+            {
+              "id": "bt-mxa85bz448oh",
+              "label": "Entering 1-10%",
+              "body": "player",
+              "mode": "at",
+              "at": 0,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b0",
+                  "type": "system_message",
+                  "content": "Luna settles in beside you, pump control in hand."
+                },
+                {
+                  "id": "t-b1",
+                  "type": "flow_var",
+                  "variable": "trust",
+                  "operation": "inc",
+                  "value": "5"
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85bz4xbrw",
+              "label": "Range 31-40%",
+              "body": "player",
+              "mode": "while",
+              "from": 31,
+              "to": 40,
+              "steer": "The belly is softly rounding. Luna coos praise, kisses the curve, keeps asking how it feels. Tender and attentive.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "c-bd",
+                      "kind": "container",
+                      "type": "player_choice",
+                      "once": true,
+                      "params": {
+                        "prompt": "Luna smiles playfully…"
+                      },
+                      "children": [
+                        {
+                          "id": "ch-b9",
+                          "kind": "container",
+                          "type": "choice",
+                          "params": {
+                            "label": "\"Play rock-paper-scissors with me?\""
+                          },
+                          "children": [
+                            {
+                              "id": "a-b5",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Luna's eyes light up — 'Winner picks what happens next. Ready, baby?'",
+                                "llmEnhance": true
+                              }
+                            },
+                            {
+                              "id": "c-b6",
+                              "kind": "container",
+                              "type": "call_minigame",
+                              "once": true,
+                              "params": {
+                                "miniGameId": "mg-default-rps",
+                                "exitGotos": {}
+                              },
+                              "children": []
+                            },
+                            {
+                              "id": "a-b7",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "The throw resolves as [CharVar:GameResult] for [Player]. Luna reacts to that outcome playfully and lovingly, teasing or rewarding as it fell.",
+                                "llmEnhance": true
+                              }
+                            },
+                            {
+                              "id": "a-b8",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "trust",
+                                "operation": "inc",
+                                "value": "3"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ch-bc",
+                          "kind": "container",
+                          "type": "choice",
+                          "params": {
+                            "label": "\"Just hold me.\""
+                          },
+                          "children": [
+                            {
+                              "id": "a-ba",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Luna sets the control down, wraps [Player] in her arms and just holds them, whispering reassurance.",
+                                "llmEnhance": true
+                              }
+                            },
+                            {
+                              "id": "a-bb",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "trust",
+                                "operation": "inc",
+                                "value": "4"
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85bz4jrru",
+              "label": "Entering 31-40%",
+              "body": "player",
+              "mode": "at",
+              "at": 30.5,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b2",
+                  "type": "flow_var",
+                  "variable": "praise",
+                  "operation": "inc",
+                  "value": "1"
+                },
+                {
+                  "id": "t-b3",
+                  "type": "ai_message",
+                  "context": "Luna murmurs how proud she is of how much [Player] is taking for her.",
+                  "llmEnhance": true
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85bz49s9c",
+              "label": "Range 61-70%",
+              "body": "player",
+              "mode": "while",
+              "from": 61,
+              "to": 70,
+              "steer": "Noticeably full and tight. Luna gets more protective — she watches [Player]'s face, slows if they tense, celebrates every bit they take for her.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "c-bi",
+                      "kind": "container",
+                      "type": "if",
+                      "once": true,
+                      "params": {},
+                      "children": [
+                        {
+                          "id": "br-bf",
+                          "kind": "container",
+                          "type": "branch",
+                          "params": {
+                            "match": "all",
+                            "conditions": [
+                              {
+                                "varType": "flow",
+                                "variable": "trust",
+                                "operator": ">=",
+                                "value": "65"
+                              }
+                            ]
+                          },
+                          "children": [
+                            {
+                              "id": "a-be",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Luna is confident [Player] trusts her; she teases lovingly and coaxes them to take just a little more, so proud.",
+                                "llmEnhance": true
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "br-bh",
+                          "kind": "container",
+                          "type": "branch",
+                          "params": {
+                            "else": true
+                          },
+                          "children": [
+                            {
+                              "id": "a-bg",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Luna senses hesitation; she slows right down, cupping [Player]'s face, rebuilding safety before anything else.",
+                                "llmEnhance": true
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "c-bl",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 30
+                      },
+                      "children": [
+                        {
+                          "id": "c-bj",
+                          "kind": "container",
+                          "type": "call_minigame",
+                          "once": true,
+                          "params": {
+                            "miniGameId": "mg-default-blackjack",
+                            "exitGotos": {}
+                          },
+                          "children": []
+                        },
+                        {
+                          "id": "a-bk",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "The hand of blackjack ends: [CharVar:GameResult]. Luna reacts warmly to the result — a playful little wager between lovers — and folds it into the moment.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "c-bn",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 40
+                      },
+                      "children": [
+                        {
+                          "id": "a-bm",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "Luna presses a soft kiss to the taut curve of [Player]'s belly and whispers how beautiful they look full for her.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85bz436h5",
+              "label": "Range 81-90%",
+              "body": "player",
+              "mode": "while",
+              "from": 81,
+              "to": 90,
+              "steer": "Very full, skin taut. Luna is gentle but firm about limits, ready to stop, lavishing love and reassurance.",
+              "when": ""
+            },
+            {
+              "id": "bt-mxa85bz457ek",
+              "label": "Entering 81-90%",
+              "body": "player",
+              "mode": "at",
+              "at": 80.5,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b4",
+                  "type": "ai_message",
+                  "context": "Luna's brow creases with loving concern; she reminds [Player] they can stop any time, no disappointment.",
+                  "llmEnhance": true
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85bz4qha1",
+              "label": "Range 100+%",
+              "body": "player",
+              "mode": "while",
+              "from": 100,
+              "to": 200,
+              "steer": "Past full. Luna is entirely focused on [Player]'s safety — soothing, holding, easing off.",
+              "when": ""
+            }
+          ],
+          "fromProfile": "prof-luna",
+          "fromRangeSet": "rs-luna"
+        }
+      ],
+      "defaultBeatSetId": "bs-mxa85bz4yahc",
+      "checkpointsMigrated": true
     }
   ],
   "assignedFlows": [],

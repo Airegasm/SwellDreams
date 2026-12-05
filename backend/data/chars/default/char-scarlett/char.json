@@ -1187,10 +1187,423 @@
           "defaultRangeSetId": "rs-scarlett",
           "treeRefs": {
             "introEnabled": false
-          }
+          },
+          "migratedToBeats": true
         }
       ],
-      "defaultCheckpointProfileId": "prof-scarlett"
+      "defaultCheckpointProfileId": "prof-scarlett",
+      "beatSets": [
+        {
+          "id": "bs-mxa85bz6lrdj",
+          "name": "A Measured Punishment",
+          "beats": [
+            {
+              "id": "bt-mxa85bz50p29",
+              "label": "Range 1-10%",
+              "body": "player",
+              "mode": "while",
+              "from": 0,
+              "to": 10,
+              "steer": "The punishment begins. Scarlett is composed and commanding — she seats [Player] on the nozzle, sets the terms, expects stillness.",
+              "when": ""
+            },
+            {
+              "id": "bt-mxa85bz5js79",
+              "label": "Entering 1-10%",
+              "body": "player",
+              "mode": "at",
+              "at": 0,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b52",
+                  "type": "system_message",
+                  "content": "Mistress Scarlett regards you coolly and sets the terms."
+                },
+                {
+                  "id": "t-b53",
+                  "type": "ai_message",
+                  "context": "Scarlett states, quietly, that [Player]'s obedience tonight will determine how the evening goes.",
+                  "llmEnhance": true
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85bz5bbrq",
+              "label": "Range 31-40%",
+              "body": "player",
+              "mode": "while",
+              "from": 31,
+              "to": 40,
+              "steer": "Early swelling. Scarlett watches for defiance, corrects posture and tone, rewards obedience with cold approval.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "c-b5f",
+                      "kind": "container",
+                      "type": "player_choice",
+                      "once": true,
+                      "params": {
+                        "prompt": "Mistress Scarlett: \"Well? Do you yield, or do you make this difficult?\""
+                      },
+                      "children": [
+                        {
+                          "id": "ch-b5a",
+                          "kind": "container",
+                          "type": "choice",
+                          "params": {
+                            "label": "Yield to her"
+                          },
+                          "children": [
+                            {
+                              "id": "a-b57",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Scarlett's expression flickers with cold satisfaction; she rewards [Player]'s obedience with a measured, almost gentle increase.",
+                                "llmEnhance": true
+                              }
+                            },
+                            {
+                              "id": "a-b58",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "obedience",
+                                "operation": "inc",
+                                "value": "15"
+                              }
+                            },
+                            {
+                              "id": "a-b59",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "defiance",
+                                "operation": "dec",
+                                "value": "5"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ch-b5e",
+                          "kind": "container",
+                          "type": "choice",
+                          "params": {
+                            "label": "Defy her"
+                          },
+                          "children": [
+                            {
+                              "id": "a-b5b",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "Scarlett arches a brow at the defiance — 'Noted.' — and her correction is swift, precise, and unhurried.",
+                                "llmEnhance": true
+                              }
+                            },
+                            {
+                              "id": "a-b5c",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "defiance",
+                                "operation": "inc",
+                                "value": "15"
+                              }
+                            },
+                            {
+                              "id": "a-b5d",
+                              "kind": "action",
+                              "type": "flow_var",
+                              "once": true,
+                              "params": {
+                                "variable": "punishments",
+                                "operation": "inc",
+                                "value": "1"
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85bz5wfev",
+              "label": "Entering 31-40%",
+              "body": "player",
+              "mode": "at",
+              "at": 30.5,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b54",
+                  "type": "ai_message",
+                  "context": "Scarlett observes [Player]'s composure and adjusts her expectations aloud, formally.",
+                  "llmEnhance": true
+                }
+              ]
+            },
+            {
+              "id": "bt-mxa85bz524eu",
+              "label": "Range 51-60%",
+              "body": "player",
+              "mode": "while",
+              "from": 51,
+              "to": 60,
+              "steer": "The lesson deepens. She measures resistance, escalating pressure as discipline — never cruel without reason.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "c-b5k",
+                      "kind": "container",
+                      "type": "if",
+                      "once": true,
+                      "params": {},
+                      "children": [
+                        {
+                          "id": "br-b5h",
+                          "kind": "container",
+                          "type": "branch",
+                          "params": {
+                            "match": "all",
+                            "conditions": [
+                              {
+                                "varType": "flow",
+                                "variable": "defiance",
+                                "operator": ">=",
+                                "value": "20"
+                              }
+                            ]
+                          },
+                          "children": [
+                            {
+                              "id": "a-b5g",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "[Player]'s accumulated defiance has not gone unnoticed; Scarlett's discipline sharpens, cold and exacting.",
+                                "llmEnhance": true
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "br-b5j",
+                          "kind": "container",
+                          "type": "branch",
+                          "params": {
+                            "else": true
+                          },
+                          "children": [
+                            {
+                              "id": "a-b5i",
+                              "kind": "action",
+                              "type": "ai_message",
+                              "once": true,
+                              "params": {
+                                "context": "[Player] has been obedient; Scarlett acknowledges it with rare, quiet approval, though she gives no quarter.",
+                                "llmEnhance": true
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "a-b5l",
+                      "kind": "action",
+                      "type": "ai_message",
+                      "once": true,
+                      "params": {
+                        "context": "Scarlett produces a silver coin. 'Mercy, or more. Let fate decide — I so rarely leave things to chance.'",
+                        "llmEnhance": true
+                      }
+                    },
+                    {
+                      "id": "c-b5o",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 60
+                      },
+                      "children": [
+                        {
+                          "id": "c-b5m",
+                          "kind": "container",
+                          "type": "call_minigame",
+                          "once": true,
+                          "params": {
+                            "miniGameId": "mg-default-coin",
+                            "exitGotos": {}
+                          },
+                          "children": []
+                        },
+                        {
+                          "id": "a-b5n",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "The coin falls: [CharVar:GameResult]. Scarlett decides mercy or more based on that result — cold, precise, and without remorse.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85bz5tnuq",
+              "label": "Range 71-80%",
+              "body": "player",
+              "mode": "while",
+              "from": 71,
+              "to": 80,
+              "steer": "Testing limits with precision. Scarlett's control is absolute; she notes every flinch and decides mercy or more.",
+              "when": "",
+              "actions": {
+                "inline": {
+                  "nodes": [
+                    {
+                      "id": "a-b5p",
+                      "kind": "action",
+                      "type": "ai_message",
+                      "once": true,
+                      "params": {
+                        "context": "Scarlett taps out a rhythm on the chair's arm. 'Repeat it back. Prove you can still follow instruction.'",
+                        "llmEnhance": true
+                      }
+                    },
+                    {
+                      "id": "c-b5s",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 50
+                      },
+                      "children": [
+                        {
+                          "id": "c-b5q",
+                          "kind": "container",
+                          "type": "call_minigame",
+                          "once": true,
+                          "params": {
+                            "miniGameId": "mg-default-simon",
+                            "exitGotos": {}
+                          },
+                          "children": []
+                        },
+                        {
+                          "id": "a-b5r",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "The obedience drill concludes: [CharVar:GameResult]. Scarlett responds to whether [Player] followed the pattern — the rarest approval, or a precise consequence.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "c-b5u",
+                      "kind": "container",
+                      "type": "chance",
+                      "once": true,
+                      "params": {
+                        "chance": 30
+                      },
+                      "children": [
+                        {
+                          "id": "a-b5t",
+                          "kind": "action",
+                          "type": "ai_message",
+                          "once": true,
+                          "params": {
+                            "context": "Scarlett circles once, unhurried, letting the silence and the pressure do her work for her.",
+                            "llmEnhance": true
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "bt-mxa85bz6mjot",
+              "label": "Range 91-100%",
+              "body": "player",
+              "mode": "while",
+              "from": 91,
+              "to": 100,
+              "steer": "The breaking point of the lesson. Scarlett is quiet, intense, fully in command — she decides how this ends.",
+              "when": ""
+            },
+            {
+              "id": "bt-mxa85bz6ua85",
+              "label": "Entering 91-100%",
+              "body": "player",
+              "mode": "at",
+              "at": 90.5,
+              "chance": 100,
+              "repeat": false,
+              "steer": "",
+              "steerReplies": 3,
+              "eventId": "",
+              "when": "",
+              "sequence": [
+                {
+                  "id": "t-b55",
+                  "type": "flow_var",
+                  "variable": "punishments",
+                  "operation": "inc",
+                  "value": "1"
+                },
+                {
+                  "id": "t-b56",
+                  "type": "ai_message",
+                  "context": "Scarlett lowers her voice to near silence — the most dangerous she gets — and takes complete control of the finish.",
+                  "llmEnhance": true
+                }
+              ]
+            }
+          ],
+          "fromProfile": "prof-scarlett",
+          "fromRangeSet": "rs-scarlett"
+        }
+      ],
+      "defaultBeatSetId": "bs-mxa85bz6lrdj",
+      "checkpointsMigrated": true
     }
   ],
   "assignedFlows": [],

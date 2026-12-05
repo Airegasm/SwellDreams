@@ -67,7 +67,7 @@ function PrereqEditor({ steps = [], onChange, profiles = [], defaultPumpType = '
                   className="prereq-profile-sel"
                   value={c.loadProfileId || ''}
                   onChange={(e) => updChoice(si, ci, { loadProfileId: e.target.value || undefined })}
-                  title="Load this checkpoint profile when picked"
+                  title="Load this scene profile when picked"
                 >
                   <option value="">— load profile —</option>
                   {profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}

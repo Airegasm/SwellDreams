@@ -54,7 +54,7 @@ export function migrateFlatToProfiles(story) {
 
 // section: 'all' (instructor cards) | 'scene' (Scene tab: profile, pump type, rules, event triggers,
 // session start, intro) | 'ranges' (classic capacity ranges — superseded by Beats & Events).
-function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', cardName = 'card', triggerSets = [], rowProps = {}, section = 'all' }) {
+function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', cardName = 'card', rowProps = {}, section = 'all' }) {
   const showScene = section !== 'ranges';
   const showRanges = section !== 'scene';
   const { api, settings } = useApp();
@@ -254,7 +254,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
     } catch { setOnceResetMsg('failed'); setTimeout(() => setOnceResetMsg(''), 2000); }
   };
 
-  const profRowProps = { ...rowProps, triggerSets, profiles: cpProfiles, eventNames: (selProfile?.treeRefs?.events || []).map(b => b?.name).filter(Boolean) };
+  const profRowProps = { ...rowProps, profiles: cpProfiles, eventNames: (selProfile?.treeRefs?.events || []).map(b => b?.name).filter(Boolean) };
 
   if (!cpProfiles.length) {
     return <p className="section-hint">No checkpoint profiles yet — reopen the card to migrate, or add one.</p>;
@@ -538,7 +538,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
           <textarea className="ci-main-theme" value={selRangeSet?.ranges?.[key]?.mainTheme || ''}
             onChange={(e) => setRangeText(key, 'mainTheme', e.target.value)}
             placeholder="Guidance the AI must follow while the player's capacity is in this range (sent to the LLM every reply)…" rows={2} />
-          <RangeTriggerEditor value={triggersFor(key)} onChange={(v) => setTriggers(key, v)} triggerSets={triggerSets} profiles={cpProfiles} isPumpable={false} isManualPump={isManualPump} firePercentMax={key === '100+' ? 200 : 100} />
+          <RangeTriggerEditor value={triggersFor(key)} onChange={(v) => setTriggers(key, v)} profiles={cpProfiles} isPumpable={false} isManualPump={isManualPump} firePercentMax={key === '100+' ? 200 : 100} />
           {(() => {
             const rRef = selRangeSet?.treeRefs?.ranges?.[`player-${key}`] || {};
             const setRef = (nextRef) => updateRangeSet({ treeRefs: { ranges: { ...(selRangeSet?.treeRefs?.ranges || {}), [`player-${key}`]: nextRef } } });
