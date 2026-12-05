@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
+import { apiFetch } from '../../utils/api';
+import { API_BASE } from '../../config';
 
 // Pump/device behavior controls, migrated out of "Global Character Controls" into the
 // Automatic Pumps → Settings sub-tab. All values persist to settings.globalCharacterControls.
@@ -10,6 +12,12 @@ function PumpSettings() {
   useEffect(() => {
     if (settings?.globalCharacterControls) setCc(settings.globalCharacterControls);
   }, [settings?.globalCharacterControls]);
+
+  // What actually applies right now (the smallest of the stacked limits wins).
+  const [eff, setEff] = useState(null);
+  useEffect(() => {
+    apiFetch(`${API_BASE}/api/pump/effective`).then(setEff).catch(() => setEff(null));
+  }, [cc]);
 
   const update = useCallback((key, value) => {
     setCc(prev => {
@@ -42,6 +50,15 @@ function PumpSettings() {
         </div>
       </div>
 
+      {eff && master && (
+        <div className="character-control-row sub-control" style={{ fontSize: '0.85rem', background: 'rgba(76,175,80,0.08)', border: '1px solid rgba(76,175,80,0.3)', borderRadius: 6, padding: '6px 10px' }}>
+          <span>
+            <strong>In effect now:</strong> each AI [pump on] runs {eff.latch ? 'until [pump off] (latched)' : eff.minOn ? `${eff.minOn}–${eff.maxOn}s (random)` : `${eff.maxOn}s`}
+            {!eff.latch && <> — the limit comes from {eff.maxFrom}.</>}
+            {eff.storyPumpDisabled && <> The pump is currently <em>disabled in the story</em>.</>}
+          </span>
+        </div>
+      )}
       {/* 2. Max On Duration + Max Pulses on one row (only when the master switch is on) */}
       {master && (
         <div className="character-control-row sub-control" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--spacing-lg)' }}>
@@ -51,6 +68,14 @@ function PumpSettings() {
               value={cc.llmDeviceControlMaxSeconds ?? 30}
               onChange={(e) => update('llmDeviceControlMaxSeconds', parseInt(e.target.value) || 30)} />
             <span className="control-inline-hint">sec</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+            title="Optional. When set, each AI [pump on] runs a random length between this and Max On Duration instead of always the max. Blank/0 = always the max.">
+            <label className="control-inline-label">Min On Duration:</label>
+            <input type="number" min="0" max="300" step="1" className="control-number-input"
+              value={cc.llmDeviceControlMinSeconds || ''} placeholder="off"
+              onChange={(e) => update('llmDeviceControlMinSeconds', Math.max(0, parseInt(e.target.value, 10) || 0))} />
+            <span className="control-inline-hint">sec (random between min–max)</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <label className="control-inline-label">Max Pulses:</label>

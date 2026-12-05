@@ -1961,3 +1961,37 @@
   margin-left: 5px;
   vertical-align: middle;
 }
+
+/* Interactions tab (group cards) */
+.ix-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.06); }
+.ix-to { width: 100%; font-weight: 600; font-size: 0.85rem; }
+.ix-row input { flex: 1; min-width: 160px; }
+
+/* Directions tab */
+.dir-row { border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 8px 10px; margin: 6px 0; }
+.dir-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin-bottom: 4px; }
+.dir-where { margin-left: auto; font-size: 0.72rem; opacity: 0.6; }
+.dir-row textarea { width: 100%; }
+
+/* Checkbox + label on one line, left-aligned — immune to the editor's global label/input rules. */
+.inline-check, .character-modal-body .inline-check {
+  display: flex !important; align-items: center; justify-content: flex-start !important; gap: 8px;
+  text-align: left !important; cursor: pointer; font-weight: 600; width: auto !important;
+}
+.inline-check input[type="checkbox"] { width: auto !important; height: auto; margin: 0 !important; flex-shrink: 0; }
+
+/* New panels sit on the light metallic editor body: neutral, theme-agnostic borders. */
+.dir-row { border-color: rgba(127,127,127,0.35); background: rgba(127,127,127,0.06); }
+.ix-row { border-top-color: rgba(127,127,127,0.25); }
+
+/* Phone: one scrollable tab row and a compact version bar, so content starts near the top. */
+@media (max-width: 600px) {
+  .character-modal-tabs { flex-wrap: nowrap !important; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .character-modal-tabs::-webkit-scrollbar { display: none; }
+  .character-modal-tabs > * { flex-shrink: 0; white-space: nowrap; }
+  .character-modal-subbar { padding: 4px 10px !important; gap: 6px !important; }
+  .character-modal-subbar .checkpoint-profile-bar { gap: 4px; flex-wrap: nowrap; }
+  .character-modal-subbar .btn { padding: 3px 7px; font-size: 11px; min-height: 0 !important; }
+  .character-modal-subbar .btn:disabled { display: none; } /* Update/Rename/Delete only matter with a version picked */
+  .character-modal-subbar .section-hint { display: none; }
+}

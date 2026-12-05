@@ -4,7 +4,7 @@ import WhatsNewTab from '../components/help/WhatsNewTab';
 import GettingStartedTab from '../components/help/GettingStartedTab';
 import ConversationsTab from '../components/help/ConversationsTab';
 import SystemTab from '../components/help/SystemTab';
-import FlowTab from '../components/help/FlowTab';
+import StoryToolsTab from '../components/help/StoryToolsTab';
 import ExternalApisTab from '../components/help/ExternalApisTab';
 import './Settings.css';
 import './Help.css';
@@ -15,7 +15,7 @@ const TABS = [
   { id: 'conversations', label: 'Conversations' },
   { id: 'external-apis', label: 'External APIs' },
   { id: 'system', label: 'System' },
-  { id: 'flow', label: 'Flow' }
+  { id: 'story-tools', label: 'Story Tools' }
 ];
 
 function Help() {
@@ -74,8 +74,8 @@ function Help() {
         return <ExternalApisTab />;
       case 'system':
         return <SystemTab />;
-      case 'flow':
-        return <FlowTab />;
+      case 'story-tools':
+        return <StoryToolsTab />;
       default:
         return <WhatsNewTab />;
     }

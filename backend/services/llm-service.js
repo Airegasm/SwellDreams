@@ -411,6 +411,12 @@ function buildTextCompletionRequest(prompt, settings) {
       body.xtc_probability = settings.xtcProbability;
     }
 
+    // Adaptive-P (koboldcpp / llama.cpp / ooba / tabby): target probability + decay. 0 = off.
+    if (settings.adaptiveTarget && settings.adaptiveTarget > 0) {
+      body.adaptive_target = settings.adaptiveTarget;
+      body.adaptive_decay = settings.adaptiveDecay ?? 0.9;
+    }
+
     // Smoothing
     if (settings.smoothingFactor && settings.smoothingFactor > 0) {
       body.smoothing_factor = settings.smoothingFactor;
@@ -453,6 +459,7 @@ function buildTextCompletionRequest(prompt, settings) {
       body.frequency_penalty = 0;
       delete body.dry_multiplier;
       delete body.xtc_probability;
+      delete body.adaptive_target;
       delete body.smoothing_factor;
     }
   }
@@ -487,7 +494,7 @@ function buildChatCompletionRequest(messages, settings) {
       const native = buildTextCompletionRequest('', settings);
       for (const k of ['min_p', 'top_k', 'typical', 'tfs', 'top_a', 'rep_pen', 'rep_pen_range', 'rep_pen_slope', 'nsigma', 'sampler_order',
         'dry_multiplier', 'dry_base', 'dry_allowed_length', 'dry_penalty_last_n', 'dry_sequence_breakers', 'xtc_threshold', 'xtc_probability',
-        'smoothing_factor', 'smoothing_curve', 'dynatemp_range', 'dynatemp_exponent', 'mirostat', 'mirostat_tau', 'mirostat_eta',
+        'adaptive_target', 'adaptive_decay', 'smoothing_factor', 'smoothing_curve', 'dynatemp_range', 'dynatemp_exponent', 'mirostat', 'mirostat_tau', 'mirostat_eta',
         'min_keep', 'temperature_last', 'no_repeat_ngram_size', 'skew', 'rep_pen_decay', 'banned_tokens', 'logit_bias']) {
         if (native[k] !== undefined) body[k] = native[k];
       }
@@ -892,10 +899,37 @@ const OUTPUT_HYGIENE_GUARD = '\n\n=== OUTPUT (MANDATORY) ===\n' +
   'Do NOT output any line that begins with "#" (no markdown headers or scene labels). Device tags like ' +
   '[pump on] are allowed. Begin directly with the requested content.\n=== END OUTPUT ===';
 
+// ---- Prompt log (Prompt Inspector) ----
+// Every generation records exactly what was sent (system prompt as sent, prompt / messages, the
+// samplers in effect). Ring buffer in memory only — the 🔍 on a chat message shows the request that
+// produced it. Never persisted, never sent anywhere.
+const PROMPT_LOG_MAX = 40;
+const promptLog = [];
+let promptLogSeq = 0;
+function recordPrompt(kind, systemPrompt, prompt, messages, s) {
+  try {
+    const pick = (k) => s[k];
+    promptLog.push({
+      id: ++promptLogSeq, ts: Date.now(), kind,
+      systemPrompt: systemPrompt || '', prompt: prompt || '',
+      messages: Array.isArray(messages) ? messages.map(m => ({ role: m.role, content: String(m.content || '') })) : null,
+      settings: {
+        endpoint: pick('endpointStandard'), template: pick('promptTemplate'), model: pick('detectedModelName') || pick('openRouterModel') || pick('hordeModel') || '',
+        maxTokens: pick('maxTokens'), contextTokens: pick('contextTokens'), temperature: pick('temperature'), topP: pick('topP'), topK: pick('topK'),
+        minP: pick('minP'), repetitionPenalty: pick('repetitionPenalty'), dryMultiplier: pick('dryMultiplier'), xtcProbability: pick('xtcProbability'),
+        dynaTempRange: pick('dynaTempRange'), adaptiveTarget: pick('adaptiveTarget'), adaptiveDecay: pick('adaptiveDecay'), streaming: pick('streaming'),
+      },
+    });
+    if (promptLog.length > PROMPT_LOG_MAX) promptLog.splice(0, promptLog.length - PROMPT_LOG_MAX);
+  } catch (e) { /* the log must never break generation */ }
+}
+function getPromptLog() { return promptLog.slice(); }
+
 async function generate(options) {
   const { prompt, messages, settings = {} } = options;
   const systemPrompt = options.systemPrompt ? options.systemPrompt + OUTPUT_HYGIENE_GUARD : options.systemPrompt;
   const mergedSettings = { ...DEFAULT_SETTINGS, ...settings };
+  recordPrompt('generate', systemPrompt, prompt, messages, mergedSettings);
 
   // Check if using OpenRouter
   if (mergedSettings.endpointStandard === 'openrouter') {
@@ -996,6 +1030,7 @@ async function generateStream(options) {
   const { prompt, messages, settings = {}, onToken, onChunk } = options;
   const systemPrompt = options.systemPrompt ? options.systemPrompt + OUTPUT_HYGIENE_GUARD : options.systemPrompt;
   const mergedSettings = { ...DEFAULT_SETTINGS, ...settings };
+  recordPrompt('stream', systemPrompt, prompt, messages, mergedSettings);
 
   // Callers are inconsistent: some pass onToken(token, fullText), others pass
   // onChunk(chunk). Invoke whichever is provided so live tokens are never dropped.
@@ -2030,6 +2065,12 @@ function buildLlamaCppRequest(prompt, settings) {
       body.xtc_threshold = settings.xtcThreshold || 0.1;
     }
 
+    // Adaptive-P (0 = off)
+    if (settings.adaptiveTarget && settings.adaptiveTarget > 0) {
+      body.adaptive_target = settings.adaptiveTarget;
+      body.adaptive_decay = settings.adaptiveDecay ?? 0.9;
+    }
+
     // SillyTavern-parity extras — min_keep is native to llama.cpp; temperature_last matches its default
     // sampler order; skew / no_repeat_ngram_size are sent for servers that accept them (ignored otherwise).
     if (settings.minKeep && settings.minKeep > 0) body.min_keep = settings.minKeep;
@@ -2052,6 +2093,7 @@ function buildLlamaCppRequest(prompt, settings) {
       body.presence_penalty = 0;
       delete body.dry_multiplier;
       delete body.xtc_probability;
+      delete body.adaptive_target;
     }
   }
 
@@ -2285,6 +2327,7 @@ async function generateLlamaCpp(options) {
 
 module.exports = {
   DEFAULT_SETTINGS,
+  getPromptLog,
   detectApiType,
   generate,
   generateStream,

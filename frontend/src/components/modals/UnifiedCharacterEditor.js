@@ -1,8 +1,12 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { EMOTIONS } from '../../constants/stateValues';
 import { useApp } from '../../context/AppContext';
 import { API_BASE } from '../../config';
 import { apiFetch } from '../../utils/api';
 import CheckpointProfiles from '../common/CheckpointProfiles';
+import StoryBeatsEvents from '../common/StoryBeatsEvents';
+import { convertStoryCheckpointsToBeats } from '../../utils/checkpointConverter';
+import { PUMP_DEVICE_OPTIONS, OutfitDatalist } from '../common/TriggerRow';
 import CardLoreSection from '../common/CardLoreSection';
 import CollapsibleSection from '../common/CollapsibleSection';
 import LoreEntryEditor from '../common/LoreEntryEditor';
@@ -362,15 +366,6 @@ function UnifiedCharacterEditor({ isOpen, onClose, onSave, character, defaultAut
     ...(activeStory?.memberAttributes || {}),
     [mid]: { ...memberAttrs(mid), ...patch },
   });
-
-  // ---- Per-member checkpoint store (group mode "Primary" picker) ----
-  // The Base character's checkpoints live on the active story (backward compatible). Non-base
-  // members keep their own story-shaped checkpointStore (checkpointProfiles / defaultCheckpointProfileId
-  // / checkpoints / checkpointTriggers / treeRefs / checkpointsEnabled). character.primaryCheckpointMemberId
-  // names which member's checkpoints the backend reads (default = Base).
-  const updateMemberCheckpoint = (i, field, value) => setMembers(members.map((m, idx) => (
-    idx === i ? { ...m, checkpointStore: { ...(m.checkpointStore || {}), [field]: value } } : m
-  )));
 
   // ---- Story selector + add/rename/delete ("versions of versions" of a character) ----
   // Ported from CharacterEditorModal. activeStoryId is the single source of truth here.
@@ -1048,9 +1043,11 @@ Write only the scenario description itself, no explanations.`;
     const existingIds = buttons.map(b => b.buttonId).filter(id => typeof id === 'number');
     return existingIds.length === 0 ? 1 : Math.max(...existingIds) + 1;
   };
-  const handleAddButton = () => { setEditingButtonId(null); setButtonForm({ name: '', buttonId: getNextButtonId(), actions: [], enabled: true }); setShowButtonForm(true); };
+  const [showButtonAdvanced, setShowButtonAdvanced] = useState(false);
+  // New buttons start with one "Steps" script — the same step editor used everywhere else.
+  const handleAddButton = () => { setEditingButtonId(null); setButtonForm({ name: '', buttonId: getNextButtonId(), actions: [{ type: 'run_tree', config: {} }], enabled: true }); setShowButtonForm(true); setShowButtonAdvanced(false); };
   const handleToggleButton = (buttonId, enabled) => setFormData(prev => ({ ...prev, buttons: (prev.buttons || []).map(b => (b.buttonId === buttonId ? { ...b, enabled } : b)) }));
-  const handleEditButton = (button) => { setEditingButtonId(button.buttonId); setButtonForm(JSON.parse(JSON.stringify(button))); setShowButtonForm(true); };
+  const handleEditButton = (button) => { setEditingButtonId(button.buttonId); setButtonForm(JSON.parse(JSON.stringify(button))); setShowButtonForm(true); setShowButtonAdvanced(false); };
   const handleDeleteButton = (buttonId) => { if (window.confirm('Delete this button?')) setFormData(prev => ({ ...prev, buttons: (prev.buttons || []).filter(b => b.buttonId !== buttonId) })); };
   const handleSaveButton = () => {
     if (!buttonForm.name.trim()) { alert('Button name is required'); return; }
@@ -1211,18 +1208,28 @@ Write only the scenario description itself, no explanations.`;
   // In group Individual-Responses mode, attributes are set PER MEMBER (in the Members tab), so the
   // shared Attributes tab is hidden.
   const individualGroupMode = isGroup && (formData?.multiChar?.responseMode === 'individual');
+  // Classic checkpoint ranges tab only while the story still HAS unconverted range content.
+  const hasClassicRanges = useMemo(() => !!activeStory && !activeStory.checkpointsMigrated && !!convertStoryCheckpointsToBeats(activeStory),
+    [activeStory?.checkpointProfiles, activeStory?.checkpointsMigrated, activeStory?.characterCheckpoints]);
   const tabs = useMemo(() => ([
     { id: 'main', label: 'Main' },
     ...(isInstructorMode ? [] : [{ id: 'members', label: isGroup ? 'Members' : 'Member' }]),
-    ...(individualGroupMode ? [] : [{ id: 'attributes', label: 'Attributes' }]),
+    ...((isGroup && !isInstructorMode) ? [{ id: 'interactions', label: 'Interactions' }] : []),
+    ...(individualGroupMode ? [] : [{ id: 'attributes', label: 'Nature & Desires' }]),
     ...((!isInstructorMode && pumpUiActive && !isGroup) ? [{ id: 'charPortraits', label: 'Staged Portraits' }] : []),
-    { id: 'checkpoints', label: 'Checkpoints' },
+    ...(isInstructorMode ? [] : [{ id: 'directions', label: 'Directions' }]),
+    ...(isInstructorMode ? [] : [{ id: 'scene', label: 'Scene' }]),
+    { id: 'beats', label: 'Beats & Events' },
+    // Checkpoints: instructors keep the full system; other cards see only the classic capacity
+    // ranges, and not at all once the story has been converted to beats.
+    ...(isInstructorMode ? [{ id: 'checkpoints', label: 'Checkpoints' }]
+      : (hasClassicRanges ? [{ id: 'checkpoints', label: 'Checkpoints (classic)' }] : [])),
     { id: 'library', label: 'Library' },
     ...(isInstructorMode ? [{ id: 'instructor', label: 'Instructor Settings' }] : []),
     { id: 'events', label: 'Custom Buttons' },
     { id: 'minigames', label: 'MiniGames' },
     { id: 'media', label: 'Media' },
-  ]), [isInstructorMode, isGroup, pumpUiActive, individualGroupMode]);
+  ]), [isInstructorMode, isGroup, pumpUiActive, individualGroupMode, hasClassicRanges]);
 
   // If the active tab disappears (e.g. Attributes/Staged Portraits hidden after switching to group /
   // individual mode), fall back to Main so the body isn't left blank.
@@ -1470,6 +1477,14 @@ Write only the scenario description itself, no explanations.`;
                     placeholder="Detailed personality traits..." />
                 </div>
               )}
+              {!isGroup && (
+                <div className="form-group">
+                  <label>Obsessions <span className="section-hint">(optional)</span></label>
+                  <textarea rows={3} value={formData.obsessions || ''} onChange={(e) => set({ obsessions: e.target.value })}
+                    placeholder={'e.g.\nmeasuring belly size with a tape\ncalling people "balloon"\nthe sound the pump makes'} />
+                  <p className="section-hint">One per line — things they keep coming back to (a word they love, a fetish, a habit, a topic). Mentioned now and then, never derailing the scene.</p>
+                </div>
+              )}
 
               {/* ---- Story selector (versions of versions): add / rename / delete ----
                   Rendered in BOTH single and group mode. In group mode the story IS the group's
@@ -1548,6 +1563,18 @@ Write only the scenario description itself, no explanations.`;
                     </p>
                     <textarea value={getActiveWelcomeMessage()?.text || ''} onChange={(e) => handleUpdateWelcomeMessageText(e.target.value)}
                       placeholder='The first message — e.g. *she smiles* "Hello there."' rows={9} />
+                    {(activeStory?.beatSets || []).length > 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, fontSize: '0.8rem' }}>
+                        <span className="section-hint">When this welcome opens the session, use beat set:</span>
+                        <select value={getActiveWelcomeMessage()?.beatSetId || ''} onChange={(e) => {
+                          const list = activeStory?.welcomeMessages || []; const id = activeStory?.activeWelcomeMessageId || list[0]?.id;
+                          updateStoryField('welcomeMessages', list.map(wm => (wm.id === id ? { ...wm, beatSetId: e.target.value } : wm)));
+                        }}>
+                          <option value="">— story default —</option>
+                          {(activeStory?.beatSets || []).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                        </select>
+                      </div>
+                    )}
                   </div>
 
                   {/* Scenario */}
@@ -1781,17 +1808,10 @@ Write only the scenario description itself, no explanations.`;
                   {/* Card-level single-character inflation dispositions — hidden for groups (members
                       carry their own per-member dispositions in the Members tab). */}
                   {!isGroup && (<>
-                  <div className="form-group" style={{ marginTop: '1rem' }}>
-                    <label>Character's Knowledge of Inflation</label>
-                    <select value={formData.charInflateKnowledge || 'unaware'} onChange={(e) => set({ charInflateKnowledge: e.target.value })}>
-                      <option value="unaware">Unaware — doesn't know what's happening</option>
-                      <option value="confused">Confused — notices something but doesn't understand</option>
-                      <option value="partial">Partial — understands the basics but not the full picture</option>
-                      <option value="informed">Informed — knows exactly what inflation is and what's happening</option>
-                      <option value="expert">Expert — deeply knowledgeable, may have experience</option>
-                    </select>
-                  </div>
-
+                  {(formData.charInflateKnowledge || 'unaware') === 'unaware' && (
+                    <p className="section-hint" style={{ marginTop: '1rem' }}>Knowledge of Inflation is <strong>Unaware</strong> (Nature &amp; Desires tab), so desires about being inflated/popped are hidden — they can't want what they don't know exists.</p>
+                  )}
+                  {(formData.charInflateKnowledge || 'unaware') !== 'unaware' && (<>
                   <div className="form-group" style={{ marginTop: '0.5rem' }}>
                     <label>Character's Desire to be Inflated</label>
                     <select value={formData.charInflateDesire || 'neutral'} onChange={(e) => set({ charInflateDesire: e.target.value })}>
@@ -1821,6 +1841,22 @@ Write only the scenario description itself, no explanations.`;
                   </div>
                   </>)}
 
+                  <div className="form-group" style={{ marginTop: '0.5rem' }}>
+                    <label>Pain Tolerance</label>
+                    <select value={formData.painTolerance || 'normal'} onChange={(e) => set({ painTolerance: e.target.value })}>
+                      <option value="very_low">Very low — hurts early</option><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="very_high">Very high — barely feels it</option>
+                    </select>
+                    <div className="form-hint">How fast pain climbs with capacity ([CharPain] / the pain in their belly state).</div>
+                  </div>
+
+                  <div className="form-group" style={{ marginTop: '0.5rem' }}>
+                    <label>Volume at 100% (cc)</label>
+                    <input type="number" min="0" step="100" value={formData.volumeAt100 || ''} placeholder="e.g. 8500"
+                      onChange={(e) => set({ volumeAt100: Math.max(0, parseInt(e.target.value, 10) || 0) })} />
+                    <div className="form-hint">Mock volume: [CharVolume] = capacity × this. Only mentioned to the model when a readable gauge is in the scene. Blank = off.</div>
+                  </div>
+                  </>)}
+
                   <details style={{ marginTop: '1rem', padding: '10px', background: 'var(--bg-input, rgba(0,0,0,0.2))', borderRadius: 'var(--border-radius)', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
                     <summary style={{ cursor: 'pointer', color: 'var(--text-primary)', fontWeight: 600 }}>System Variables</summary>
                     <div style={{ marginTop: '6px', lineHeight: 1.6 }}>
@@ -1835,8 +1871,14 @@ Write only the scenario description itself, no explanations.`;
                       <code>[CharCapacity]</code> / <code>{'{{charCapacity}}'}</code> — Base character inflation %<br/>
                       <code>[CharCapacity:Name]</code> — A group member's inflation % (name or id; nests: <code>[CharCapacity:[SelectedChar]]</code>)<br/>
                       <code>[Pain]</code> / <code>[Feeling]</code> — Pain as a label (None → Excruciating)<br/>
-                      <code>[Emotion]</code> — Player's current emotion<br/>
-                      <code>[PlayerIsInflating]</code> — true/false while the latched pump is on<br/>
+                      <code>[PainLevel]</code> — Player pain as a number 0-10 (scaled by the persona's Pain Tolerance)<br/>
+                      <code>[CharPain]</code> / <code>[CharPain:Name]</code>, <code>[CharPainLevel:Name]</code> — A character's pain label / 0-10 (their Pain Tolerance)<br/>
+                      <code>[Emotion]</code> — Player's current emotion · <code>[CharEmotion]</code> / <code>[CharEmotion:Name]</code> — a character's<br/>
+                      <code>[Outfit]</code>, <code>[Restraint]</code> — Player's scene state · <code>[CharOutfit:Name]</code>, <code>[CharRestraint:Name]</code> — a character's (empty restraint = free)<br/>
+                      <code>[Volume]</code> / <code>[MaxVolume]</code> — Player's mock cc (capacity × Volume at 100%) · <code>[CharVolume:Name]</code> / <code>[CharMaxVolume:Name]</code><br/>
+                      <code>[PlayerIsInflating]</code> — true/false while the latched pump is on · <code>[PumpOn]</code> — any player pump running · <code>[CharPumpOn:Name]</code><br/>
+                      <code>[GaugeVisible]</code> — true when a readable gauge is in the scene<br/>
+                      <code>[Nozzle]</code> / <code>[CharNozzle:Name]</code> — "inserted" / "not inserted" / blank · <code>[PumpDevice]</code>, <code>[PumpOperator]</code> (+ <code>Char…:Name</code>) · <code>[DeviceInUse]</code> / <code>[CharDeviceInUse]</code> — story device currently in use<br/>
                       <strong>Inputs &amp; variables</strong><br/>
                       <code>[PlayerInput:1]</code>, <code>[PlayerInput:2]</code>… — Row values from a tree's Player Input popup<br/>
                       <code>[CharVar:name]</code> — Custom variable (Set CharVar action; supports math and nesting)<br/>
@@ -1846,7 +1888,11 @@ Write only the scenario description itself, no explanations.`;
                       <strong>Games &amp; choices</strong><br/>
                       <code>[Choice]</code> — Most recent Player Choice label<br/>
                       <code>[Roll]</code> / <code>[Segment]</code> / <code>[Segments]</code> / <code>[Slots]</code> — MiniGame results (dice, wheel, slots)<br/>
-                      <code>[ChallengeResult]</code> / <code>[ChallengeType]</code> / <code>[ChallengeOutcome]</code> — Last challenge outcome
+                      <code>[ChallengeResult]</code> / <code>[ChallengeType]</code> / <code>[ChallengeOutcome]</code> — Last challenge outcome<br/>
+                      <strong>Conditional text</strong><br/>
+                      <code>[If CharCapacity &gt;= 70]</code>…<code>[ElseIf CharCapacity &gt;= 30]</code>…<code>[Else]</code>…<code>[EndIf]</code> (or <code>[Fi]</code>) — only the matching branch is kept.
+                      Conditions use macro names without brackets, numbers or "quoted text"; <code>= != &gt; &gt;= &lt; &lt;=</code>, <code>and</code> / <code>or</code> / <code>not</code>;
+                      a bare name tests true/set (<code>[If CharRestraint:Mia]</code>). Pain compares as 0-10 or a label (<code>Pain = "severe"</code>). Nesting works.
                     </div>
                   </details>
                 </div>
@@ -1869,10 +1915,98 @@ Write only the scenario description itself, no explanations.`;
             <p className="section-hint">Auto-switch to this skin when a session starts with this story.</p>
           </div>
           <div className="form-group">
-            <label>Starting Capacity — {activeStory?.startingCapacity || 0}%</label>
+            <label>Player Starting Capacity — {activeStory?.startingCapacity || 0}%</label>
             <input type="range" min="0" max="100" step="5" value={activeStory?.startingCapacity || 0}
               onChange={(e) => updateStoryField('startingCapacity', parseInt(e.target.value, 10))} />
           </div>
+          {/* Per-character Starting Capacity — one slider per inflation target in this story (default 0).
+              'base' = the card itself / group member 0 (rides characterCapacity); others keyed by member id. */}
+          {(isGroup
+            ? members.filter(m => m?.isPumpable && m?.name).map(m => ({ key: m.id === members[0]?.id ? 'base' : m.id, name: m.name }))
+            : (formData.isPumpable ? [{ key: 'base', name: formData.name || 'Character' }] : [])
+          ).map(t => {
+            const v = activeStory?.charStartingCapacities?.[t.key] || 0;
+            return (
+              <div className="form-group" key={`scap-${t.key}`}>
+                <label>{t.name} Starting Capacity — {v}%</label>
+                <input type="range" min="0" max="100" step="5" value={v}
+                  onChange={(e) => updateStoryField('charStartingCapacities', { ...(activeStory?.charStartingCapacities || {}), [t.key]: parseInt(e.target.value, 10) })} />
+              </div>
+            );
+          })}
+          {/* Readable gauge in the scene — OFF (default): characters describe fullness in words and never
+              quote a capacity %; ON: a dial / markings are visible, so numbers are fair game. The
+              "Readable Gauge in Scene" trigger action flips it mid-session. */}
+          <div className="form-group">
+            <label className="inline-check">
+              <input type="checkbox" checked={!!activeStory?.gaugeVisible} onChange={(e) => updateStoryField('gaugeVisible', e.target.checked)} />
+              Readable gauge in the scene
+            </label>
+            <p className="section-hint">Off: characters never say a capacity % or volume — they describe how the belly looks and feels. Turn on when a dial, readout or marked bag is visible to them (or flip it mid-scene with the "Readable Gauge in Scene" trigger).</p>
+          </div>
+
+          {/* Auto-tracker: a short background AI check after each character reply keeps scene state
+              (outfit/nude, restraint, nozzle, emotion, story devices) in step with what the story says. */}
+          <div className="form-group">
+            <label className="inline-check">
+              <input type="checkbox" checked={!!activeStory?.autoTrack} onChange={(e) => updateStoryField('autoTrack', e.target.checked)} />
+              Auto-track scene state from the story
+            </label>
+            <p className="section-hint">After each character reply, a quick background check updates outfits (incl. nude), restraints, nozzle in/out, emotions and story devices when the reply clearly changes them — with a 📝 note in chat. Costs one short extra AI call per reply; replies themselves aren't slowed or changed. You can always override in ⚙ → Scene &amp; pump setup.</p>
+          </div>
+
+          {/* Starting scene state — emotion / outfit / restraint per character (+ player outfit/restraint).
+              Sent to the model every reply as a short SCENE STATE block (only fields that are set), and
+              changed mid-session by the "Set Scene State" trigger. */}
+          {(() => {
+            const sss = activeStory?.startingSceneState || {};
+            const setSS = (key, field, v) => updateStoryField('startingSceneState', { ...sss, [key]: { ...(sss[key] || {}), [field]: v } });
+            const rowsSS = isGroup
+              ? members.filter(m => m?.name).map(m => ({ key: m.id === members[0]?.id ? 'base' : m.id, name: m.name }))
+              : [{ key: 'base', name: formData.name || 'Character' }];
+            const inputStyle = { flex: 1, minWidth: 0 };
+            return (
+              <details className="form-group">
+                <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Starting Scene State <span className="section-hint">(emotion · outfit · restraint · pump — all changeable live in chat ⚙ / triggers)</span></summary>
+                <p className="section-hint">Leave blank for nothing. Restraint describes how ("wrists cuffed behind her back"); blank = free.</p>
+                <OutfitDatalist />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <strong style={{ width: 90, flexShrink: 0 }}>Player</strong>
+                    <input type="text" placeholder="Outfit (or nude)" list="outfit-presets" value={sss.player?.outfit || ''} onChange={(e) => setSS('player', 'outfit', e.target.value)} style={inputStyle} />
+                    <input type="text" placeholder="Restraint" value={sss.player?.restraint || ''} onChange={(e) => setSS('player', 'restraint', e.target.value)} style={inputStyle} />
+                    <select value={sss.player?.pumpDevice || ''} onChange={(e) => setSS('player', 'pumpDevice', e.target.value)} style={{ width: 150, flexShrink: 0 }} title="Pump device at the start">
+                      <option value="">Pump: default</option>
+                      {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                    <input type="text" placeholder="Pump operated by" value={sss.player?.pumpOperator || ''} onChange={(e) => setSS('player', 'pumpOperator', e.target.value)} style={inputStyle} title="A name, 'self', or blank = automatic" />
+                    <select value={sss.player?.nozzle || ''} onChange={(e) => setSS('player', 'nozzle', e.target.value)} style={{ width: 140, flexShrink: 0 }} title="Is the pump nozzle inserted at the start?">
+                      <option value="">Nozzle: unspecified</option><option value="in">Nozzle inserted</option><option value="out">Nozzle not inserted</option>
+                    </select>
+                  </div>
+                  {rowsSS.map(r => (
+                    <div key={`ss-${r.key}`} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <strong style={{ width: 90, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.name}>{r.name}</strong>
+                      <select value={sss[r.key]?.emotion || 'neutral'} onChange={(e) => setSS(r.key, 'emotion', e.target.value)} style={{ width: 120, flexShrink: 0 }}>
+                        {EMOTIONS.map(em => <option key={em.key} value={em.key}>{em.label}</option>)}
+                      </select>
+                      <input type="text" placeholder="Outfit (or nude)" list="outfit-presets" value={sss[r.key]?.outfit || ''} onChange={(e) => setSS(r.key, 'outfit', e.target.value)} style={inputStyle} />
+                      <input type="text" placeholder="Restraint" value={sss[r.key]?.restraint || ''} onChange={(e) => setSS(r.key, 'restraint', e.target.value)} style={inputStyle} />
+                      <select value={sss[r.key]?.pumpDevice || ''} onChange={(e) => setSS(r.key, 'pumpDevice', e.target.value)} style={{ width: 150, flexShrink: 0 }} title="Pump device at the start (if they get pumped)">
+                        <option value="">Pump: default</option>
+                        {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                      </select>
+                      <input type="text" placeholder="Pump operated by" value={sss[r.key]?.pumpOperator || ''} onChange={(e) => setSS(r.key, 'pumpOperator', e.target.value)} style={inputStyle} title="A name, 'self', or blank = automatic" />
+                      <select value={sss[r.key]?.nozzle || ''} onChange={(e) => setSS(r.key, 'nozzle', e.target.value)} style={{ width: 140, flexShrink: 0 }} title="Is the pump nozzle inserted at the start?">
+                        <option value="">Nozzle: unspecified</option><option value="in">Nozzle inserted</option><option value="out">Nozzle not inserted</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            );
+          })()}
+
           <div className="form-group">
             <label>Auto-Capacity Speed — {(activeStory?.startingCapacityModifier || 1.0).toFixed(2)}x</label>
             <input type="range" min="0.25" max="2" step="0.25" value={activeStory?.startingCapacityModifier || 1.0}
@@ -1906,6 +2040,41 @@ Write only the scenario description itself, no explanations.`;
             <p className="section-hint">Snapshot this card's identity (name + avatar + description) into a new, independent Persona. One-way — no live link.</p>
           </div>
         </div>
+
+        {/* ---- Interactions tab (groups): how each member relates to / addresses / treats each other
+             member and the player. Card-level (formData.interactions[fromKey][toKey]); 'base' = the
+             base member, 'player' = the active persona. Sent in the group cast list every reply. ---- */}
+        {isGroup && !isInstructorMode && (
+          <div className="modal-body character-modal-body" style={{ display: activeTab === 'interactions' ? 'block' : 'none' }}>
+            <p className="section-hint">How each character relates to, addresses and treats the others and the player. Leave anything blank to let the story decide. Sent to the AI with every group reply.</p>
+            {(() => {
+              const keyOf = (m, i) => (i === 0 ? 'base' : m.id);
+              const people = members.map((m, i) => ({ key: keyOf(m, i), name: i === 0 ? (formData.name || m.name) : m.name })).filter(p => p.name);
+              const ix = formData.interactions || {};
+              const setIx = (from, to, field, v) => setFormData(prev => {
+                const all = { ...(prev.interactions || {}) };
+                all[from] = { ...(all[from] || {}), [to]: { ...((all[from] || {})[to] || {}), [field]: v } };
+                return { ...prev, interactions: all };
+              });
+              return people.map(from => (
+                <CollapsibleSection key={from.key} title={`${from.name} →`} subtitle="toward the others and the player"
+                  badge={Object.values(ix[from.key] || {}).filter(v => v && (v.relation || v.callsThem || v.treats)).length || ''}>
+                  {[...people.filter(p => p.key !== from.key), { key: 'player', name: 'Player ([Player])' }].map(to => {
+                    const v = (ix[from.key] || {})[to.key] || {};
+                    return (
+                      <div key={to.key} className="ix-row">
+                        <div className="ix-to">→ {to.name}</div>
+                        <input type="text" value={v.relation || ''} onChange={(e) => setIx(from.key, to.key, 'relation', e.target.value)} placeholder="Relationship (e.g. older sister, rival, ex)" />
+                        <input type="text" value={v.callsThem || ''} onChange={(e) => setIx(from.key, to.key, 'callsThem', e.target.value)} placeholder='Calls them (e.g. "piglet", "Miss Hart")' />
+                        <input type="text" value={v.treats || ''} onChange={(e) => setIx(from.key, to.key, 'treats', e.target.value)} placeholder="How they treat them (e.g. bossy, protective, flirty)" />
+                      </div>
+                    );
+                  })}
+                </CollapsibleSection>
+              ));
+            })()}
+          </div>
+        )}
 
         {/* ---- Members tab (standard → group; hidden in instructor mode) ---- */}
         {!isInstructorMode && (
@@ -1997,6 +2166,13 @@ Write only the scenario description itself, no explanations.`;
                     onChange={(e) => selectedMemberIndex === 0 ? set({ personality: e.target.value }) : updateMember(selectedMemberIndex, { personality: e.target.value })}
                     placeholder={`Personality traits for ${member.name || 'this character'}…`} />
                 </div>
+                <div className="form-group">
+                  <label>Obsessions <span className="section-hint">(optional)</span></label>
+                  <textarea rows={3} value={(selectedMemberIndex === 0 ? formData.obsessions : member.obsessions) || ''}
+                    onChange={(e) => selectedMemberIndex === 0 ? set({ obsessions: e.target.value }) : updateMember(selectedMemberIndex, { obsessions: e.target.value })}
+                    placeholder={`Things ${member.name || 'this character'} keeps gravitating to, one per line`} />
+                  <p className="section-hint">One per line — things they keep coming back to (a word they love, a fetish, a habit, a topic). Mentioned now and then, never derailing the scene.</p>
+                </div>
 
                 <div className="form-group">
                   <label>Response Generation Context <span className="section-hint">(steers this {selectedMemberIndex === 0 ? "character's" : "member's"} guided responses / swipes)</span></label>
@@ -2071,9 +2247,9 @@ Write only the scenario description itself, no explanations.`;
                   <details className="form-group" style={{ marginTop: 8 }}>
                     <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Attributes <span className="section-hint">(this member — used in Individual Responses; overrides the shared card set)</span></summary>
                     <div style={{ marginTop: 8 }}>
-                      <p className="section-hint">Each has a per-message activation chance for {member.name || 'this member'}. Leave all at 0 to fall back to the card's shared attributes.</p>
+                      <p className="section-hint">Trait strength for {member.name || 'this member'} — always on, plus an occasional extra push. Leave all at 0 to use the card's shared attributes.</p>
                       {[
-                        { key: 'dominant', label: 'Dominant' }, { key: 'sadistic', label: 'Sadistic' },
+                        { key: 'dominant', label: 'Dominant' }, { key: 'submissive', label: 'Submissive' }, { key: 'sadistic', label: 'Sadistic' },
                         { key: 'psychopathic', label: 'Psychopathic' }, { key: 'sensual', label: 'Sensual' }, { key: 'sexual', label: 'Sexual' },
                       ].map(({ key, label }) => (
                         <div className="form-group" key={key}>
@@ -2082,6 +2258,44 @@ Write only the scenario description itself, no explanations.`;
                             onChange={(e) => setMemberAttr(member.id, { [key]: parseInt(e.target.value) })} style={{ width: '100%' }} />
                         </div>
                       ))}
+                      {/* Own-inflation dispositions — only for members who are inflation targets. */}
+                      <div className="form-group">
+                        <label>Knowledge of Inflation</label>
+                        <select value={memberAttrs(member.id).charInflateKnowledge ?? 'unaware'}
+                          onChange={(e) => setMemberAttr(member.id, { charInflateKnowledge: e.target.value })}>
+                          <option value="unaware">Unaware</option><option value="confused">Confused</option><option value="partial">Partial</option><option value="informed">Informed</option><option value="expert">Expert</option>
+                        </select>
+                      </div>
+                      {member.isPumpable && (<>
+                        <div className="form-group">
+                          <label>Pain Tolerance</label>
+                          <select value={member.painTolerance || 'normal'} onChange={(e) => updateMember(selectedMemberIndex, { painTolerance: e.target.value })}>
+                            <option value="very_low">Very low — hurts early</option><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="very_high">Very high — barely feels it</option>
+                          </select>
+                        </div>
+                        <div className="form-group">
+                          <label>Volume at 100% (cc)</label>
+                          <input type="number" min="0" step="100" value={member.volumeAt100 || ''} placeholder="e.g. 8500"
+                            onChange={(e) => updateMember(selectedMemberIndex, { volumeAt100: Math.max(0, parseInt(e.target.value, 10) || 0) })} />
+                        </div>
+                        {(memberAttrs(member.id).charInflateKnowledge ?? 'unaware') !== 'unaware' && (<>
+                        <div className="form-group">
+                          <label>Desire to be Inflated</label>
+                          <select value={memberAttrs(member.id).charInflateDesire ?? 'neutral'}
+                            onChange={(e) => setMemberAttr(member.id, { charInflateDesire: e.target.value })}>
+                            <option value="terrified">Terrified</option><option value="reluctant">Reluctant</option><option value="nervous">Nervous</option><option value="neutral">Neutral</option><option value="curious">Curious</option><option value="eager">Eager</option><option value="obsessed">Obsessed</option>
+                          </select>
+                        </div>
+                        <div className="form-group">
+                          <label>Desire to be Popped</label>
+                          <select value={memberAttrs(member.id).charPopDesire ?? 'terrified'}
+                            onChange={(e) => setMemberAttr(member.id, { charPopDesire: e.target.value })}>
+                            <option value="terrified">Terrified</option><option value="dreading">Dreading</option><option value="anxious">Anxious</option><option value="resigned">Resigned</option><option value="indifferent">Indifferent</option><option value="curious">Curious</option><option value="willing">Willing</option><option value="eager">Eager</option>
+                          </select>
+                        </div>
+                        </>)}
+                      </>)}
+                      {(memberAttrs(member.id).charInflateKnowledge ?? 'unaware') !== 'unaware' && (<>
                       <div className="form-group">
                         <label>Desire to Inflate Others</label>
                         <select value={memberAttrs(member.id).desireToInflateOthers ?? 'none'}
@@ -2096,6 +2310,7 @@ Write only the scenario description itself, no explanations.`;
                           <option value="none">None</option><option value="avoidant">Avoidant</option><option value="careless">Careless</option><option value="curious">Curious</option><option value="willing">Willing</option><option value="eager">Eager</option><option value="sadistic">Sadistic</option>
                         </select>
                       </div>
+                      </>)}
                     </div>
                   </details>
                 )}
@@ -2106,40 +2321,114 @@ Write only the scenario description itself, no explanations.`;
           </div>
         )}
 
+        {/* ---- Directions: every source of text that steers this card's writing, in one place ---- */}
+        {!isInstructorMode && (() => {
+          const defProf = (activeStory?.checkpointProfiles || []).find(p => p.id === activeStory?.defaultCheckpointProfileId) || (activeStory?.checkpointProfiles || [])[0];
+          const setDefRules = (v) => updateStoryField('checkpointProfiles', (activeStory?.checkpointProfiles || []).map(p => (p.id === defProf?.id ? { ...p, rules: v } : p)));
+          const beatsAll = (activeStory?.beatSets || []).flatMap(b => b.beats || []);
+          const steerBeats = beatsAll.filter(b => String(b.steer || '').trim()).length;
+          const evSteers = (activeStory?.events || []).filter(e => e.steer?.text || (e.direction?.pick && e.direction.pick !== 'off')).length;
+          const libCount = (formData.constantReminders || formData.globalReminders || []).length;
+          const memberVoices = members.slice(1).filter(m => m.hardInstruct || m.responseContext).length;
+          const Row = ({ title, when, where, children }) => (
+            <div className="dir-row">
+              <div className="dir-head"><strong>{title}</strong><span className="section-hint"> · {when}</span>{where && <span className="dir-where">{where}</span>}</div>
+              {children}
+            </div>
+          );
+          return (
+            <div className="modal-body character-modal-body" style={{ display: activeTab === 'directions' ? 'block' : 'none' }}>
+              <p className="section-hint" style={{ marginTop: 0 }}>Everything that steers how this card writes, in order from always-on to situational. Edit the main ones here; the rest link to where they live. 🔍 on a chat message shows exactly what was sent.</p>
+              <Row title="Player's limits" when="every reply (the persona's soft / hard limits)" where="persona">
+                <label className="inline-check">
+                  <input type="checkbox" checked={!!formData.ignorePlayerLimits} onChange={(e) => set({ ignorePlayerLimits: e.target.checked })} />
+                  This character ignores the player's limits
+                </label>
+                <p className="section-hint" style={{ margin: '4px 0 0' }}>On: the player's soft/hard limits are left out of this card's prompts (their likes, body and names still apply).</p>
+              </Row>
+              <Row title="Hard Instruct" when="every reply, last thing the AI reads" where="also on Main">
+                <textarea rows={2} value={formData.hardInstruct || ''} onChange={(e) => set({ hardInstruct: e.target.value })} placeholder='How this character speaks — e.g. "Speak like a bored nurse: short, dry, a little mean."' />
+              </Row>
+              <Row title="Author's Note" when={`every reply, a few messages from the end`} where="also on Main">
+                <textarea rows={3} value={formData.authorsNote || ''} onChange={(e) => set({ authorsNote: e.target.value })} />
+              </Row>
+              {!isGroup && (
+                <Row title="Response Context" when="guided replies / swipes" where="also on Main">
+                  <textarea rows={2} value={formData.responseContext || ''} onChange={(e) => set({ responseContext: e.target.value })} />
+                </Row>
+              )}
+              {defProf && (
+                <Row title="Scene rules" when="every reply while this scene profile is active" where="Scene tab">
+                  <textarea rows={2} value={defProf.rules || ''} onChange={(e) => setDefRules(e.target.value)} placeholder="Always-on rules for this story (e.g. no one leaves the room)" />
+                </Row>
+              )}
+              <Row title="Nature & obsessions" when="every reply (traits strength), obsessions now and then" where="Attributes / Main tabs">
+                <span className="section-hint">{Object.values(activeStory?.attributes || {}).some(v => Number(v) > 0) ? 'Trait sliders set.' : 'No trait sliders set.'} {String(formData.obsessions || '').trim() ? 'Obsessions set.' : 'No obsessions.'}</span>
+              </Row>
+              {isGroup && (
+                <Row title="Members' voices & interactions" when="every group reply" where="Members / Interactions tabs">
+                  <span className="section-hint">{memberVoices} member(s) with their own Hard Instruct / Response Context · {Object.keys(formData.interactions || {}).length} with interactions set.</span>
+                </Row>
+              )}
+              <Row title="Story direction from beats & events" when="while a beat's range holds / for N replies after an event" where="Beats & Events tab">
+                <span className="section-hint">{steerBeats} beat(s) with steer text · {evSteers} event(s) with steers or direction picks.</span>
+              </Row>
+              <Row title="Library & dictionary entries" when="when their keywords come up (sticky / cooldown / delay optional)" where="Library tab · Dictionary page">
+                <span className="section-hint">{libCount} card entr{libCount === 1 ? 'y' : 'ies'} · {(activeStory?.dictionaryGroupIds || []).length} dictionary group(s) ticked.</span>
+              </Row>
+              <Row title="Scene state & player profile" when="every reply" where="Main → Session Defaults · chat ⚙ · persona">
+                <span className="section-hint">Outfits, restraints, nozzle, pump setup, devices in use, and the player's body / names / limits.</span>
+              </Row>
+            </div>
+          );
+        })()}
+
+        {/* ---- Scene: Session Start, Intro, Event Triggers, pump type and rules (moved out of Checkpoints) ---- */}
+        {!isInstructorMode && (
+          <div className="modal-body character-modal-body" style={{ display: activeTab === 'scene' ? 'block' : 'none' }}>
+            <p className="section-hint" style={{ marginTop: 0 }}>How the session opens and what runs regardless of capacity. Capacity-driven story beats live in <strong>Beats &amp; Events</strong>.</p>
+            {activeStory
+              ? <CheckpointProfiles section="scene" story={activeStory} updateStory={updateStoryField} defaultPumpType={formData.defaultPumpType}
+                  cardName={formData.name || 'card'} triggerSets={triggerSets}
+                  rowProps={{ isPumpable: pumpUiActive, members, onForkClosure: forkTreeClosure, cardGames: formData.miniGames || [] }} />
+              : <p className="section-hint">No story yet.</p>}
+          </div>
+        )}
+
+        {/* ---- Beats & Events (redesigned checkpoint system; the old Checkpoints tab keeps working alongside) ---- */}
+        <div className="modal-body character-modal-body" style={{ display: activeTab === 'beats' ? 'block' : 'none' }}>
+          {activeStory ? (
+            <StoryBeatsEvents
+              story={activeStory}
+              updateStory={updateStoryField}
+              bodies={[
+                { key: 'player', name: 'Player' },
+                ...(isGroup
+                  ? members.filter(m => m?.name).map(m => ({ key: m.id === members[0]?.id ? 'base' : m.id, name: m.name }))
+                  : [{ key: 'base', name: formData.name || 'Character' }]),
+              ]}
+              cardName={formData.name || 'card'}
+              rowProps={{ isPumpable: pumpUiActive, members, onForkClosure: forkTreeClosure, cardGames: formData.miniGames || [] }}
+            />
+          ) : <p className="section-hint">No story yet.</p>}
+        </div>
+
         {/* ---- Checkpoints (shared component; instructor vs standard data kept separate via the stash) ---- */}
         <div className="modal-body character-modal-body" style={{ display: activeTab === 'checkpoints' ? 'block' : 'none' }}>
           {(() => {
-            // Group mode: pick which member's Checkpoint tab you're editing. The Base character (index 0)
-            // edits the active story directly; non-base members edit their own checkpointStore. A single
-            // "Primary" member's checkpoints drive the chat context (default = Base).
-            const editingBase = !isGroup || selectedMemberIndex === 0;
-            const ckptStory = editingBase ? activeStory : (member?.checkpointStore || {});
-            const ckptUpdate = editingBase ? updateStoryField : ((field, value) => updateMemberCheckpoint(selectedMemberIndex, field, value));
-            const primaryId = formData.primaryCheckpointMemberId || members[0]?.id;
-            const primaryMember = members.find(m => m.id === primaryId) || members[0];
+            // Checkpoints are per STORY (group members no longer have their own sets).
+            const ckptStory = activeStory;
+            const ckptUpdate = updateStoryField;
             return (
               <>
-                {isGroup && (
-                  <>
-                    <div className="form-group">
-                      <label>Edit checkpoints for</label>
-                      <select className="multi-char-selector" value={selectedMemberIndex} onChange={(e) => setSelectedMemberIndex(parseInt(e.target.value, 10))}>
-                        {members.map((m, i) => <option key={m.id || i} value={i}>{i === 0 ? `${m.name || 'Base character'} (Base)` : (m.name || `Character ${i + 1}`)}</option>)}
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label className="tree-check" style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                        <input type="checkbox" checked={primaryId === member?.id} disabled={primaryId === member?.id}
-                          onChange={() => set({ primaryCheckpointMemberId: member?.id })} />
-                        Primary — this member's checkpoints drive the chat context
-                      </label>
-                      <p className="section-hint">By default the Base character governs and no other members are read. Tick another member to hand the wheel to their checkpoints (capacity-driven story events). Currently primary: <strong>{primaryMember?.name || 'Base character'}</strong>.</p>
-                    </div>
-                  </>
+                {!isInstructorMode && (
+                  <p className="section-hint" style={{ padding: '6px 8px', borderRadius: 4, background: 'rgba(100,149,237,0.1)', border: '1px solid rgba(100,149,237,0.3)' }}>
+                    Classic capacity ranges. These are replaced by <strong>Beats &amp; Events</strong> — use “Convert this story's checkpoints → beats” there (lossless, with Undo). Session Start, Intro and Event Triggers now live in the <strong>Scene</strong> tab.
+                  </p>
                 )}
                 {ckptStory
-                  ? <CheckpointProfiles story={ckptStory} updateStory={ckptUpdate} defaultPumpType={formData.defaultPumpType}
-                      cardName={(isGroup && !editingBase ? member?.name : formData.name) || 'card'} triggerSets={triggerSets}
+                  ? <CheckpointProfiles section={isInstructorMode ? 'all' : 'ranges'} story={ckptStory} updateStory={ckptUpdate} defaultPumpType={formData.defaultPumpType}
+                      cardName={formData.name || 'card'} triggerSets={triggerSets}
                       rowProps={{ isPumpable: pumpUiActive, members, onForkClosure: forkTreeClosure, cardGames: formData.miniGames || [] }} />
                   : <p className="section-hint">No story yet.</p>}
               </>
@@ -2424,6 +2713,22 @@ Write only the scenario description itself, no explanations.`;
                   <label>Button Name *</label>
                   <input type="text" value={buttonForm.name} onChange={(e) => setButtonForm({ ...buttonForm, name: e.target.value })} placeholder="e.g., 'Quick Inflate'" />
                 </div>
+                {/* Simple mode: a button that is just one Steps script edits it directly (same step editor
+                    as events/beats/scripts). Older action types live under "Advanced". */}
+                {buttonForm.actions.length === 1 && buttonForm.actions[0].type === 'run_tree' && !showButtonAdvanced ? (
+                  <div className="form-group">
+                    <ScopeTreeSection
+                      label="Steps" hint="what this button does, in order"
+                      refValue={buttonForm.actions[0].config.treeRef || (buttonForm.actions[0].config.treeId ? { treeId: buttonForm.actions[0].config.treeId } : undefined)}
+                      onChange={(ref) => handleUpdateAction(0, 'treeRef', ref)}
+                      onForkClosure={forkTreeClosure}
+                      defaultName={`${buttonForm.name || 'Button'} Steps`}
+                      source={`from button: ${buttonForm.name || 'unnamed'}`}
+                      rowProps={{ isPumpable: pumpUiActive, members, triggerSets, profiles: activeStory?.checkpointProfiles || [], cardGames: formData.miniGames || [] }}
+                    />
+                    <button type="button" className="btn btn-sm btn-link" style={{ padding: 0, fontSize: 12, opacity: 0.7 }} onClick={() => setShowButtonAdvanced(true)}>Advanced: older action types…</button>
+                  </div>
+                ) : (
                 <div className="form-group">
                   <div className="actions-header">
                     <label>Actions (execute in order)</label>
@@ -2504,6 +2809,7 @@ Write only the scenario description itself, no explanations.`;
                     )}
                   </div>
                 </div>
+                )}
                 <div className="event-form-buttons">
                   <button type="button" className="btn btn-secondary" onClick={handleCancelButtonEdit}>Cancel</button>
                   <button type="button" className="btn btn-primary" onClick={handleSaveButton}>{editingButtonId !== null ? 'Update' : 'Create'}</button>
@@ -2665,8 +2971,8 @@ Write only the scenario description itself, no explanations.`;
             {isGroup && (
               <p className="section-hint" style={{ marginBottom: 12 }}>These attributes apply to the <strong>entire card</strong> — all members roll from this shared set into the group's blended reply. To give a member its own attributes, use the <strong>Attributes</strong> section in the Members tab (and switch to Individual Responses mode).</p>
             )}
-            <h4>Personality Attributes</h4>
-            <p className="section-hint">Each attribute has a chance to activate per message. When active, it injects personality-driving instructions for that response. Multiple attributes can fire simultaneously.</p>
+            <h4>Nature (trait strength)</h4>
+            <p className="section-hint">How strongly each trait shapes this character — always on (low / medium / high), including how much they care about the player and others (Sadistic and Psychopathic lower it, Sensual raises it). Higher values also give an occasional extra push on single replies for variety.</p>
 
             {[
               { key: 'dominant', label: 'Dominant', hint: 'Take control of the situation. Be assertive, commanding, and decisive.' },
@@ -2693,7 +2999,19 @@ Write only the scenario description itself, no explanations.`;
 
             {!isGroup && (<>
             <h4 style={{ marginTop: '1.5rem' }}>Inflation Disposition</h4>
-            <p className="section-hint">These are always active and affect every AI response. They define this character's baseline attitude toward inflating and popping others.</p>
+            <div className="form-group">
+              <label>Knowledge of Inflation</label>
+              <select value={getDisp('charInflateKnowledge', 'unaware')} onChange={(e) => setDisp('charInflateKnowledge', e.target.value)}>
+                <option value="unaware">Unaware — doesn't know what inflation is</option>
+                      <option value="confused">Confused — notices something but doesn't understand</option>
+                      <option value="partial">Partial — understands the basics but not the full picture</option>
+                      <option value="informed">Informed — knows exactly what inflation is and what's happening</option>
+                      <option value="expert">Expert — deeply knowledgeable, may have experience</option>
+              </select>
+              <p className="section-hint">Unaware hides every inflation desire — someone who doesn't know inflation exists can't want it.</p>
+            </div>
+            {getDisp('charInflateKnowledge', 'unaware') !== 'unaware' && (<>
+            <p className="section-hint">Always active, every reply: this character's baseline attitude toward inflating and popping others.</p>
 
             <div className="form-group">
               <label>Desire to Inflate Others</label>
@@ -2726,6 +3044,7 @@ Write only the scenario description itself, no explanations.`;
                 <option value="sadistic">Sadistic — wants to make others pop and enjoys it</option>
               </select>
             </div>
+            </>)}
             </>)}
           </div>
             );
@@ -3126,7 +3445,11 @@ function buildInitial(character, defaultAuthorsNote) {
     charBurstPercent: c.charBurstPercent || 100,
     hideCharBurstFromDetails: c.hideCharBurstFromDetails ?? true,
     charSyncCalibrationWithPlayer: c.charSyncCalibrationWithPlayer || false,
-    charInflateKnowledge: c.charInflateKnowledge || 'unaware',
+    // Legacy: "unaware" was saved by default for every card; an operator (not inflatable) with
+    // Inflate/Pop-Others desires clearly knows — load it as Informed so those fields stay visible.
+    charInflateKnowledge: ((c.charInflateKnowledge || 'unaware') === 'unaware' && !c.isPumpable
+      && ((c.desireToInflateOthers && c.desireToInflateOthers !== 'none') || (c.desireToPopOthers && c.desireToPopOthers !== 'none')))
+      ? 'informed' : (c.charInflateKnowledge || 'unaware'),
     charInflateDesire: c.charInflateDesire || 'neutral',
     charPopDesire: c.charPopDesire || 'terrified',
     // Staged portrait media.

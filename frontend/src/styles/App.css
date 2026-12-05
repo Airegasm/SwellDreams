@@ -156,6 +156,29 @@ body {
   color: var(--text-secondary, #aab);
 }
 
+/* Tappable capacity gauge in each auto-pump row (mobile header + desktop strip). The slider popup
+   opens DOWNWARD under the gauge — the rows sit at the very top of the screen. */
+.apr-cap.multichar-member-gauge {
+  justify-content: flex-end;
+  padding: 4px 0;          /* bigger tap area without growing the row (negative margin below) */
+  margin: -4px 0 -4px 2px;
+  color: var(--text-primary, #e8e8e8);
+}
+.apr-cap-slider-popup.char-cap-slider-popup {
+  left: 0;
+  top: calc(100% + 8px);
+  bottom: auto;
+  animation: none;
+}
+.apr-cap-slider-popup.char-cap-slider-popup::before {
+  top: auto;
+  bottom: 100%;
+  left: 14px;
+  right: auto;
+  border-right-color: transparent;
+  border-bottom-color: var(--border-color);
+}
+
 .apr-btn {
   font-size: 10px;
   font-weight: 700;

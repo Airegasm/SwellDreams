@@ -1,3 +1,4 @@
+import { convertStoryCheckpointsToBeats } from '../../utils/checkpointConverter';
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
@@ -331,6 +332,7 @@ function CharacterCreatorTab() {
   const [createCheckpoints, setCreateCheckpoints] = useState(true);
   const [checkpointLevel, setCheckpointLevel] = useState('balanced');
   const [enforceBursting, setEnforceBursting] = useState(false);
+  const [outputBeats, setOutputBeats] = useState(true); // write Beats & Events instead of classic checkpoints
   const [welcomeCount, setWelcomeCount] = useState(1);
   const [multiChar, setMultiChar] = useState(false);
   const [extraCount, setExtraCount] = useState(1);
@@ -435,6 +437,9 @@ function CharacterCreatorTab() {
   // the sentence trim (it would delete a last line like "POP: dreading" that has no punctuation).
   const stepLabelRef = useRef('');
   const llm = async (prompt, maxTokens, { noGuidance = false, fmt = false } = {}) => {
+    // The player's Hard Limits (active persona) bound everything the creator writes.
+    const hardLimits = String(activePersona?.hardLimits || '').split('\n').map(x => x.trim()).filter(Boolean);
+    if (hardLimits.length) prompt = `${prompt}\n\n=== THE PLAYER'S HARD LIMITS — never include these, anywhere ===\n${hardLimits.join('\n')}\n=== END ===`;
     const fullPrompt = !noGuidance && guidanceRef.current
       ? `${prompt}\n\n=== CREATOR'S GUIDANCE — MUST FOLLOW ===\n${guidanceRef.current}\nApply this to WHAT you write (people, relationships, tone, events). Keep the exact output format requested above.\n=== END GUIDANCE ===`
       : prompt;
@@ -1452,6 +1457,10 @@ APPEARANCE: <2 sentences: looks, build, clothing>
 PERSONALITY: <6-8 comma-separated traits, then one sentence on how they act in this situation>
 CONTEXT: <one sentence: who they are to ${charName} and why they are in this story>
 VOICE: <one sentence starting with "Speak like", a concrete modern speaking style>
+BODY: <short: height, build, notable features>
+CALLME: <what others call them>
+OUTFIT: <what they're wearing in this story>
+LINES: <3 short example things they'd say, separated by " | ">
 DESIRE: <ONE word — how they feel about being inflated: terrified, reluctant, nervous, neutral, curious, eager, obsessed>
 POP: <ONE word — how they feel about popping: terrified, dreading, anxious, resigned, indifferent, curious, willing, eager>`, 380, { fmt: true }));
         const t = String(raw || '');
@@ -1467,6 +1476,10 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           appearance: grab('APPEARANCE'),
           personality: grab('PERSONALITY'),
           relationshipWithInflation: grab('CONTEXT'),
+          bodyProfile: grab('BODY'),
+          callMe: grab('CALLME'),
+          defaultOutfit: grab('OUTFIT'),
+          voiceExamples: grab('LINES').split('|').map(x => x.trim()).filter(Boolean).join('\n'),
           hardInstruct: voice,
           responseContext: '',
           inflationKnowledge: ['curious', 'eager', 'obsessed'].includes(desire) ? 'informed' : 'partial',
@@ -1475,7 +1488,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           // Player-operated stories: the persona is willing (or eager) to inflate others.
           desireToInflateOthers: playerOps ? (['eager', 'obsessed'].includes(desire) ? 'eager' : 'willing') : 'none',
           desireToPopOthers: playerOps && enforceBursting ? 'curious' : 'none',
-          attributes: {}, avatar: '', stagedPortraits: {}, checkpoints: {}, characterCheckpoints: {}, checkpointTriggers: {},
+          attributes: {}, avatar: '', stagedPortraits: {},
           assignedFlows: [], buttons: [], assignedButtons: [],
           generatedBy: { tool: 'character-creator', forCharacter: charName },
         };
@@ -1518,9 +1531,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         avatar: '',
         authorsNote,
         instructor: { enabled: false },
-        // Checkpoints live ONLY on the base character (the active story) and the base member is the
-        // explicit Primary — group members get no checkpoint store of their own.
-        primaryCheckpointMemberId: memberId,
+        // Checkpoints live on the story (per story) — group members have none of their own.
         charVariables: cardVars.filter((cv, i) => cardVars.findIndex(x => x.name === cv.name) === i),
         // Group card: Respond as Group by default. Member 0 IS the base character (mirrors the card).
         multiChar: {
@@ -1577,6 +1588,32 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         activeStoryId: storyId,
         generatedBy: { tool: 'character-creator', options: { gender: g.value, personality, inflated: variantWho.map((w, i) => victimOf(w, variantMembers[i])), operatorsMix: variantOps.map(o => (o.op === 'mix' ? o.names : null)), operator: variantOps.map(o => o.op), types: typeVals, location: loc.value, plots: variantPlots.map(p => p.value), groupMembers: extras.map(m => `${m.name} (${m.relation})`), guidance: guidanceText, checkpoints: createCheckpoints ? checkpointLevel : 'off', enforceBursting, storyChars: variantOps.filter(o => o.npcName).map(o => o.npcName), playerPronouns: personaPronouns, welcomeCount: nWelcome, randomizeTargets: randomTargets, randomizeOperators: randomOps, newScenarioEach: perVariantScenario } },
       };
+
+      // ---- Scene setup from the choices: pump device + operator per pumped body, readable gauge,
+      // member relationships → Interactions. (Variant 0's choices seed the story start.)
+      {
+        const DEVICE_FOR = { air: 'electric_fixed', enema: 'enema_bag', fluid: 'fluid_pump' };
+        const dev = DEVICE_FOR[typeVals.find(t => DEVICE_FOR[t])] || '';
+        const o0 = variantOps[0] || {};
+        const opName = (forPlayer) => o0.op === 'character' ? (forPlayer ? charName : 'self')
+          : o0.op === 'player' ? (forPlayer ? 'self' : '[Player]')
+          : o0.op === 'story' ? (o0.npcName || '')
+          : o0.op === 'shared' ? `${charName} and [Player]` : '';
+        const sss = {};
+        if (variantWho[0] === 'player' || variantWho[0] === 'both') sss.player = { ...(dev ? { pumpDevice: dev } : {}), ...(opName(true) ? { pumpOperator: opName(true) } : {}) };
+        if (variantWho[0] === 'character' || variantWho[0] === 'both') sss.base = { ...(dev ? { pumpDevice: dev } : {}), ...(opName(false) ? { pumpOperator: opName(false) } : {}) };
+        const st0 = card.stories[0];
+        st0.startingSceneState = sss;
+        st0.gaugeVisible = /clinic|hospital|lab|medical|facility|doctor|research/i.test(`${loc.value} ${loc.label}`);
+        const ix = {};
+        for (const m of extras) if (m.relation) ix[m.id] = { player: { relation: m.relation } };
+        if (Object.keys(ix).length) card.interactions = ix;
+        // Beats & Events output (default): convert the generated checkpoints into beat sets.
+        if (outputBeats) {
+          const patch = convertStoryCheckpointsToBeats(st0);
+          if (patch) { const { _newSetCount, ...rest } = patch; Object.assign(st0, rest); }
+        }
+      }
 
       // Reroll (or Resume after the card was saved) overwrites the same card instead of making another.
       const updating = lastRun.mode === 'update' && lastRun.savedId;
@@ -1797,6 +1834,10 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         <div className="form-group">
           {check(enforceBursting, setEnforceBursting, 'Enforce Bursting', { title: true })}
           <p className="section-hint" style={{ marginTop: 6 }}>The story builds to a burst instead of stopping at the edge.</p>
+        </div>
+        <div className="form-group">
+          {check(outputBeats, setOutputBeats, 'Output as Beats & Events', { title: true })}
+          <p className="section-hint" style={{ marginTop: 6 }}>Recommended. The generated steps land in the Beats &amp; Events tab (timeline). Off = classic Checkpoints.</p>
         </div>
       </div>
 

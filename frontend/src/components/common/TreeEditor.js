@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import TriggerRow from './TriggerRow';
 import { API_BASE } from '../../config';
+import { useApp } from '../../context/AppContext';
 import { exitsFor } from '../minigames/gameDefs';
 import './TreeEditor.css';
 
@@ -128,6 +129,10 @@ const OPERATORS = [
 // True when an ANCESTOR block is "once": children are then forced-once (checkbox shown checked +
 // locked), since a once parent only runs its subtree a single time per session anyway.
 const AncestorOnceContext = React.createContext(false);
+// Whether NEW steps start as "once". True only for scripts that re-run every reply (range scripts,
+// intro, every-reply event triggers, the shared library); buttons, events, choices default to
+// "every time" so a step never silently stops firing.
+const DefaultOnceContext = React.createContext(false);
 
 const ADD_GROUPS = [
   {
@@ -301,8 +306,20 @@ function summarize(node) {
 
 // Add-block dropdown.
 function AddMenu({ onAdd, small }) {
+  const defaultOnce = React.useContext(DefaultOnceContext);
+  const make = (kind, type) => {
+    const n = makeNode(kind, type);
+    if (type !== 'label' && type !== 'goto' && type !== 'goto_if') n.once = !!defaultOnce;
+    return n;
+  };
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  const { api } = useApp();
+  const [common, setCommon] = useState(null); // Common Triggers (the shared library), loaded on open
+  React.useEffect(() => {
+    if (!open || common) return;
+    api.getTriggerTrees().then(d => setCommon((d?.trees || []).filter(t => (t.nodes || []).length))).catch(() => setCommon([]));
+  }, [open, common, api]);
   const query = q.trim().toLowerCase();
   const groups = query
     ? ADD_GROUPS.map(g => ({ ...g, items: g.items.filter(it => it.label.toLowerCase().includes(query)) })).filter(g => g.items.length)
@@ -310,7 +327,8 @@ function AddMenu({ onAdd, small }) {
   const close = () => { setOpen(false); setQ(''); };
   return (
     <div className={`tree-add ${small ? 'tree-add-sm' : ''}`}>
-      <button type="button" className="tree-add-btn" onClick={() => setOpen(o => !o)}>+ Add block</button>
+      <button type="button" className="tree-add-btn" onClick={() => onAdd(make('action', ''))} title="Add a step — pick what it does from the action list">+ Step</button>
+      <button type="button" className="tree-add-btn tree-add-more" onClick={() => setOpen(o => !o)} title="If / Else, Random, Player Choice, Loop, Go To, Wait…">+ More ▾</button>
       {open && (
         <div className="tree-add-menu" onMouseLeave={close}>
           <input type="text" className="tree-add-search" value={q} autoFocus
@@ -321,11 +339,20 @@ function AddMenu({ onAdd, small }) {
               <div className="tree-add-group-label">{g.label}</div>
               {g.items.map(it => (
                 <button key={it.type || 'action'} type="button" className="tree-add-item"
-                  onClick={() => { onAdd(makeNode(it.kind, it.type)); close(); }}>{it.label}</button>
+                  onClick={() => { onAdd(make(it.kind, it.type)); close(); }}>{it.label}</button>
               ))}
             </div>
           ))}
-          {!groups.length && <div className="tree-add-group-label" style={{ opacity: 0.6, padding: '6px 8px' }}>No matches</div>}
+          {(common || []).filter(t => !query || (t.name || '').toLowerCase().includes(query)).length > 0 && (
+            <div className="tree-add-group">
+              <div className="tree-add-group-label">⭐ Insert a copy from Common Triggers</div>
+              {(common || []).filter(t => !query || (t.name || '').toLowerCase().includes(query)).map(t => (
+                <button key={t.id} type="button" className="tree-add-item" title="Inserts an editable COPY of these steps (to share one live version instead, use Fire Tree)"
+                  onClick={() => { onAdd((t.nodes || []).map(cloneNodeDeep)); close(); }}>{t.name}</button>
+              ))}
+            </div>
+          )}
+          {!groups.length && !(common || []).length && <div className="tree-add-group-label" style={{ opacity: 0.6, padding: '6px 8px' }}>No matches</div>}
         </div>
       )}
     </div>
@@ -972,6 +999,13 @@ function readTreeClipboard() { try { const s = localStorage.getItem(TREE_CLIP_KE
 
 function NodeRow({ node, onChange, onRemove, onMoveUp, onMoveDown, onDuplicate, onCopy, rowProps }) {
   const [open, setOpen] = useState(node.kind === 'action' ? true : true);
+  const { api } = useApp();
+  const saveCommon = async () => {
+    const name = window.prompt('Save this to Common Triggers as:', summarize(node) || 'My trigger');
+    if (!name) return;
+    try { await api.createTriggerTree(name, [cloneNodeDeep(node)], 'common', 'saved with ⭐'); window.alert(`Saved “${name}” — insert it anywhere via + More → Common Triggers.`); }
+    catch (e) { window.alert('Could not save: ' + (e?.message || e)); }
+  };
   const collapseSig = React.useContext(CollapseSignalContext);
   React.useEffect(() => { if (collapseSig) setOpen(collapseSig.open); }, [collapseSig]);
   const isContainer = node.kind !== 'action';
@@ -986,7 +1020,14 @@ function NodeRow({ node, onChange, onRemove, onMoveUp, onMoveDown, onDuplicate, 
         {warn && <span className="tree-node-warn" title={warn}>⚠ {warn}</span>}
         {!open && <span className="tree-node-summary">{summarize(node)}</span>}
         <span className="tree-node-spacer" />
-        <label className="tree-once" title={ancestorOnce ? 'Locked once — a parent block is set to Once, so everything inside it runs once' : 'Fire only once per session'}><input type="checkbox" checked={effectiveOnce} disabled={ancestorOnce} onChange={(e) => onChange({ ...node, once: e.target.checked })} /> once</label>
+        {node.type !== 'label' && node.type !== 'goto' && node.type !== 'goto_if' && (
+          <button type="button" className={`tree-once-chip ${effectiveOnce ? 'once' : 'always'}`} disabled={ancestorOnce}
+            onClick={() => onChange({ ...node, once: !node.once })}
+            title={ancestorOnce ? 'Runs once — it sits inside a block that runs once per session' : effectiveOnce ? 'Runs once per session — click to make it run every time' : 'Runs every time — click to make it run only once per session'}>
+            {effectiveOnce ? (ancestorOnce ? '1× (parent)' : '1× once') : '↻ every time'}
+          </button>
+        )}
+        <button type="button" className="tnode-ctrl" onClick={saveCommon} title="Save to Common Triggers — reuse it anywhere via + More">⭐</button>
         {onCopy && <button type="button" className="tnode-ctrl" onClick={onCopy} title="Copy this block (with everything inside it) — paste it into any tree on any card with 📥">📋</button>}
         {onDuplicate && <button type="button" className="tnode-ctrl" onClick={onDuplicate} title="Duplicate this block (with everything inside it; fresh once-memory)">⧉</button>}
         <button type="button" className="tnode-ctrl" onClick={onMoveUp} title="Move up">↑</button>
@@ -1034,7 +1075,7 @@ function NodeList({ nodes, onChange, rowProps }) {
           onDuplicate={() => duplicate(i)} onCopy={() => writeTreeClipboard(list[i])} rowProps={childRowProps} />
       ))}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-        <AddMenu small={list.length > 0} onAdd={(n) => onChange([...list, n])} />
+        <AddMenu small={list.length > 0} onAdd={(n) => onChange([...list, ...(Array.isArray(n) ? n : [n])])} />
         <button type="button" className="tree-mini" title="Paste the copied block here (works across trees and cards; fresh ids)"
           onClick={() => {
             const n = readTreeClipboard();
@@ -1047,7 +1088,7 @@ function NodeList({ nodes, onChange, rowProps }) {
 }
 
 // Public entry: edits a flat node array (a tree's `nodes`). `value` = nodes[], `onChange(nodes)`.
-function TreeEditor({ value, onChange, ...rowProps }) {
+function TreeEditor({ value, onChange, defaultOnce = false, ...rowProps }) {
   // Expose this tree's Label names so Call MiniGame (and future goto pickers) can offer them as a dropdown.
   const treeLabels = React.useMemo(() => Array.from(new Set(collectLabelNames(value || []))), [value]);
   const [collapseSig, setCollapseSig] = useState(null); // {n, open} — bump n so the effect re-fires
@@ -1107,7 +1148,9 @@ function TreeEditor({ value, onChange, ...rowProps }) {
         </div>
       )}
       <CollapseSignalContext.Provider value={collapseSig}>
-        <NodeList nodes={value || []} onChange={emit} rowProps={{ ...rowProps, treeLabels }} />
+        <DefaultOnceContext.Provider value={!!defaultOnce}>
+          <NodeList nodes={value || []} onChange={emit} rowProps={{ ...rowProps, treeLabels }} />
+        </DefaultOnceContext.Provider>
       </CollapseSignalContext.Provider>
     </div>
   );

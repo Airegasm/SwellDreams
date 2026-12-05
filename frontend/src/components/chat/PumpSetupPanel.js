@@ -1,0 +1,92 @@
+import React from 'react';
+import { useApp } from '../../context/AppContext';
+import { PUMP_DEVICE_OPTIONS, OutfitDatalist } from '../common/TriggerRow';
+
+// Live Pump Setup (⚙ menu): which device is on each body and who operates it — changes apply to
+// the very next reply. The card/story only provides the starting values; this is the real state.
+// Text fields commit on blur / Enter (not per keystroke) so each change is one scene-state update.
+function OutfitInput({ value, onCommit }) {
+  const [v, setV] = React.useState(value);
+  React.useEffect(() => setV(value), [value]);
+  return <input type="text" list="outfit-presets" value={v} placeholder="Outfit (blank = unspecified)" style={{ flex: 1, minWidth: 140 }}
+    onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onCommit(v)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
+}
+function RestraintInput({ value, onCommit }) {
+  const [v, setV] = React.useState(value);
+  React.useEffect(() => setV(value), [value]);
+  return <input type="text" value={v} placeholder="Restraint (blank = free)" style={{ flex: 1, minWidth: 140 }}
+    onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onCommit(v)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
+}
+
+function PumpSetupPanel({ onClose }) {
+  const { characters, personas, settings, sessionState, sendWsMessage } = useApp();
+  const card = (characters || []).find(c => c.id === settings?.activeCharacterId);
+  const persona = (personas || []).find(p => p.id === settings?.activePersonaId);
+  const mm = card?.multiChar?.enabled ? (card.multiChar.characters || []) : [];
+  const isGroup = mm.length > 1;
+
+  // Everyone in the scene gets outfit/restraint; pump rows only for those who can be pumped.
+  const bodies = [{ key: 'player', name: persona?.displayName || 'Player', pumpable: true }];
+  if (isGroup) mm.forEach((m, i) => { if (m?.name) bodies.push({ key: i === 0 ? 'base' : m.id, name: i === 0 ? (card.name || m.name) : m.name, pumpable: i === 0 ? !!(card.isPumpable || m.isPumpable) : !!m.isPumpable }); });
+  else if (card?.name) bodies.push({ key: 'base', name: card.name, pumpable: !!card.isPumpable });
+
+  const people = [persona?.displayName || 'Player', ...(isGroup ? mm.map((m, i) => (i === 0 ? card.name || m.name : m.name)) : (card?.name ? [card.name] : []))].filter(Boolean);
+  const ss = sessionState.sceneState || {};
+  const setField = (key, field, value) => sendWsMessage('scene_state_set', { target: key, field, value });
+
+  return (
+    <div className="pump-setup-overlay" onClick={onClose}>
+      <div className="pump-setup-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="pump-setup-header">
+          <strong>Scene &amp; pump setup</strong>
+          <button type="button" className="pump-setup-close" onClick={onClose} aria-label="Close">✕</button>
+        </div>
+        <p className="pump-setup-hint">What each person is wearing, any restraint, and their pump. Sent to the AI every reply; changes apply from the next one.</p>
+        <OutfitDatalist />
+        {(sessionState.activeDevices || []).length > 0 && (
+          <div className="pump-setup-devices">
+            <div className="pump-setup-name">🧰 In use</div>
+            {(sessionState.activeDevices || []).map(d => (
+              <div key={`${d.deviceId}-${d.on}`} className="pump-setup-dev">
+                <span>{d.name} — on {bodies.find(b => b.key === d.on)?.name || d.on}{d.by ? `, by ${d.by}` : ''} · {d.total ? `${Math.max(0, d.total - (d.used || 0))} round(s) left` : 'until removed'}</span>
+                <button type="button" className="pump-setup-nude" onClick={() => sendWsMessage('remove_story_device_now', { deviceId: d.deviceId, on: d.on })}>Remove</button>
+              </div>
+            ))}
+          </div>
+        )}
+        {bodies.map(b => {
+          const cur = ss[b.key] || {};
+          const op = cur.pumpOperator || '';
+          return (
+            <div key={b.key} className="pump-setup-row">
+              <div className="pump-setup-name">{b.name}</div>
+              <OutfitInput value={cur.outfit || ''} onCommit={(v) => setField(b.key, 'outfit', v)} />
+              <button type="button" className="pump-setup-nude" onClick={() => setField(b.key, 'outfit', 'nude')} title="Set outfit to nude">Nude</button>
+              <RestraintInput value={cur.restraint || ''} onCommit={(v) => setField(b.key, 'restraint', v)} />
+              {b.pumpable && (<>
+              <button type="button" className={`pump-setup-nozzle ${cur.nozzle === 'in' ? 'in' : cur.nozzle === 'out' ? 'out' : ''}`}
+                onClick={() => setField(b.key, 'nozzle', cur.nozzle === 'in' ? 'out' : 'in')}
+                title="Tap to toggle whether the pump nozzle is inserted">
+                {cur.nozzle === 'in' ? '● Nozzle inserted' : cur.nozzle === 'out' ? '○ Nozzle out' : '○ Nozzle: unspecified'}
+              </button>
+              <select value={cur.pumpDevice || ''} onChange={(e) => setField(b.key, 'pumpDevice', e.target.value)} title="Device">
+                <option value="">Default ({b.key === 'player' && (sessionState.pumpType === 'bulb' || sessionState.pumpType === 'bike') ? sessionState.pumpType : 'electric on/off'})</option>
+                {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <select value={people.includes(op) || op === 'self' || op === '' || op === 'auto' ? op : '__other__'}
+                onChange={(e) => setField(b.key, 'pumpOperator', e.target.value === '__other__' ? op : e.target.value)} title="Operated by">
+                <option value="">Operated by: nobody / automatic</option>
+                <option value="self">{b.name} (self)</option>
+                {people.filter(n => n !== b.name).map(n => <option key={n} value={n}>{n}</option>)}
+                {op && !people.includes(op) && op !== 'self' && op !== 'auto' && <option value="__other__">{op}</option>}
+              </select>
+              </>)}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default PumpSetupPanel;

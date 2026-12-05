@@ -3,12 +3,27 @@ import { useParams, useNavigate } from 'react-router-dom';
 import CharacterTab from '../components/settings/CharacterTab';
 import PersonaTab from '../components/settings/PersonaTab';
 import CharacterCreatorTab from '../components/settings/CharacterCreatorTab';
+import PersonaGeneratorTab from '../components/settings/PersonaGeneratorTab';
 import './Settings.css';
+
+// Generate tab: Character (the full card creator) | Persona (standalone persona generator).
+function GenerateTab() {
+  const [sub, setSub] = React.useState('character');
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 6, margin: '0 0 10px' }}>
+        <button type="button" className={`btn btn-sm ${sub === 'character' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setSub('character')}>Character</button>
+        <button type="button" className={`btn btn-sm ${sub === 'persona' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setSub('persona')}>Persona</button>
+      </div>
+      {sub === 'character' ? <CharacterCreatorTab /> : <PersonaGeneratorTab />}
+    </>
+  );
+}
 
 const TABS = [
   { id: 'characters', label: 'Characters' },
   { id: 'personas', label: 'Personas' },
-  { id: 'creator', label: 'Character Creator' },
+  { id: 'creator', label: 'Generate' },
 ];
 
 function CharactersPersonas() {
@@ -94,7 +109,7 @@ function CharactersPersonas() {
           ))}
         </div>
         <div className="tab-content">
-          {activeTab === 'personas' ? <PersonaTab /> : activeTab === 'creator' ? <CharacterCreatorTab /> : <CharacterTab />}
+          {activeTab === 'personas' ? <PersonaTab /> : activeTab === 'creator' ? <GenerateTab /> : <CharacterTab />}
         </div>
       </div>
     </>

@@ -35,6 +35,17 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
         inflationKnowledge: persona.inflationKnowledge || 'unaware',
         inflationDesire: persona.inflationDesire || 'neutral',
         popDesire: persona.popDesire || 'terrified',
+        painTolerance: persona.painTolerance || 'normal',
+        volumeAt100: persona.volumeAt100 || 0,
+        bodyProfile: persona.bodyProfile || '',
+        bellyShape: persona.bellyShape || '',
+        callMe: persona.callMe || '',
+        avoidNames: persona.avoidNames || '',
+        defaultOutfit: persona.defaultOutfit || '',
+        likes: persona.likes || '',
+        softLimits: persona.softLimits || '',
+        hardLimits: persona.hardLimits || '',
+        voiceExamples: persona.voiceExamples || '',
         attributes: persona.attributes || {},
         desireToInflateOthers: persona.desireToInflateOthers || 'none',
         desireToPopOthers: persona.desireToPopOthers || 'none',
@@ -62,6 +73,17 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
       inflationKnowledge: 'unaware',
       inflationDesire: 'neutral',
       popDesire: 'terrified',
+      painTolerance: 'normal',
+      volumeAt100: 0,
+      bodyProfile: '',
+      bellyShape: '',
+      callMe: '',
+      avoidNames: '',
+      defaultOutfit: '',
+      likes: '',
+      softLimits: '',
+      hardLimits: '',
+      voiceExamples: '',
       attributes: {},
       desireToInflateOthers: 'none',
       desireToPopOthers: 'none',
@@ -83,12 +105,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
 
   // Tab state
   const [activeTab, setActiveTab] = useState('basic');
-  const [checkpointSubTab, setCheckpointSubTab] = useState('player');
-  const [visibleCheckpoints, setVisibleCheckpoints] = useState({});
-  const [checkpointProfiles, setCheckpointProfiles] = useState({ player: [], character: [] });
-  const [selectedPlayerProfile, setSelectedPlayerProfile] = useState('');
-  const [selectedCharProfile, setSelectedCharProfile] = useState('');
-  const [profileDirty, setProfileDirty] = useState({ player: false, character: false });
 
   // Button management state
   const [showButtonForm, setShowButtonForm] = useState(false);
@@ -131,13 +147,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
     return buttons.filter(b => !assignedButtons.includes(b.buttonId));
   }, [buttons, formData.assignedButtons]);
 
-  // Load persona checkpoint profiles (separate from character profiles)
-  useEffect(() => {
-    if (isOpen && typeof api.getPersonaCheckpointProfiles === 'function') {
-      api.getPersonaCheckpointProfiles().then(p => setCheckpointProfiles(p)).catch(() => {});
-    }
-  }, [isOpen, api]);
-
   // Cleanup: Abort generation on unmount
   useEffect(() => {
     return () => {
@@ -146,76 +155,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
       }
     };
   }, []);
-
-  // Checkpoint profile handlers (persona-specific profiles)
-  const handleLoadProfile = (profileId, type) => {
-    const profiles = checkpointProfiles[type] || [];
-    const profile = profiles.find(p => p.id === profileId);
-    if (!profile) return;
-    const field = type === 'player' ? 'checkpoints' : 'characterCheckpoints';
-    setFormData(prev => ({
-      ...prev,
-      [field]: { ...profile.checkpoints },
-      checkpointTriggers: {
-        ...prev.checkpointTriggers,
-        ...(profile.checkpointTriggers || {})
-      }
-    }));
-    if (type === 'player') setSelectedPlayerProfile(profileId);
-    else setSelectedCharProfile(profileId);
-    setProfileDirty(prev => ({ ...prev, [type]: false }));
-  };
-
-  const handleSaveNewProfile = async (type) => {
-    const field = type === 'player' ? 'checkpoints' : 'characterCheckpoints';
-    const checkpoints = formData[field] || {};
-    const prefix = type === 'player' ? 'p-player-' : 'p-char-';
-    const triggers = {};
-    for (const [k, v] of Object.entries(formData.checkpointTriggers || {})) {
-      if (k.startsWith(prefix) && v.length > 0) triggers[k] = v;
-    }
-    const name = prompt('Profile name:');
-    if (!name?.trim()) return;
-    const result = await api.createPersonaCheckpointProfile(type, name.trim(), checkpoints, triggers);
-    if (result?.id) {
-      const updated = await api.getPersonaCheckpointProfiles();
-      setCheckpointProfiles(updated);
-      if (type === 'player') setSelectedPlayerProfile(result.id);
-      else setSelectedCharProfile(result.id);
-      setProfileDirty(prev => ({ ...prev, [type]: false }));
-    }
-  };
-
-  const handleUpdateProfile = async (type) => {
-    const profileId = type === 'player' ? selectedPlayerProfile : selectedCharProfile;
-    if (!profileId) return;
-    const profile = (checkpointProfiles[type] || []).find(p => p.id === profileId);
-    if (!profile || profile.builtIn) return;
-    const field = type === 'player' ? 'checkpoints' : 'characterCheckpoints';
-    const checkpoints = formData[field] || {};
-    const prefix = type === 'player' ? 'p-player-' : 'p-char-';
-    const triggers = {};
-    for (const [k, v] of Object.entries(formData.checkpointTriggers || {})) {
-      if (k.startsWith(prefix) && v.length > 0) triggers[k] = v;
-    }
-    await api.updatePersonaCheckpointProfile(profileId, type, profile.name, checkpoints, triggers);
-    const updated = await api.getPersonaCheckpointProfiles();
-    setCheckpointProfiles(updated);
-    setProfileDirty(prev => ({ ...prev, [type]: false }));
-  };
-
-  const handleDeleteProfile = async (type) => {
-    const profileId = type === 'player' ? selectedPlayerProfile : selectedCharProfile;
-    if (!profileId) return;
-    const profile = (checkpointProfiles[type] || []).find(p => p.id === profileId);
-    if (!profile || profile.builtIn) return;
-    if (!window.confirm(`Delete profile "${profile.name}"?`)) return;
-    await api.deletePersonaCheckpointProfile(profileId, type);
-    const updated = await api.getPersonaCheckpointProfiles();
-    setCheckpointProfiles(updated);
-    if (type === 'player') setSelectedPlayerProfile('');
-    else setSelectedCharProfile('');
-  };
 
   if (!isOpen) return null;
 
@@ -627,6 +566,29 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                 </div>
 
                 <div className="form-group">
+                  <label>Pain Tolerance</label>
+                  <select value={formData.painTolerance || 'normal'} onChange={(e) => setFormData({ ...formData, painTolerance: e.target.value })}>
+                    <option value="very_low">Very low — hurts early</option>
+                    <option value="low">Low</option>
+                    <option value="normal">Normal</option>
+                    <option value="high">High</option>
+                    <option value="very_high">Very high — barely feels it</option>
+                  </select>
+                  <div className="form-hint">How fast [Pain] climbs with capacity.</div>
+                </div>
+
+                <div className="form-group">
+                  <label>Volume at 100% (cc)</label>
+                  <input type="number" min="0" step="100" value={formData.volumeAt100 || ''} placeholder="e.g. 8500"
+                    onChange={(e) => setFormData({ ...formData, volumeAt100: Math.max(0, parseInt(e.target.value, 10) || 0) })} />
+                  <div className="form-hint">Mock volume: [Volume] = capacity × this. Only mentioned to the model when a readable gauge is in the scene. Blank = off.</div>
+                </div>
+
+                {(formData.inflationKnowledge || 'unaware') === 'unaware' && (
+                  <p className="section-hint">Knowledge is <strong>Unaware</strong>, so inflation desires are hidden — you can't want what you don't know exists.</p>
+                )}
+                {!((formData.inflationKnowledge || 'unaware') === 'unaware') && (<>
+                <div className="form-group">
                   <label>Desire to be Inflated</label>
                   <select
                     value={formData.inflationDesire || 'neutral'}
@@ -658,7 +620,48 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                     <option value="eager">Eager — wants to pop</option>
                   </select>
                 </div>
+                </>)}
 
+                {/* ---- About you: carried into EVERY card (sent with every reply) ---- */}
+                <h4 style={{ margin: '14px 0 4px' }}>About you <span className="section-hint">— follows you into every card</span></h4>
+                <div className="form-group">
+                  <label>Body</label>
+                  <input type="text" value={formData.bodyProfile || ''} onChange={(e) => setFormData({ ...formData, bodyProfile: e.target.value })}
+                    placeholder="e.g. tall and slim, soft stomach, freckles" />
+                  <select value={formData.bellyShape || ''} onChange={(e) => setFormData({ ...formData, bellyShape: e.target.value })} style={{ marginTop: 4 }}>
+                    <option value="">Belly shape as it fills — not specified</option>
+                    <option value="swells round and forward">Round and forward</option>
+                    <option value="spreads wide across the hips">Wide, across the hips</option>
+                    <option value="rides high under the ribs">High, under the ribs</option>
+                    <option value="sits low and heavy">Low and heavy</option>
+                    <option value="grows evenly in every direction">Even all round</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>What characters call you</label>
+                  <input type="text" value={formData.callMe || ''} onChange={(e) => setFormData({ ...formData, callMe: e.target.value })}
+                    placeholder="e.g. Sam, or pet names like 'sweetie'" />
+                  <input type="text" value={formData.avoidNames || ''} onChange={(e) => setFormData({ ...formData, avoidNames: e.target.value })}
+                    placeholder="Never call me… (optional)" style={{ marginTop: 4 }} />
+                </div>
+                <div className="form-group">
+                  <label>Default outfit</label>
+                  <input type="text" list="persona-outfit-presets" value={formData.defaultOutfit || ''} onChange={(e) => setFormData({ ...formData, defaultOutfit: e.target.value })}
+                    placeholder="What you're wearing when a story doesn't say (e.g. hoodie and leggings)" />
+                  <datalist id="persona-outfit-presets"><option value="nude" /><option value="underwear only" /><option value="a hoodie and leggings" /></datalist>
+                </div>
+                <div className="form-group">
+                  <label>Likes <span className="section-hint">— lean into these (one per line)</span></label>
+                  <textarea rows={2} value={formData.likes || ''} onChange={(e) => setFormData({ ...formData, likes: e.target.value })} placeholder={'e.g.\nslow build-up\nbeing teased about my size'} />
+                </div>
+                <div className="form-group">
+                  <label>Soft limits <span className="section-hint">— only with build-up / in-story consent</span></label>
+                  <textarea rows={2} value={formData.softLimits || ''} onChange={(e) => setFormData({ ...formData, softLimits: e.target.value })} placeholder="one per line" />
+                </div>
+                <div className="form-group">
+                  <label>Hard limits <span className="section-hint">— never, on any card</span></label>
+                  <textarea rows={2} value={formData.hardLimits || ''} onChange={(e) => setFormData({ ...formData, hardLimits: e.target.value })} placeholder="one per line" />
+                </div>
                 <div className="form-group">
                   <label>Additional Notes (optional)</label>
                   <textarea
@@ -998,7 +1001,7 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
           <div className="modal-body persona-modal-body" style={{ display: activeTab === 'attributes' ? 'block' : 'none' }}>
             <div className="session-defaults-editor">
               <h4>Personality Attributes</h4>
-              <p className="section-hint">Each attribute has a chance to activate per impersonate message. When active, it drives the persona's voice for that response.</p>
+              <p className="section-hint">How strongly each trait shapes your voice when the AI writes as you (low / medium / high) — always on.</p>
 
               {[
                 { key: 'dominant', label: 'Dominant', hint: 'Take control. Be assertive, commanding, and decisive.' },
@@ -1027,6 +1030,9 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
               ))}
 
               <h4 style={{ marginTop: '1.5rem' }}>Inflation Disposition</h4>
+              {(formData.inflationKnowledge || 'unaware') === 'unaware' ? (
+                <p className="section-hint">Hidden — this persona's Knowledge of Inflation is Unaware (Basic tab).</p>
+              ) : (<>
               <p className="section-hint">Always active — defines this persona's baseline attitude toward inflating and popping others.</p>
 
               <div className="form-group">
@@ -1060,6 +1066,7 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                   <option value="sadistic">Sadistic — wants to make others pop and enjoys it</option>
                 </select>
               </div>
+              </>)}
             </div>
           </div>
 

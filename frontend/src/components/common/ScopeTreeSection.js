@@ -22,7 +22,7 @@ export function remapIds(nodes) {
 // minigames onto the card). Reaches here either as a direct prop or riding rowProps (the editor
 // threads it through CheckpointProfiles/EventTriggersSection that way). When absent, Fork keeps
 // its original shallow copy-the-root behavior.
-function ScopeTreeSection({ label, hint, refValue, onChange, defaultName = 'Script', source = 'from card', rowProps = {}, onForkClosure = null }) {
+function ScopeTreeSection({ label, hint, refValue, onChange, defaultName = 'Script', source = 'from card', rowProps = {}, onForkClosure = null, defaultOnce = false }) {
   const { onForkClosure: rowFork, ...treeRowProps } = rowProps;
   const forkClosureFn = onForkClosure || rowFork || null;
   const { api } = useApp();
@@ -65,21 +65,28 @@ function ScopeTreeSection({ label, hint, refValue, onChange, defaultName = 'Scri
 
   return (
     <div className="scope-tree-section">
-      <div className="rte-head"><strong>{label}</strong> {hint && <span className="section-hint">{hint}</span>}</div>
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', margin: '4px 0' }}>
-        <select value={linkedId || ''} onChange={(e) => assign(e.target.value)} title="Inline, or link a global library tree">
-          <option value="">— inline (local copy) —</option>
-          {trees.map(t => <option key={t.id} value={t.id}>{t.name}{t.builtIn ? ' (built-in)' : ''}</option>)}
-        </select>
-        {linkedId && <button type="button" className="btn btn-sm btn-secondary" onClick={fork} title="Detach a local editable copy">Fork to local</button>}
-        {!linkedId && (ref.inline?.nodes?.length > 0) && <button type="button" className="btn btn-sm btn-secondary" onClick={promote} title="Promote this local tree to the global library">Save to Library</button>}
+      <div className="rte-head" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        {label && <strong>{label}</strong>} {hint && <span className="section-hint">{hint}</span>}
+        <span style={{ flex: 1 }} />
+        {/* Library plumbing lives behind ⋯ — writing steps right here is the normal path. */}
+        <details className="scope-lib-menu">
+          <summary title="Use a shared library script instead, or share this one">⋯ Library{linkedId ? ' (linked)' : ''}</summary>
+          <div className="scope-lib-body">
+            <select value={linkedId || ''} onChange={(e) => assign(e.target.value)} title="Write steps here, or link a shared library script">
+              <option value="">— steps written here —</option>
+              {trees.map(t => <option key={t.id} value={t.id}>🔗 {t.name}{t.builtIn ? ' (built-in)' : ''}</option>)}
+            </select>
+            {linkedId && <button type="button" className="btn btn-sm btn-secondary" onClick={fork} title="Detach a local editable copy">Copy here to edit</button>}
+            {!linkedId && (ref.inline?.nodes?.length > 0) && <button type="button" className="btn btn-sm btn-secondary" onClick={promote} title="Save these steps to the shared library so other cards can link them">Save to Library</button>}
+          </div>
+        </details>
       </div>
       {linkedId ? (
         <div className="section-hint" style={{ padding: '6px 0' }}>
-          🔗 Linked to library tree “{linkedTree?.name || linkedId}” — edits in the Trigger Library apply everywhere it's used. Fork to local to customise just this card.
+          🔗 Linked to library script “{linkedTree?.name || linkedId}” — edits in the Triggers page apply everywhere it's used. ⋯ Library → Copy here to edit just this card.
         </div>
       ) : (
-        <TreeEditor value={ref.inline?.nodes || []} onChange={setInlineNodes} {...treeRowProps} />
+        <TreeEditor value={ref.inline?.nodes || []} onChange={setInlineNodes} defaultOnce={defaultOnce} {...treeRowProps} />
       )}
     </div>
   );

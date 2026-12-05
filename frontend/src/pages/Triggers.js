@@ -5,6 +5,49 @@ import TriggerRow from '../components/common/TriggerRow';
 import TreeEditor from '../components/common/TreeEditor';
 import './Settings.css';
 
+// "On this card" — every script on the active card in one place (read-only map; edit in the card editor).
+function CardScriptsOverview({ card }) {
+  if (!card) return <p className="section-hint" style={{ padding: 12 }}>No active character.</p>;
+  const story = card.stories?.find(s => s.id === card.activeStoryId) || card.stories?.[0] || {};
+  const count = (ref) => (ref?.inline?.nodes?.length || (ref?.treeId ? 1 : 0));
+  const rows = [];
+  for (const b of (card.buttons || [])) {
+    const steps = (b.actions || []).reduce((n, a) => n + (a.type === 'run_tree' ? count(a.config?.treeRef || (a.config?.treeId ? { treeId: a.config.treeId } : null)) : 1), 0);
+    rows.push({ where: 'Custom Buttons', name: b.name || `#${b.buttonId}`, detail: `${steps} step${steps === 1 ? '' : 's'}` });
+  }
+  for (const e of (story.events || [])) {
+    const parts = [e.steer?.text ? 'steer' : '', (e.direction?.options || []).length && e.direction?.pick !== 'off' ? `direction (${e.direction.pick})` : '', count(e.actions) ? `${count(e.actions)} steps` : ''].filter(Boolean);
+    rows.push({ where: 'Beats & Events → Events', name: e.name, detail: parts.join(' · ') || 'empty' });
+  }
+  for (const bs of (story.beatSets || [])) {
+    rows.push({ where: 'Beats & Events → Beats', name: bs.name + (bs.id === story.defaultBeatSetId ? ' (default)' : ''), detail: `${(bs.beats || []).length} beats` });
+  }
+  for (const p of (story.checkpointProfiles || [])) {
+    const tr = p.treeRefs || {};
+    if (count(tr.sessionStart)) rows.push({ where: `Checkpoints → ${p.name}`, name: 'Session Start', detail: `${count(tr.sessionStart)} steps` });
+    if (count(tr.intro) && tr.introEnabled !== false) rows.push({ where: `Checkpoints → ${p.name}`, name: 'Intro', detail: `${count(tr.intro)} steps` });
+    if ((tr.events || []).length) rows.push({ where: `Checkpoints → ${p.name}`, name: 'Event Triggers', detail: `${tr.events.length} bindings` });
+    for (const rs of (p.rangeSets || [])) {
+      const scripts = Object.values(rs.treeRefs?.ranges || {}).filter(r => count(r)).length;
+      const blocks = Object.values(rs.checkpointTriggers || {}).reduce((n, v) => n + (Array.isArray(v) ? v.length : ((v?.sequential || []).length + (v?.random || []).length)), 0);
+      if (scripts || blocks) rows.push({ where: `Checkpoints → ${p.name} → ${rs.name}`, name: 'Range scripts / triggers', detail: `${scripts} scripts · ${blocks} trigger blocks` });
+    }
+  }
+  return (
+    <div style={{ padding: 12 }}>
+      <p className="section-hint" style={{ marginTop: 0 }}>Everything that runs on <strong>{card.name}</strong> (active story). Edit them in the character editor, in the tab shown.</p>
+      {!rows.length && <p className="section-hint">No scripts on this card yet.</p>}
+      {rows.map((r, i) => (
+        <div key={i} style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '6px 8px', borderBottom: '1px solid rgba(255,255,255,0.06)', flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 600, minWidth: 160 }}>{r.name}</span>
+          <span className="section-hint" style={{ flex: 1 }}>{r.where}</span>
+          <span style={{ fontSize: '0.8rem', opacity: 0.8 }}>{r.detail}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Triggers() {
   const navigate = useNavigate();
   const { api, characters, settings } = useApp();
@@ -28,7 +71,7 @@ function Triggers() {
   const selectedSet = sets.find(s => s.id === selectedId) || null;
 
   // --- Trigger Library (global nested-block trees) ---
-  const [mode, setMode] = useState('sets'); // 'sets' | 'library'
+  const [mode, setMode] = useState('library'); // 'library' (Common Triggers) | 'card' (overview) | 'sets' (legacy)
   const [trees, setTrees] = useState([]);
   const [selectedTreeId, setSelectedTreeId] = useState(null);
   const [treeFilter, setTreeFilter] = useState('');
@@ -321,23 +364,25 @@ function Triggers() {
         <div className="page-header">
           <h1>Triggers</h1>
           <div style={{ display: 'flex', gap: 4, marginLeft: 16 }}>
-            <button type="button" className={`btn btn-sm ${mode === 'sets' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMode('sets')}>Trigger Sets</button>
-            <button type="button" className={`btn btn-sm ${mode === 'library' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMode('library')}>Trigger Library</button>
+            <button type="button" className={`btn btn-sm ${mode === 'library' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMode('library')} title="Shared scripts — insert a copy anywhere (+ More → Common Triggers) or link one (Fire Tree)">⭐ Common Triggers</button>
+            <button type="button" className={`btn btn-sm ${mode === 'card' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMode('card')} title="Everything that runs on the active card, in one list">On this card</button>
+            <button type="button" className={`btn btn-sm ${mode === 'sets' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMode('sets')} title="Older flat trigger lists (used by checkpoint random blocks)">Trigger Sets (legacy)</button>
           </div>
           <button className="header-close-btn" onClick={handleClose} title="Back to Chat" style={{ marginLeft: 'auto' }}>
             &times;
           </button>
         </div>
         <div className="tab-content">
+          {mode === 'card' && <CardScriptsOverview card={(characters || []).find(c => c.id === settings?.activeCharacterId)} />}
           {mode === 'library' && (
             <div className="triggers-layout">
               <div className="triggers-list-col">
-                <button type="button" className="btn btn-primary" onClick={handleNewTree} style={{ width: '100%' }}>+ New Tree</button>
+                <button type="button" className="btn btn-primary" onClick={handleNewTree} style={{ width: '100%' }}>+ New Common Trigger</button>
                 <label className="btn btn-sm btn-secondary" style={{ width: '100%', textAlign: 'center', cursor: 'pointer', marginTop: 4 }}>
                   Import Tree…
                   <input type="file" accept="application/json,.json" onChange={handleImportTree} style={{ display: 'none' }} />
                 </label>
-                <input type="text" value={treeFilter} onChange={(e) => setTreeFilter(e.target.value)} placeholder="filter by name / tag / source" style={{ width: '100%', margin: '6px 0' }} />
+                <input type="text" value={treeFilter} onChange={(e) => setTreeFilter(e.target.value)} placeholder="Search Common Triggers…" style={{ width: '100%', margin: '6px 0', padding: '6px 10px', borderRadius: 6, border: '1px solid var(--border-color, #3d4147)', background: 'var(--bg-input, #1c1f24)', color: 'var(--text-primary, #e8e8e8)' }} />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   {filteredTrees.length === 0 && <div style={{ opacity: 0.6, fontSize: '0.85rem', padding: '8px' }}>No library trees{treeFilter ? ' match' : ' yet'}.</div>}
                   {filteredTrees.map(t => (
@@ -349,7 +394,7 @@ function Triggers() {
                 </div>
               </div>
               <div className="triggers-editor-col">
-                {!selectedTree && <div style={{ opacity: 0.6, padding: '20px', fontSize: '0.9rem' }}>Select a library tree, or create one. Library trees are card-agnostic — reference them from a character's scope sections (Assign from Library).</div>}
+                {!selectedTree && <div style={{ opacity: 0.6, padding: '20px', fontSize: '0.9rem' }}>Pick a Common Trigger to edit, or make a new one. Use them anywhere: + More → “Insert a copy from Common Triggers” in any script, or ⭐ on a step to save it here. To share one live version instead of a copy, use a Fire Tree step or a script's ⋯ Library menu.</div>}
                 {selectedTree && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                     {selectedTree.builtIn && <div style={{ fontSize: '0.8rem', opacity: 0.7 }}>🔒 Built-in tree — read-only. Edits here are NOT saved; use <strong>Save as Copy</strong> to fork an editable version.</div>}
@@ -368,7 +413,7 @@ function Triggers() {
                       <input type="text" value={selectedTree.source || ''} disabled={selectedTree.builtIn} onChange={(e) => mutateTree(selectedTree.id, t => ({ ...t, source: e.target.value }))} placeholder="source (e.g. from card: X)" style={{ flex: 1, minWidth: 120 }} />
                     </div>
                     {/* Agnostic editor: NO card-specific rowProps (no profiles/members) — enforces portability. */}
-                    <TreeEditor value={selectedTree.nodes || []} onChange={(nodes) => mutateTree(selectedTree.id, t => ({ ...t, nodes }))} />
+                    <TreeEditor defaultOnce value={selectedTree.nodes || []} onChange={(nodes) => mutateTree(selectedTree.id, t => ({ ...t, nodes }))} />
                   </div>
                 )}
               </div>

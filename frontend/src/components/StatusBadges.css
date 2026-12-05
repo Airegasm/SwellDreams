@@ -527,3 +527,21 @@
 .capacity-slider-thumb:active {
   cursor: grabbing;
 }
+
+/* Mock volume (cc) pill on the player's capacity gauge — sits on the circle's bottom edge */
+.gauge-volume-mini {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.6rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary);
+  background: rgba(0, 0, 0, 0.7);
+  padding: 0 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}

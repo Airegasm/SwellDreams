@@ -388,6 +388,23 @@ export function AppProvider({ children }) {
         }
         break;
 
+      case 'active_devices_update':
+        setSessionState(prev => ({ ...prev, activeDevices: Array.isArray(data?.devices) ? data.devices : [] }));
+        break;
+
+      case 'pending_work':
+        setSessionState(prev => ({ ...prev, pendingWork: !!(data && data.active) }));
+        break;
+
+      case 'scene_state_update':
+        setSessionState(prev => ({
+          ...prev,
+          sceneState: data.sceneState || {},
+          gaugeVisible: !!data.gaugeVisible,
+          emotion: data.emotion ?? prev.emotion,
+        }));
+        break;
+
       case 'member_capacity_update':
         setSessionState(prev => ({
           ...prev,

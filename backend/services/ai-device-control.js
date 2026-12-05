@@ -408,6 +408,11 @@ function findDeviceByType(devices, deviceType) {
  * @param {Object} options - Optional settings and sessionState for safety checks
  * @returns {Promise<Array>} - Results of each command execution
  */
+// Simulated pump: when no pump is configured or the pump doesn't respond, the server's handler runs the
+// capacity counter as if a pump were running (same duration / calibration), so the story keeps working.
+let simulatedPumpHandler = null;
+function setSimulatedPumpHandler(fn) { simulatedPumpHandler = typeof fn === 'function' ? fn : null; }
+
 async function executeDeviceCommands(commands, devices, deviceService, options = {}) {
   const results = [];
   const { settings, sessionState, broadcast, characterLimits } = options;
@@ -439,6 +444,15 @@ async function executeDeviceCommands(commands, devices, deviceService, options =
   for (const cmd of dedupedCommands) {
     const device = findDeviceByType(devices, cmd.device);
 
+    if (!device && cmd.device === 'pump' && simulatedPumpHandler) {
+      // No pump configured → simulate the run (capacity still climbs).
+      const minOnS = Number(settings?.globalCharacterControls?.llmDeviceControlMinSeconds) || 0;
+      const secs = cmd.action === 'off' ? 0
+        : (cmd.duration || ((minOnS > 0 && minOnS < maxSeconds) ? Math.round(minOnS + Math.random() * (maxSeconds - minOnS)) : maxSeconds));
+      simulatedPumpHandler(cmd.action === 'off' ? 'off' : 'on', Math.min(secs, MAX_ON_SECONDS), 'no pump configured');
+      results.push({ command: cmd, success: true, simulated: true });
+      continue;
+    }
     if (!device) {
       log.warn(`AI tried to control ${cmd.device} but no ${cmd.device.toUpperCase()} device is configured`);
       results.push({ command: cmd, success: false, error: `No ${cmd.device} device configured` });
@@ -504,10 +518,14 @@ async function executeDeviceCommands(commands, devices, deviceService, options =
     try {
       let result;
       if (cmd.action === 'on') {
+        // Optional variety: with a Min On Duration set (Settings → Devices → AI Pump Control), each
+        // AI [pump on] runs a random length between min and the effective max, instead of always max.
+        const minOn = Number(settings?.globalCharacterControls?.llmDeviceControlMinSeconds) || 0;
+        const onDur = (minOn > 0 && minOn < maxSeconds) ? Math.round(minOn + Math.random() * (maxSeconds - minOn)) : maxSeconds;
         // Latched pumps run open-ended (count-up timer); everything else auto-offs, so tell
         // the frontend the duration up front and its pump timer counts DOWN.
         const willLatch = characterLimits?.latchPumpUntilOff === true && cmd.device === 'pump';
-        const autoOffSeconds = Math.min(maxSeconds, MAX_ON_SECONDS);
+        const autoOffSeconds = Math.min(onDur, MAX_ON_SECONDS);
         result = await deviceService.turnOn(deviceId, device,
           willLatch ? null : { untilType: 'timer', untilValue: autoOffSeconds });
         // Stamp the message count of this pump-ON so the range cooldown can measure the gap.
@@ -527,7 +545,7 @@ async function executeDeviceCommands(commands, devices, deviceService, options =
           log.info(`AI LATCHED pump ON ${device.label || device.name || cmd.device} — stays on until [pump off] (no auto-off)`);
         } else {
         // Final absolute safety clamp — never schedule auto-off beyond MAX_ON_SECONDS
-        const onSeconds = Math.min(maxSeconds, MAX_ON_SECONDS);
+        const onSeconds = Math.min(onDur, MAX_ON_SECONDS);
         log.info(`AI turned ON ${device.label || device.name || cmd.device} (auto-off in ${onSeconds}s)`);
 
         // Set auto-off timer
@@ -745,9 +763,16 @@ async function executeDeviceCommands(commands, devices, deviceService, options =
       }
 
       results.push({ command: cmd, success: !result.error, result, device });
+      // Pump didn't respond (unplugged / offline) → simulate the run instead.
+      if (result?.error && cmd.device === 'pump' && cmd.action !== 'off' && simulatedPumpHandler) {
+        simulatedPumpHandler('on', Math.min(cmd.duration || maxSeconds, MAX_ON_SECONDS), 'pump not reachable');
+      }
     } catch (error) {
       log.error(`AI device control failed for ${cmd.device}:`, error.message);
       results.push({ command: cmd, success: false, error: error.message });
+      if (cmd.device === 'pump' && cmd.action !== 'off' && simulatedPumpHandler) {
+        simulatedPumpHandler('on', Math.min(cmd.duration || maxSeconds, MAX_ON_SECONDS), 'pump not reachable');
+      }
     }
   }
 
@@ -1185,6 +1210,7 @@ async function processLlmOutput(text, devices, deviceService, options = {}) {
 }
 
 module.exports = {
+  setSimulatedPumpHandler,
   parseDeviceCommands,
   stripDeviceCommands,
   setCustomDeviceHook,

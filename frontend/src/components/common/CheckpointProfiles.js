@@ -52,7 +52,11 @@ export function migrateFlatToProfiles(story) {
   return [{ id: 'default', name: 'Default', ranges, checkpointTriggers, treeRefs }];
 }
 
-function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', cardName = 'card', triggerSets = [], rowProps = {} }) {
+// section: 'all' (instructor cards) | 'scene' (Scene tab: profile, pump type, rules, event triggers,
+// session start, intro) | 'ranges' (classic capacity ranges — superseded by Beats & Events).
+function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', cardName = 'card', triggerSets = [], rowProps = {}, section = 'all' }) {
+  const showScene = section !== 'ranges';
+  const showRanges = section !== 'scene';
   const { api, settings } = useApp();
   const [selProfId, setSelectedProfileId] = useState(null);
   const [selRsId, setSelectedRangeSetId] = useState(null);
@@ -262,7 +266,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
         <label className="tree-check" style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, margin: 0 }}>
           <input type="checkbox" checked={story?.checkpointsEnabled !== false} onChange={(e) => updateStory('checkpointsEnabled', e.target.checked)} />
-          Enable Checkpoints
+          {section === 'scene' ? 'Enable story scripts (scene, event triggers, beats)' : 'Enable Checkpoints'}
         </label>
         <span style={{ flex: 1 }} />
         <button type="button" className="btn btn-sm btn-secondary" onClick={resetOnceMemory}
@@ -272,8 +276,10 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
       </div>
 
       {(story?.checkpointsEnabled !== false) && (<>
-      <h4 style={{ margin: '4px 0' }}>Checkpoint Profiles (1–100%)</h4>
-      <p className="section-hint" style={{ marginTop: 0 }}>Each profile is a full 1–100% checkpoint set. A pre-req choice / trigger loads the matching profile; the Default applies otherwise.</p>
+      <h4 style={{ margin: '4px 0' }}>{section === 'scene' ? 'Scene profile' : 'Checkpoint Profiles (1–100%)'}</h4>
+      <p className="section-hint" style={{ marginTop: 0 }}>{section === 'scene'
+        ? 'Most stories have one. Extra profiles are alternate setups a pre-req choice or welcome can load; the Default applies otherwise.'
+        : 'Each profile is a full 1–100% checkpoint set. A pre-req choice / trigger loads the matching profile; the Default applies otherwise.'}</p>
       <div className="checkpoint-profile-bar">
         <span className="section-hint">Profile:</span>
         <select value={selId || ''} onChange={(e) => setSelectedProfileId(e.target.value)}>
@@ -289,7 +295,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
 
       {/* Apply a shipped preset (generic capacity pacing) as a new editable profile — one-click fix for
           cards with no checkpoints, so the description stays bound to the gauge. */}
-      {presets.length > 0 && (
+      {showRanges && presets.length > 0 && (
         <div className="checkpoint-profile-bar" style={{ marginTop: 6 }}>
           <span className="section-hint">Apply preset:</span>
           <select value={selPresetId} onChange={(e) => setSelPresetId(e.target.value)} style={{ flex: 1, minWidth: 120 }}>
@@ -299,10 +305,11 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
           <button type="button" className="btn btn-sm btn-primary" onClick={applyPreset} disabled={!selPresetId}>Apply as new profile</button>
         </div>
       )}
-      {selPresetId && presets.find(p => p.id === selPresetId)?.description && (
+      {showRanges && selPresetId && presets.find(p => p.id === selPresetId)?.description && (
         <p className="section-hint" style={{ marginTop: 2 }}>{presets.find(p => p.id === selPresetId).description} — adds an editable copy; you can tweak or delete it after.</p>
       )}
 
+      {showScene && (<>
       <div className="form-group" style={{ marginTop: 8 }}>
         <label>Pump Type for “{selProfile?.name || 'this profile'}”</label>
         <select value={selProfile?.pumpType || ''} onChange={(e) => setProfilePumpType(e.target.value)}>
@@ -418,13 +425,16 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
               </div>
             )}
             {introEnabled && (
-              <ScopeTreeSection label="" hint="Runs at session start and each reply until an 'End Gated Intro' action fires. No pumping; always-on / event triggers / buttons are blocked while active."
+              <ScopeTreeSection defaultOnce label="" hint="Runs at session start and each reply until an 'End Gated Intro' action fires. No pumping; always-on / event triggers / buttons are blocked while active."
                 refValue={iRef} onChange={setRef} defaultName="Intro" source={`from card: ${cardName}`} rowProps={{ ...profRowProps, profiles: cpProfiles }} />
             )}
           </CollapsibleSection>
         );
       })()}
 
+      </>)}
+
+      {showRanges && (<>
       {/* Range Sets — swappable 1–100% sets within this profile. A 'Set Range Set' trigger switches
           the active set mid-session; the Default applies otherwise. */}
       <h4 style={{ margin: '12px 0 4px' }}>Range Sets</h4>
@@ -526,7 +536,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
             const setRef = (nextRef) => updateRangeSet({ treeRefs: { ranges: { ...(selRangeSet?.treeRefs?.ranges || {}), [`player-${key}`]: nextRef } } });
             return (
               <div style={{ marginTop: 8 }}>
-                <ScopeTreeSection label="Range Script" hint="runs each reply while in this range (once nodes fire once per range)"
+                <ScopeTreeSection defaultOnce label="Range Script" hint="runs each reply while in this range (once nodes fire once per range)"
                   refValue={rRef} onChange={setRef} defaultName={`Range ${key}`} source={`from card: ${cardName}`} rowProps={profRowProps} />
               </div>
             );
@@ -534,6 +544,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
         </CollapsibleSection>
         </div>
       ))}
+      </>)}
       </>)}
     </>
   );

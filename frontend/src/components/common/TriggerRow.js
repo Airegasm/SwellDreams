@@ -2,6 +2,7 @@ import React from 'react';
 import { API_BASE } from '../../config';
 import { TOAST_PRESETS } from '../../toastPresets';
 import MemberTargetPicker from './MemberTargetPicker';
+import { EMOTIONS } from '../../constants/stateValues';
 import './TriggerRow.css';
 
 const DESIRE_OPTIONS = [
@@ -53,6 +54,19 @@ const PUMP_MODES = [
   { value: 'timed', label: 'TIMED' }
 ];
 
+// Action categories for the picker (UI only — every action still saves as its original type).
+export const ACTION_CATEGORIES = [
+  { key: 'msg', label: '💬 Messages', types: ['impersonate', 'ai_message', 'ai_message_member', 'system_message', 'toast'] },
+  { key: 'pump', label: '🎈 Pumps & devices', types: ['pump_on', 'char_inflate_start', 'char_inflate_stop', 'custom_device', 'set_pump_mode', 'device_on', 'device_off', 'start_cycle', 'stop_cycle', 'pulse_pump', 'player_pump_ready', 'char_pump_ready', 'groupmem_pump_ready', 'char_pumps_follow_story', 'toggle_device_control'] },
+  { key: 'cap', label: '📈 Capacity & limits', types: ['set_player_capacity', 'char_capacity', 'set_player_burst', 'set_char_burst', 'toggle_pumpable', 'set_pre_req'] },
+  { key: 'who', label: '🎭 Characters & scene', types: ['set_scene_state', 'set_gauge_visible', 'set_response_context', 'set_attribute', 'set_persona_attribute', 'nudge_attribute', 'nudge_persona_attribute', 'set_char_inflate_desire', 'set_char_pop_desire', 'set_char_desire_inflate_others', 'set_char_desire_pop_others', 'set_persona_inflate_desire', 'set_persona_pop_desire', 'set_persona_inflate_others', 'set_persona_pop_others'] },
+  { key: 'story', label: '📖 Story & switches', types: ['story_pump', 'fire_event', 'use_story_device', 'remove_story_device', 'set_beat_set', 'set_range_set', 'set_instructor_profile', 'set_skin', 'toggle_auto_reply', 'toggle_library_entry', 'toggle_dictionary', 'toggle_button'] },
+  { key: 'var', label: '🔢 Variables', types: ['flow_var', 'random_number'] },
+  { key: 'media', label: '🖼 Media', types: ['show_image', 'play_video', 'play_audio'] },
+  { key: 'wait', label: '⏸ Wait & branch', types: ['delay', 'await_input', 'await_pump', 'capacity_inrange'] },
+];
+const CATEGORY_OF = Object.fromEntries(ACTION_CATEGORIES.flatMap(c => c.types.map(t => [t, c])));
+
 // All available trigger types
 function getTriggerTypes(isPumpable, isManualPump) {
   const types = [
@@ -74,9 +88,16 @@ function getTriggerTypes(isPumpable, isManualPump) {
     // so saved cards with either type render (and keep executing) unchanged.
     { value: 'pump_on', label: 'Primary Pump ON/OFF' },
     { value: 'custom_device', label: 'Custom Device Control' },
-    { value: 'set_attribute', label: 'Set Char Attribute' },
-    { value: 'set_persona_attribute', label: 'Set Player Attribute' },
+    { value: 'set_attribute', label: 'Attribute (char / player · set / nudge)' },
+    { value: 'set_persona_attribute', label: 'Set Player Attribute', hidden: true },
     { value: 'set_response_context', label: 'Set Response Context' },
+    { value: 'set_scene_state', label: 'Set Scene State (emotion/outfit/restraint)' },
+    { value: 'set_gauge_visible', label: 'Readable Gauge in Scene (ON/OFF)' },
+    { value: 'story_pump', label: 'Story Pump (disable / enable in the story)' },
+    { value: 'fire_event', label: '⚡ Fire Event' },
+    { value: 'use_story_device', label: '🧰 Use Story Device' },
+    { value: 'remove_story_device', label: '🧰 Remove Story Device' },
+    { value: 'set_beat_set', label: 'Set Beat Set' },
     { value: 'set_player_capacity', label: 'Set Player Capacity' },
     { value: 'set_pre_req', label: 'Inflation Pre-Req (Met/Unmet)' },
   );
@@ -97,9 +118,8 @@ function getTriggerTypes(isPumpable, isManualPump) {
     { value: 'groupmem_pump_ready', label: 'GroupMem PumpReady' },
   );
 
-  if (isPumpable) {
-    types.push({ value: 'toggle_pumpable', label: 'Toggle Char Pumpable Status' });
-  }
+  // Always listed — it's how a non-pumpable character (or group member) becomes an inflation target.
+  types.push({ value: 'toggle_pumpable', label: 'Toggle Char Pumpable Status' });
 
   types.push({ value: 'set_player_burst', label: 'Modify Player Burst Limit' });
 
@@ -108,16 +128,16 @@ function getTriggerTypes(isPumpable, isManualPump) {
   }
 
   types.push(
-    { value: 'set_char_inflate_desire', label: 'Set Char Inflate Desire' },
-    { value: 'set_char_pop_desire', label: 'Set Char Pop Desire' },
-    { value: 'set_char_desire_inflate_others', label: 'Set Char Desire to Inflate Others' },
-    { value: 'set_char_desire_pop_others', label: 'Set Char Desire to Pop Others' },
-    { value: 'set_persona_inflate_desire', label: 'Set Player Inflate Desire' },
-    { value: 'set_persona_pop_desire', label: 'Set Player Pop Desire' },
-    { value: 'set_persona_inflate_others', label: 'Set Player Desire to Inflate Others' },
-    { value: 'set_persona_pop_others', label: 'Set Player Desire to Pop Others' },
-    { value: 'nudge_attribute', label: 'Nudge Char Attribute (+/-)' },
-    { value: 'nudge_persona_attribute', label: 'Nudge Player Attribute (+/-)' },
+    { value: 'set_char_inflate_desire', label: 'Desire (char / player · which desire)' },
+    { value: 'set_char_pop_desire', label: 'Set Char Pop Desire', hidden: true },
+    { value: 'set_char_desire_inflate_others', label: 'Set Char Desire to Inflate Others', hidden: true },
+    { value: 'set_char_desire_pop_others', label: 'Set Char Desire to Pop Others', hidden: true },
+    { value: 'set_persona_inflate_desire', label: 'Set Player Inflate Desire', hidden: true },
+    { value: 'set_persona_pop_desire', label: 'Set Player Pop Desire', hidden: true },
+    { value: 'set_persona_inflate_others', label: 'Set Player Desire to Inflate Others', hidden: true },
+    { value: 'set_persona_pop_others', label: 'Set Player Desire to Pop Others', hidden: true },
+    { value: 'nudge_attribute', label: 'Nudge Char Attribute (+/-)', hidden: true },
+    { value: 'nudge_persona_attribute', label: 'Nudge Player Attribute (+/-)', hidden: true },
     { value: 'set_skin', label: 'Set Display Skin' },
     { value: 'set_instructor_profile', label: 'Set Instructor Profile' },
     { value: 'set_range_set', label: 'Set Range Set' },
@@ -163,6 +183,22 @@ function getTriggerTypes(isPumpable, isManualPump) {
  *   reminders: array — character reminders
  *   globalReminders: array — global reminders
  */
+// Quick outfit picks (free text still allowed). "nude" is understood by the prompt builder.
+export const OUTFIT_PRESETS = ['nude', 'underwear only', 'a towel', 'a hospital gown', 'a swimsuit'];
+export const OutfitDatalist = () => (
+  <datalist id="outfit-presets">{OUTFIT_PRESETS.map(o => <option key={o} value={o} />)}</datalist>
+);
+
+// Pump Setup device catalog (mirrors backend PUMP_DEVICES).
+export const PUMP_DEVICE_OPTIONS = [
+  { value: 'electric_fixed', label: 'Electric — on/off only (constant)' },
+  { value: 'electric', label: 'Electric — with speed dial' },
+  { value: 'bulb', label: 'Hand bulb' },
+  { value: 'bike', label: 'Bike / floor pump' },
+  { value: 'enema_bag', label: 'Gravity enema bag' },
+  { value: 'fluid_pump', label: 'Electric fluid pump' },
+];
+
 function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPumpable, isManualPump, reminders = [], globalReminders = [], members = [], profiles = [], showFirePercent = false, firePercentMax = 100, onMoveUp, onMoveDown, onDuplicate }) {
   // Reusable "target character" picker for multichar attribute triggers
   const renderMemberTarget = (update) => members.length > 0 ? (
@@ -233,6 +269,7 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
     );
   };
   const [typeSearch, setTypeSearch] = React.useState('');
+  const [typeCat, setTypeCat] = React.useState(null); // picker step 1 = category, step 2 = its actions
   const [typeOpen, setTypeOpen] = React.useState(false);
   const typeRef = React.useRef(null);
   const [skinsList, setSkinsList] = React.useState(null);
@@ -300,7 +337,52 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
     return () => document.removeEventListener('mousedown', handler);
   }, [typeOpen]);
 
+  // Merged families: one picker entry each; these selects flip the saved type (still the original
+  // type names, so saved cards and the backend are unchanged).
+  const DESIRE_MAP = {
+    char: { inflate: 'set_char_inflate_desire', pop: 'set_char_pop_desire', inflateOthers: 'set_char_desire_inflate_others', popOthers: 'set_char_desire_pop_others' },
+    player: { inflate: 'set_persona_inflate_desire', pop: 'set_persona_pop_desire', inflateOthers: 'set_persona_inflate_others', popOthers: 'set_persona_pop_others' },
+  };
+  const ATTR_MAP = { char: { set: 'set_attribute', nudge: 'nudge_attribute' }, player: { set: 'set_persona_attribute', nudge: 'nudge_persona_attribute' } };
+  const familyOf = (type) => {
+    for (const who of ['char', 'player']) {
+      for (const [k, v] of Object.entries(DESIRE_MAP[who])) if (v === type) return { fam: 'desire', who, which: k };
+      for (const [k, v] of Object.entries(ATTR_MAP[who])) if (v === type) return { fam: 'attr', who, which: k };
+    }
+    return null;
+  };
+  const renderFamilySelectors = () => {
+    const f = familyOf(trigger.type);
+    if (!f) return null;
+    const setType = (who, which) => onChange({ id: trigger.id, type: (f.fam === 'desire' ? DESIRE_MAP : ATTR_MAP)[who][which] });
+    return (
+      <>
+        <select value={f.who} onChange={(e) => setType(e.target.value, f.which)} style={{ width: '75px', flexShrink: 0 }}>
+          <option value="char">Char</option>
+          <option value="player">Player</option>
+        </select>
+        {f.fam === 'desire' ? (
+          <select value={f.which} onChange={(e) => setType(f.who, e.target.value)} style={{ width: '130px', flexShrink: 0 }}>
+            <option value="inflate">to be inflated</option>
+            <option value="pop">to be popped</option>
+            <option value="inflateOthers">to inflate others</option>
+            <option value="popOthers">to pop others</option>
+          </select>
+        ) : (
+          <select value={f.which} onChange={(e) => setType(f.who, e.target.value)} style={{ width: '80px', flexShrink: 0 }}>
+            <option value="set">Set</option>
+            <option value="nudge">Nudge ±</option>
+          </select>
+        )}
+      </>
+    );
+  };
   const renderParams = () => {
+    const fam = renderFamilySelectors();
+    if (fam) return <>{fam}{renderParamsInner()}</>;
+    return renderParamsInner();
+  };
+  const renderParamsInner = () => {
     // Player Message mode picker — one menu entry, two behaviours. Flips the underlying trigger type:
     // 'impersonate' (AI writes a line in the player's voice) vs 'send_player_message' (post your exact
     // text as the player, no generation). Shown in both cases so switching is in-row.
@@ -432,6 +514,40 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
           </>
         );
       }
+      case 'use_story_device':
+      case 'remove_story_device':
+        return (
+          <>
+            <input type="text" value={trigger.value || ''} onChange={(e) => update('value', e.target.value)}
+              placeholder={trigger.type === 'use_story_device' ? 'device name' : 'device name (blank = any)'} style={{ width: '130px' }}
+              title="A device from the Story Devices library (Beats & Events → 🧰 Story Devices)" />
+            on
+            <select value={trigger.target === 'player' ? 'player' : 'char'} onChange={(e) => update('target', e.target.value)} style={{ width: '75px', flexShrink: 0 }}>
+              <option value="player">Player</option>
+              <option value="char">Char</option>
+            </select>
+            {trigger.target !== 'player' && renderMemberRefPicker({ baseLabel: members[0]?.name || 'Base character', title: 'Which character' })}
+            {trigger.type === 'use_story_device' && (<>
+              by <input type="text" value={trigger.by || ''} onChange={(e) => update('by', e.target.value)} placeholder="who" style={{ width: '80px' }} />
+              for <input type="number" min="0" max="50" value={trigger.rounds ?? 3} onChange={(e) => update('rounds', Math.max(0, parseInt(e.target.value, 10) || 0))} style={{ width: '50px' }}
+                title="0 = until removed (Remove Story Device trigger or the chat ⚙ panel)" /> rounds <span style={{ opacity: 0.6, fontSize: 11 }}>(0 = until removed)</span>
+              <input type="text" value={trigger.endText || ''} onChange={(e) => update('endText', e.target.value)} placeholder="when it ends… (optional)" style={{ flex: 1, minWidth: '120px' }}
+                title="Guidance for the reply after it ends (e.g. 'Mia unbuckles it and teases Sam about the drool')" />
+              <input type="text" value={trigger.roundNotes || ''} onChange={(e) => update('roundNotes', e.target.value)} placeholder="each round: a | b | c (optional)" style={{ flex: 1, minWidth: '140px' }}
+                title="Round-by-round guidance between start and end, separated by ' | ' — the last one repeats if there are more rounds" />
+            </>)}
+          </>
+        );
+      case 'fire_event':
+        return (
+          <input type="text" value={trigger.value || ''} onChange={(e) => update('value', e.target.value)}
+            placeholder="event name" style={{ flex: 1, minWidth: '120px' }} title="Fire the saved Event with this name (Beats & Events tab)" />
+        );
+      case 'set_beat_set':
+        return (
+          <input type="text" value={trigger.value || ''} onChange={(e) => update('value', e.target.value)}
+            placeholder="beat set name" style={{ flex: 1, minWidth: '120px' }} title="Switch the active Beat Set (Beats & Events tab); its beats start fresh" />
+        );
       case 'set_range_set':
         return (
           <input type="text" value={trigger.value || ''} onChange={(e) => update('value', e.target.value)}
@@ -759,6 +875,90 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
           </select>
         );
 
+      case 'set_scene_state': {
+        const field = trigger.field || 'emotion';
+        return (
+          <>
+            <select value={trigger.target === 'player' ? 'player' : 'char'} onChange={(e) => update('target', e.target.value)}
+              style={{ width: '80px', flexShrink: 0 }} title="Whose state changes">
+              <option value="player">Player</option>
+              <option value="char">Char</option>
+            </select>
+            {trigger.target !== 'player' && renderMemberRefPicker({ baseLabel: members[0]?.name || 'Base character', title: 'Which character' })}
+            <select value={field} onChange={(e) => update('field', e.target.value)} style={{ width: '90px', flexShrink: 0 }} title="Which state">
+              <option value="emotion">Emotion</option>
+              <option value="outfit">Outfit</option>
+              <option value="restraint">Restraint</option>
+              <option value="pumpDevice">Pump device</option>
+              <option value="pumpOperator">Pump operator</option>
+              <option value="nozzle">Nozzle</option>
+              <option value="painTolerance">Pain tolerance</option>
+              <option value="volumeAt100">Volume at 100%</option>
+            </select>
+            {field === 'outfit' && <OutfitDatalist />}
+            {field === 'painTolerance' ? (
+              <select value={trigger.value || 'normal'} onChange={(e) => update('value', e.target.value)} style={{ width: '120px' }}>
+                <option value="very_low">Very low</option><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="very_high">Very high</option>
+              </select>
+            ) : field === 'volumeAt100' ? (
+              <input type="number" min="0" step="100" value={trigger.value || ''} onChange={(e) => update('value', String(Math.max(0, parseInt(e.target.value, 10) || 0)))} placeholder="cc" style={{ width: '90px' }} />
+            ) : field === 'nozzle' ? (
+              <select value={trigger.value || 'in'} onChange={(e) => update('value', e.target.value)} style={{ width: '130px' }}>
+                <option value="in">Inserted</option>
+                <option value="out">Not inserted</option>
+                <option value="">Unspecified</option>
+              </select>
+            ) : field === 'pumpDevice' ? (
+              <select value={trigger.value || 'electric_fixed'} onChange={(e) => update('value', e.target.value)} style={{ width: '150px' }}>
+                {PUMP_DEVICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            ) : field === 'pumpOperator' ? (
+              <input type="text" value={trigger.value || ''} onChange={(e) => update('value', e.target.value)}
+                placeholder="name, self, or auto" style={{ flex: 1, minWidth: '110px' }} title="Who works this pump: a character name, 'self', or 'auto' (nobody / automatic). Macros allowed." />
+            ) : field === 'emotion' ? (
+              <select value={trigger.value || 'neutral'} onChange={(e) => update('value', e.target.value)} style={{ width: '110px' }}>
+                {EMOTIONS.map(em => <option key={em.key} value={em.key}>{em.emoji ? `${em.emoji} ` : ''}{em.label || em.key}</option>)}
+              </select>
+            ) : (
+              <input type="text" value={trigger.value || ''} onChange={(e) => update('value', e.target.value)} list={field === 'outfit' ? 'outfit-presets' : undefined}
+                placeholder={field === 'outfit' ? 'e.g. a red sundress, or nude' : 'e.g. wrists cuffed behind her back (empty = free)'}
+                style={{ flex: 1, minWidth: '120px' }} title="Macros allowed. Leave empty to clear." />
+            )}
+            <span style={{ opacity: 0.7, fontSize: 11 }}>for</span>
+            <input type="number" min="0" max="50" value={trigger.rounds ?? ''} placeholder="∞" onChange={(e) => update('rounds', e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0))} style={{ width: '50px' }}
+              title="Optional: revert to the previous value after this many rounds (blank = stays)" />
+            {Number(trigger.rounds) > 0 && (<>
+              <input type="text" value={trigger.endText || ''} onChange={(e) => update('endText', e.target.value)} placeholder="when it ends… (optional)" style={{ flex: 1, minWidth: '120px' }}
+                title="Guidance for the reply after it ends (e.g. 'Mia unbuckles it and teases Sam about the drool')" />
+              <input type="text" value={trigger.roundNotes || ''} onChange={(e) => update('roundNotes', e.target.value)} placeholder="each round: a | b | c (optional)" style={{ flex: 1, minWidth: '140px' }}
+                title="Round-by-round guidance between start and end, separated by ' | ' — the last one repeats if there are more rounds" />
+            </>)}
+          </>
+        );
+      }
+
+      case 'story_pump':
+        return (
+          <>
+            <select value={trigger.enabled === true ? 'on' : 'off'} onChange={(e) => update('enabled', e.target.value === 'on')} style={{ width: '95px' }}
+              title="Narrative only: OFF = the pump is out of the story for the rest of the session (nobody operates it, it never runs in the prose). Your physical controls are not affected.">
+              <option value="off">Disable</option>
+              <option value="on">Enable</option>
+            </select>
+            {trigger.enabled !== true && (
+              <input type="text" value={trigger.value || ''} onChange={(e) => update('value', e.target.value)} placeholder="why (e.g. the pump's motor burns out)" style={{ flex: 1, minWidth: '140px' }} />
+            )}
+          </>
+        );
+      case 'set_gauge_visible':
+        return (
+          <select value={trigger.enabled === false ? 'off' : 'on'} onChange={(e) => update('enabled', e.target.value === 'on')} style={{ width: '60px' }}
+            title="ON: a readable gauge is in the scene — characters may quote capacity numbers. OFF: they describe fullness only in words.">
+            <option value="on">ON</option>
+            <option value="off">OFF</option>
+          </select>
+        );
+
       case 'char_capacity': {
         return (
           <>
@@ -821,6 +1021,7 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
       case 'toggle_pumpable':
         return (
           <>
+            {renderMemberRefPicker({ baseLabel: members[0]?.name || 'Base character', title: 'Whose inflation-target status changes' })}
             <select value={trigger.enabled ? 'on' : 'off'} onChange={(e) => update('enabled', e.target.value === 'on')} style={{ width: '60px' }}>
               <option value="on">ON</option>
               <option value="off">OFF</option>
@@ -888,9 +1089,17 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
   const currentLabel = triggerTypes.find(t => t.value === effectiveTypeValue)?.label || trigger.type;
   // `hidden` types (e.g. send_player_message) resolve for display above but are kept OUT of the
   // add-dropdown — they're reached via an in-row mode picker instead of picked directly.
-  const filteredTypes = (typeSearch
-    ? triggerTypes.filter(t => t.label.toLowerCase().includes(typeSearch.toLowerCase()))
-    : triggerTypes).filter(t => !t.hidden);
+  const visibleTypes = triggerTypes.filter(t => !t.hidden);
+  const filteredTypes = typeSearch
+    ? visibleTypes.filter(t => t.label.toLowerCase().includes(typeSearch.toLowerCase()))
+    : typeCat
+      ? visibleTypes.filter(t => (CATEGORY_OF[t.value]?.key || 'other') === typeCat)
+      : [];
+  // Categories that actually have an action available here (pumpable / manual-pump gating).
+  const availableCats = [
+    ...ACTION_CATEGORIES.filter(c => visibleTypes.some(t => CATEGORY_OF[t.value]?.key === c.key)),
+    ...(visibleTypes.some(t => !CATEGORY_OF[t.value]) ? [{ key: 'other', label: '… Other' }] : []),
+  ];
 
   return (
     <>
@@ -900,9 +1109,9 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
         <button
           type="button"
           className="trigger-type-btn"
-          onClick={() => { setTypeOpen(!typeOpen); setTypeSearch(''); }}
+          onClick={() => { setTypeOpen(!typeOpen); setTypeSearch(''); setTypeCat(trigger.type ? (CATEGORY_OF[effectiveTypeValue]?.key || null) : null); }}
         >
-          {currentLabel}
+          {trigger.type ? currentLabel : 'Choose action…'}
         </button>
         {typeOpen && (
           <div className="trigger-type-dropdown">
@@ -915,6 +1124,14 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
               autoFocus
             />
             <div className="trigger-type-list">
+              {!typeSearch && !typeCat && availableCats.map(c => (
+                <div key={c.key} className="trigger-type-option trigger-type-cat" onClick={() => setTypeCat(c.key)}>
+                  {c.label} <span style={{ float: 'right', opacity: 0.5 }}>›</span>
+                </div>
+              ))}
+              {!typeSearch && typeCat && (
+                <div className="trigger-type-option trigger-type-back" onClick={() => setTypeCat(null)}>‹ All categories</div>
+              )}
               {filteredTypes.map(t => (
                 <div
                   key={t.value}
@@ -922,6 +1139,7 @@ function TriggerRow({ trigger, onChange, onRemove, hideRemove, dragProps, isPump
                   onClick={() => { onChange({ ...trigger, type: t.value }); setTypeOpen(false); }}
                 >
                   {t.label}
+                  {typeSearch && CATEGORY_OF[t.value] && <span style={{ float: 'right', opacity: 0.45, fontSize: '0.85em' }}>{CATEGORY_OF[t.value].label.replace(/^\S+\s/, '')}</span>}
                 </div>
               ))}
             </div>

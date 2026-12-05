@@ -162,6 +162,20 @@ function ModelTab() {
           setSaved(true);
           setTimeout(() => setSaved(false), 2000);
         } catch (error) {
+          if (error?.code === 'STALE_PROFILE') {
+            // Snapshot belonged to a profile that's no longer active — resync to the server's truth
+            // instead of writing the old profile back.
+            try {
+              const fresh = await api.getSettings();
+              if (fresh?.llm) {
+                setLlmSettings({ ...fresh.llm, streaming: fresh.llm.streaming ?? true });
+                lastPersistedRef.current = fresh.llm;
+                setEndpointStandard(fresh.llm.endpointStandard || 'openai');
+                setSelectedProfileId(fresh.llm.activeProfileId || null);
+              }
+            } catch (_) { /* non-fatal */ }
+            return;
+          }
           console.error('Failed to auto-save settings:', error);
           showError('Failed to save setting — reverting');
           // Roll back local state to the last known-good values so the UI does
@@ -574,7 +588,18 @@ function ModelTab() {
                     updated.supportsSystemRole = testResult.supportsSystemRole;
                     setLlmSettings(prev => ({ ...prev, supportsSystemRole: testResult.supportsSystemRole }));
                   }
-                  await persistSettings(updated);
+                  // Persist ONLY the auto-detected fields, tagged with the profile they were detected
+                  // for. This test can finish after the user already picked another profile; writing
+                  // the whole mount-time snapshot back reverted the selection (e.g. back to AI Horde).
+                  // The backend rejects the patch if the active profile has changed since.
+                  try {
+                    await api.updateLlmSettings({
+                      activeProfileId: settings.llm.activeProfileId,
+                      contextTokens: updated.contextTokens,
+                      promptTemplate: updated.promptTemplate,
+                      supportsSystemRole: updated.supportsSystemRole,
+                    });
+                  } catch (_) { /* stale (profile switched meanwhile) — ignore */ }
                 }
               } catch (e) {
                 setConnectionStatus('offline');
@@ -768,7 +793,7 @@ function ModelTab() {
       setNewProfileName('');
       setShowNewProfileInput(false);
       // Update settings to track active profile
-      await api.updateLlmSettings({ ...llmSettings, activeProfileId: newProfile.id });
+      await api.updateLlmSettings({ ...llmSettings, activeProfileId: newProfile.id, switchProfile: true });
     } catch (error) {
       console.error('Failed to create profile:', error);
     }
@@ -1742,6 +1767,26 @@ function ModelTab() {
                   max={0.5}
                   step={0.01}
                   info="Probability threshold for token exclusion"
+                />
+              </div>
+              <div className="sampler-grid" style={{ marginTop: 10, opacity: lockSamplers ? 0.5 : 1, pointerEvents: lockSamplers ? 'none' : 'auto' }}>
+                <Slider
+                  label="Adaptive-P Target"
+                  value={llmSettings.adaptiveTarget ?? 0}
+                  onChange={(v) => updateSetting('adaptiveTarget', v)}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  info="Adaptive-P sampler (llama.cpp / KoboldCpp): steers toward tokens around this probability for more varied prose. 0 = off. Watch [pump on] tag reliability when testing — like XTC, it can eat tags."
+                />
+                <Slider
+                  label="Adaptive-P Decay"
+                  value={llmSettings.adaptiveDecay ?? 0.9}
+                  onChange={(v) => updateSetting('adaptiveDecay', v)}
+                  min={0}
+                  max={0.99}
+                  step={0.01}
+                  info="How quickly Adaptive-P adapts (higher = smoother)"
                 />
               </div>
             </div>

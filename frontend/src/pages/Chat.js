@@ -5,8 +5,9 @@ import { useError } from '../context/ErrorContext';
 import { toastPresetByKey } from '../toastPresets';
 import { API_BASE, CONFIG, isInstructor } from '../config';
 import ConstantReminderModal from '../components/modals/ConstantReminderModal';
-import PlayerChoiceModal from '../components/modals/PlayerChoiceModal';
-import ChooseMultiModal from '../components/modals/ChooseMultiModal';
+import ChoiceBar from '../components/chat/ChoiceBar';
+import PumpSetupPanel from '../components/chat/PumpSetupPanel';
+import PromptInspector from '../components/chat/PromptInspector';
 import ChatMiniGame from '../components/minigames/ChatMiniGame';
 import { substituteVariables } from '../utils/variableSubstitution';
 import { formatMessageContent } from '../utils/messageFormatter';
@@ -15,6 +16,8 @@ import { getPortraitForCapacity, getPortraitTransition } from '../utils/stagedPo
 import PortraitDisplay from '../components/chat/PortraitDisplay';
 import StatusBadges from '../components/StatusBadges';
 import { AutoPumpRows } from '../components/AutoPumpHeader';
+import MemberCapacityGauge from '../components/chat/MemberCapacityGauge';
+import { maxVolumeFor, ccText } from '../utils/volume';
 import { EMOTIONS } from '../constants/stateValues';
 import MediaBubble from '../components/chat/MediaBubble';
 import SilentAudioPlayer from '../components/chat/SilentAudioPlayer';
@@ -82,97 +85,14 @@ function PumpStatusItem({ deviceIp, status }) {
   );
 }
 
-// Group-member capacity gauge — click to open a single vertical slider (same interaction
-// as the persona gauge) and adjust that member's inflation individually.
-function MemberCapacityGauge({ name, capacity, onChangeCapacity }) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState(0);
-  const ref = useRef(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e) => {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [open]);
-
-  const toggleOpen = (e) => {
-    e.stopPropagation();
-    if (!open) setValue(Math.round(capacity || 0));
-    setOpen(!open);
-  };
-
-  const makeUpdater = (track, getClientY) => (ev) => {
-    const rect = track.getBoundingClientRect();
-    const pct = Math.round(Math.max(0, Math.min(100, ((rect.bottom - getClientY(ev)) / rect.height) * 100)));
-    setValue(pct);
-    onChangeCapacity(pct);
-  };
-
-  return (
-    <span
-      ref={ref}
-      className="multichar-member-gauge"
-      title={`${name}'s capacity: ${Math.round(capacity || 0)}% — click to adjust`}
-      style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 3, marginLeft: 2, cursor: 'pointer' }}
-      role="button" tabIndex={0}
-      onClick={toggleOpen}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleOpen(e); } }}
-    >
-      <span style={{ position: 'relative', display: 'inline-block', width: 28, height: 5, borderRadius: 3, background: 'rgba(255,255,255,0.25)', overflow: 'hidden' }}>
-        <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${Math.min(capacity || 0, 100)}%`, background: '#e05a7a' }} />
-      </span>
-      <span style={{ fontSize: 10 }}>{Math.round(capacity || 0)}%</span>
-      {open && (
-        <span className="char-cap-slider-popup member-cap-slider-popup" onClick={(e) => e.stopPropagation()}>
-          <span className="capacity-slider-label">{value}%</span>
-          <div
-            className="capacity-slider-track char-cap-track"
-            onMouseDown={(e) => {
-              e.stopPropagation();
-              const update = makeUpdater(e.currentTarget, (ev) => ev.clientY);
-              update(e);
-              const onMove = (ev) => update(ev);
-              const onUp = () => {
-                document.removeEventListener('mousemove', onMove);
-                document.removeEventListener('mouseup', onUp);
-              };
-              document.addEventListener('mousemove', onMove);
-              document.addEventListener('mouseup', onUp);
-            }}
-            onTouchStart={(e) => {
-              e.stopPropagation();
-              const update = makeUpdater(e.currentTarget, (ev) => ev.touches[0].clientY);
-              update(e);
-              const onMove = (ev) => { ev.preventDefault(); update(ev); };
-              const onEnd = () => {
-                document.removeEventListener('touchmove', onMove);
-                document.removeEventListener('touchend', onEnd);
-              };
-              document.addEventListener('touchmove', onMove, { passive: false });
-              document.addEventListener('touchend', onEnd);
-            }}
-          >
-            <div className="capacity-slider-fill" style={{ height: `${value}%` }} />
-            <div className="capacity-slider-thumb" style={{ bottom: `${value}%` }} />
-          </div>
-          <span className="capacity-slider-min">0</span>
-        </span>
-      )}
-    </span>
-  );
-}
-
 function Chat() {
   const { messages, sendChatMessage, sendWsMessage, characters, setCharacters, personas, settings, setSettings, sessionState, setSessionState, api, treeChooseMultiData, confirmTreeChooseMulti, selectMemberData, respondSelectMember, treePlayerInputData, respondTreePlayerInput, treeMiniGameData, respondTreeMiniGame, reportTreeMiniGameMiss, checkpointChoiceData, respondCheckpointChoice, toggleMemberMute, setPumpReady, advanceNext, devices, infiniteCycles, controlMode, setOnChatPage, sessionLoading, connectionProfiles, pumpStatus } = useApp();
   const { showError, showInfo, showWarning, showSuccess, showToast } = useError();
   const [inputValue, setInputValue] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [showPumpSetup, setShowPumpSetup] = useState(false);
+  const [inspectMsg, setInspectMsg] = useState(null); // 🔍 Prompt Inspector target
   // Current pick in the tree Select Member popup (defaults to the first eligible member).
-  const [selectMemberPick, setSelectMemberPick] = useState('');
-  useEffect(() => { setSelectMemberPick(selectMemberData?.members?.[0]?.id || ''); }, [selectMemberData]);
   // Tree Player Input popup row values (seeded from each row's default when the form arrives).
   const [treeInputVals, setTreeInputVals] = useState([]);
   useEffect(() => { setTreeInputVals((treePlayerInputData?.rows || []).map(r => r.def ?? '')); }, [treePlayerInputData]);
@@ -257,9 +177,6 @@ function Chat() {
   const navigate = useNavigate();
 
   // Character capacity slider
-  const [showCharCapSlider, setShowCharCapSlider] = useState(false);
-  const [charCapSliderValue, setCharCapSliderValue] = useState(0);
-  const charCapRef = useRef(null);
 
   // Challenge result display (for inline challenges)
 
@@ -679,19 +596,6 @@ function Chat() {
     return () => clearTimeout(timer);
   }, [api, showWarning, showInfo]);
 
-  // Close character capacity slider when clicking outside
-  useEffect(() => {
-    const handleCharCapClickOutside = (e) => {
-      if (charCapRef.current && !charCapRef.current.contains(e.target)) {
-        setShowCharCapSlider(false);
-      }
-    };
-    if (showCharCapSlider) {
-      document.addEventListener('mousedown', handleCharCapClickOutside);
-      return () => document.removeEventListener('mousedown', handleCharCapClickOutside);
-    }
-  }, [showCharCapSlider]);
-
   // Close quick menu when clicking outside
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -1066,6 +970,11 @@ function Chat() {
 
     const messageText = inputValue.trim();
 
+    // Typing your own reply while a Player Choice is waiting = a custom answer: the scripted choice
+    // is dismissed (backend aborts that choice's script, like ✕) and the message goes out normally.
+    // Instructor pre-req choices are required and stay up (the backend ignores this for them).
+    if (checkpointChoiceData) sendWsMessage('choice_custom_answer', {});
+
     // Dismiss story progression panel on send
     setStoryProgressionVisible(false);
     setStoryProgressionSuggestions([]);
@@ -1190,8 +1099,9 @@ function Chat() {
   const cancelAllPending = () => {
     if (window.confirm('Cancel all pending actions?')) sendWsMessage('cancel_all_pending', {});
   };
+  // Long-press works ANY time (not only while » is lit) — queued/generating sequences often have no
+  // gate showing, and that's exactly when you want to cancel them. The confirm guards mis-presses.
   const startNextLongPress = () => {
-    if (!sessionState.nextGateActive) return;
     nextLongPress.current.fired = false;
     nextLongPress.current.timer = setTimeout(() => {
       nextLongPress.current.fired = true;
@@ -1682,6 +1592,7 @@ function Chat() {
               sendWsMessage('update_pain', { pain: level });
             }}
             capacity={sessionState.capacity || 0}
+            volumeText={ccText(sessionState.capacity, maxVolumeFor(null, activePersona, false))}
             onCapacityChange={(cap) => {
               setSessionState(prev => ({ ...prev, capacity: cap }));
               sendWsMessage('update_capacity', { capacity: cap });
@@ -1849,15 +1760,20 @@ function Chat() {
             title={controlMode === 'simulated' ? 'Simulation mode active' : 'Emergency stop'}>
             ⚠️
           </button>
-          {/* Font size − / + and the ⚙ clear-menu (real buttons in the header now) */}
-          <button type="button" className="mch-btn" onClick={decreaseFontSize} disabled={chatFontSize <= 10} title="Decrease font size">−</button>
-          <button type="button" className="mch-btn" onClick={increaseFontSize} disabled={chatFontSize >= 32} title="Increase font size">+</button>
+          {/* ⚙ menu: text size − / + and the clear options (font buttons live in here to save header room) */}
           <div className="mch-gear-wrap">
-            <button type="button" className="mch-btn" onClick={() => setShowClearMenu(prev => !prev)} title="Clear options">⚙</button>
+            <button type="button" className="mch-btn" onClick={() => setShowClearMenu(prev => !prev)} title="Text size &amp; clear options">⚙</button>
             {showClearMenu && (
               <>
                 <div className="clear-menu-overlay" onClick={() => setShowClearMenu(false)} />
                 <div className="clear-menu">
+                  <div className="clear-menu-header">Text size</div>
+                  <div className="clear-menu-font-row">
+                    <button type="button" className="clear-menu-font-btn" onClick={decreaseFontSize} disabled={chatFontSize <= 10} title="Decrease font size">−</button>
+                    <span className="clear-menu-font-value">{chatFontSize}px</span>
+                    <button type="button" className="clear-menu-font-btn" onClick={increaseFontSize} disabled={chatFontSize >= 32} title="Increase font size">+</button>
+                  </div>
+                  <button className="clear-menu-item" onClick={() => { setShowPumpSetup(true); setShowClearMenu(false); }}>🎭 Scene & pump setup…</button>
                   <div className="clear-menu-header">Clear</div>
                   <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'screen' }); setShowClearMenu(false); }}>Screen</button>
                   <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'context' }); setShowClearMenu(false); }}>Context</button>
@@ -1866,12 +1782,16 @@ function Chat() {
             )}
           </div>
           {/* NEXT (») — double width; long-press = cancel all pending actions */}
-          <button type="button" className={`mch-btn mch-next ${sessionState.nextGateActive ? 'active' : ''}`}
-            onClick={nextGateClick} disabled={!sessionState.nextGateActive}
+          {/* » only exists while something is queued/running (or a » gate is waiting): tap = next,
+              hold = cancel everything pending. Hidden otherwise — nothing to advance or cancel. */}
+          {(sessionState.nextGateActive || sessionState.pendingWork) && (
+          <button type="button" className={`mch-btn mch-next ${sessionState.nextGateActive ? 'active' : 'inactive'}`}
+            onClick={nextGateClick} aria-disabled={!sessionState.nextGateActive}
             onTouchStart={startNextLongPress} onTouchEnd={endNextLongPress} onTouchCancel={endNextLongPress}
             onContextMenu={(e) => e.preventDefault()}
             aria-label="Next message"
-            title={sessionState.nextGateActive ? 'Next — tap when you’ve read this message (hold to cancel all pending actions)' : 'Next (lights up when a message sequence pauses)'}>»</button>
+            title={sessionState.nextGateActive ? 'Next — tap when you’ve read this message (hold to cancel all pending actions)' : 'Something is queued — hold to cancel all pending actions'}>»</button>
+          )}
           {/* REPLY — square speech-bubble toggle (auto-reply on/off) */}
           <button type="button" className={`mch-btn mch-reply ${sessionState.autoReply ? 'on' : 'off'}`}
             onClick={() => sendWsMessage('set_auto_reply', { enabled: !sessionState.autoReply })}
@@ -1899,24 +1819,8 @@ function Chat() {
           <div className="chat-font-controls">
             <button
               className="font-size-btn"
-              onClick={decreaseFontSize}
-              title="Decrease font size"
-              disabled={chatFontSize <= 10}
-            >
-              -
-            </button>
-            <button
-              className="font-size-btn"
-              onClick={increaseFontSize}
-              title="Increase font size"
-              disabled={chatFontSize >= 32}
-            >
-              +
-            </button>
-            <button
-              className="font-size-btn"
               onClick={() => setShowClearMenu(prev => !prev)}
-              title="Clear options"
+              title="Text size &amp; clear options"
               style={{ fontSize: '0.75rem' }}
             >
               ⚙
@@ -1925,6 +1829,13 @@ function Chat() {
               <>
                 <div className="clear-menu-overlay" onClick={() => setShowClearMenu(false)} />
                 <div className="clear-menu">
+                  <div className="clear-menu-header">Text size</div>
+                  <div className="clear-menu-font-row">
+                    <button type="button" className="clear-menu-font-btn" onClick={decreaseFontSize} disabled={chatFontSize <= 10} title="Decrease font size">−</button>
+                    <span className="clear-menu-font-value">{chatFontSize}px</span>
+                    <button type="button" className="clear-menu-font-btn" onClick={increaseFontSize} disabled={chatFontSize >= 32} title="Increase font size">+</button>
+                  </div>
+                  <button className="clear-menu-item" onClick={() => { setShowPumpSetup(true); setShowClearMenu(false); }}>🎭 Scene & pump setup…</button>
                   <div className="clear-menu-header">Clear</div>
                   <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'screen' }); setShowClearMenu(false); }}>
                     Screen
@@ -2004,6 +1915,9 @@ function Chat() {
                           onClick={() => handleEditMessage(msg)}
                           title="Edit message"
                         >✏️</button>
+                        {msg.sender === 'character' && (
+                          <button className="msg-btn" onClick={() => setInspectMsg(msg)} title="See exactly what was sent to the AI for this reply">🔍</button>
+                        )}
                         {msg.sender === 'character' && ttsInfo?.enabled && (
                           <button className="msg-btn" onClick={() => speakMessage(msg)} title="Speak this message">🔊</button>
                         )}
@@ -2120,94 +2034,10 @@ function Chat() {
             </div>
           )}
 
-          {/* Inline checkpoint injection player choice */}
-          {checkpointChoiceData && (
-            <div className="message message-choice">
-              <div className="message-header">
-                <span className="message-sender">Choice</span>
-              </div>
-              <div className="choice-inline-container">
-                <PlayerChoiceModal
-                  choiceData={checkpointChoiceData}
-                  onChoice={respondCheckpointChoice}
-                  subContext={subContext}
-                  compact={true}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Inline Trigger Tree choose_multi (multi-select) display */}
-          {treeChooseMultiData && (
-            <div className="message message-choice">
-              <div className="message-header">
-                <span className="message-sender">Choose</span>
-              </div>
-              <div className="choice-inline-container">
-                <ChooseMultiModal
-                  choiceData={treeChooseMultiData}
-                  onConfirm={confirmTreeChooseMulti}
-                  subContext={subContext}
-                  compact={true}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Inline Trigger Tree Select Member popup: dropdown of the eligible group members.
-              OK stores the pick in [SelectedChar] and resumes the tree; Cancel aborts the run. */}
-          {selectMemberData && (
-            <div className="message message-choice">
-              <div className="message-header">
-                <span className="message-sender">Select a character</span>
-              </div>
-              <div className="choice-inline-container" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '8px 10px' }}>
-                {selectMemberData.prompt && <span style={{ width: '100%' }}>{selectMemberData.prompt}</span>}
-                <select value={selectMemberPick || selectMemberData.members?.[0]?.id || ''}
-                  onChange={(e) => setSelectMemberPick(e.target.value)} style={{ flex: 1, minWidth: 160 }}>
-                  {(selectMemberData.members || []).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                </select>
-                <button type="button" className="btn btn-primary btn-sm"
-                  onClick={() => respondSelectMember(selectMemberPick || selectMemberData.members?.[0]?.id || null)}>OK</button>
-                <button type="button" className="btn btn-secondary btn-sm" title="Cancel — aborts this trigger sequence"
-                  onClick={() => respondSelectMember(null)}>Cancel</button>
-              </div>
-            </div>
-          )}
 
           {/* Inline Trigger Tree Player Input form: label + numbox/text per row. OK stores each
               row as [PlayerInput:Row#] (and any configured CharVars) and resumes the tree;
               Cancel aborts the run. */}
-          {treePlayerInputData && (
-            <div className="message message-choice">
-              <div className="message-header">
-                <span className="message-sender">Your input</span>
-              </div>
-              <div className="choice-inline-container" style={{ padding: '8px 10px' }}>
-                {treePlayerInputData.prompt && <div style={{ marginBottom: 6 }}>{treePlayerInputData.prompt}</div>}
-                {(treePlayerInputData.rows || []).map((r, i) => (
-                  <div key={r.n} style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 6 }}>
-                    <span style={{ minWidth: 120, textAlign: 'right' }}>{r.label}</span>
-                    {r.type === 'num' ? (
-                      <input type="number" min={r.min} max={r.max} value={treeInputVals[i] ?? ''}
-                        onChange={(e) => setTreeInputVals(v => v.map((x, xi) => (xi === i ? e.target.value : x)))}
-                        style={{ width: 110 }} title={`${r.min}–${r.max}`} />
-                    ) : (
-                      <input type="text" value={treeInputVals[i] ?? ''}
-                        onChange={(e) => setTreeInputVals(v => v.map((x, xi) => (xi === i ? e.target.value : x)))}
-                        style={{ flex: 1, minWidth: 140 }} />
-                    )}
-                  </div>
-                ))}
-                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => respondTreePlayerInput(treeInputVals)}>OK</button>
-                  <button type="button" className="btn btn-secondary btn-sm" title="Cancel — aborts this trigger sequence"
-                    onClick={() => respondTreePlayerInput(null)}>Cancel</button>
-                </div>
-              </div>
-            </div>
-          )}
-
           {/* Inline Trigger Tree Call MiniGame (Phase 5) */}
           {treeMiniGameData && (
             <div className="message message-choice">
@@ -2222,6 +2052,42 @@ function Chat() {
 
           <div ref={messagesEndRef} />
         </div>
+
+        {showPumpSetup && <PumpSetupPanel onClose={() => setShowPumpSetup(false)} />}
+        {inspectMsg && <PromptInspector message={inspectMsg} onClose={() => setInspectMsg(null)} />}
+
+        {/* Choice Bar — whatever the story is asking right now, docked above the input (was inline chat bubbles). */}
+        <ChoiceBar
+          choiceData={checkpointChoiceData} onChoice={respondCheckpointChoice}
+          multiData={treeChooseMultiData} onConfirmMulti={confirmTreeChooseMulti}
+          selectData={selectMemberData} onSelectMember={respondSelectMember}
+          subContext={subContext}
+        />
+
+        {/* Player Input popup — docked above the input like the Choice Bar (was an in-chat bubble). */}
+        {treePlayerInputData && (
+          <div className="choice-bar">
+            {treePlayerInputData.prompt && <div className="cb-prompt open">{treePlayerInputData.prompt}</div>}
+            <div className="cb-input-rows">
+              {(treePlayerInputData.rows || []).map((r, i) => (
+                <label key={r.n} className="cb-input-row">
+                  <span>{r.label}</span>
+                  {r.type === 'num' ? (
+                    <input type="number" min={r.min} max={r.max} value={treeInputVals[i] ?? ''}
+                      onChange={(e) => setTreeInputVals(v => v.map((x, xi) => (xi === i ? e.target.value : x)))}
+                      style={{ width: 100 }} title={`${r.min}–${r.max}`} />
+                  ) : (
+                    <input type="text" value={treeInputVals[i] ?? ''}
+                      onChange={(e) => setTreeInputVals(v => v.map((x, xi) => (xi === i ? e.target.value : x)))}
+                      style={{ flex: 1, minWidth: 120 }} />
+                  )}
+                </label>
+              ))}
+              <button type="button" className="cb-chip cb-chip-confirm" onClick={() => respondTreePlayerInput(treeInputVals)}>OK</button>
+              <button type="button" className="cb-chip cb-chip-aux cb-chip-cancel" title="Cancel — aborts this trigger sequence" onClick={() => respondTreePlayerInput(null)}>✕</button>
+            </div>
+          </div>
+        )}
 
         <div
           className="chat-input-resize-handle"
@@ -2278,17 +2144,20 @@ function Chat() {
                 )}
               </div>
 
-              {/* 3 · font − */}
-              <button type="button" className="pc-input-btn" onClick={decreaseFontSize} disabled={chatFontSize <= 10} title="Decrease font size">−</button>
-              {/* 4 · font + */}
-              <button type="button" className="pc-input-btn" onClick={increaseFontSize} disabled={chatFontSize >= 32} title="Increase font size">+</button>
-              {/* 5 · ⚙ clear menu */}
+              {/* ⚙ menu: text size, scene & pump setup, clear (font − / + live in here now) */}
               <div className="pc-gear-wrap">
-                <button type="button" className="pc-input-btn" onClick={() => setShowClearMenu(prev => !prev)} title="Clear options">⚙</button>
+                <button type="button" className="pc-input-btn" onClick={() => setShowClearMenu(prev => !prev)} title="Text size, scene & pump setup, clear">⚙</button>
                 {showClearMenu && (
                   <>
                     <div className="clear-menu-overlay" onClick={() => setShowClearMenu(false)} />
                     <div className="clear-menu">
+                      <div className="clear-menu-header">Text size</div>
+                      <div className="clear-menu-font-row">
+                        <button type="button" className="clear-menu-font-btn" onClick={decreaseFontSize} disabled={chatFontSize <= 10} title="Decrease font size">−</button>
+                        <span className="clear-menu-font-value">{chatFontSize}px</span>
+                        <button type="button" className="clear-menu-font-btn" onClick={increaseFontSize} disabled={chatFontSize >= 32} title="Increase font size">+</button>
+                      </div>
+                      <button className="clear-menu-item" onClick={() => { setShowPumpSetup(true); setShowClearMenu(false); }}>🎭 Scene & pump setup…</button>
                       <div className="clear-menu-header">Clear</div>
                       <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'screen' }); setShowClearMenu(false); }}>Screen</button>
                       <button className="clear-menu-item" onClick={() => { sendWsMessage('clear_chat', { mode: 'context' }); setShowClearMenu(false); }}>Context</button>
@@ -2297,14 +2166,16 @@ function Chat() {
                 )}
               </div>
               {/* 6 · NEXT » (+ flashing ✕ = cancel all pending, shown while a gate holds) */}
+              {(sessionState.nextGateActive || sessionState.pendingWork) && (
               <button
                 type="button"
                 className={`pc-input-btn pc-next ${sessionState.nextGateActive ? 'active' : ''}`}
                 onClick={() => { if (sessionState.nextGateActive) advanceNext(); }}
                 disabled={!sessionState.nextGateActive}
-                title={sessionState.nextGateActive ? 'Next — click when you’ve read this message' : 'Next (lights up when a message sequence pauses)'}
+                title={sessionState.nextGateActive ? 'Next — click when you’ve read this message' : 'Something is queued — use ✕ to cancel it'}
               >»</button>
-              {sessionState.nextGateActive && (
+              )}
+              {(sessionState.nextGateActive || sessionState.pendingWork || sessionState.actionBusy || !!checkpointChoiceData || !!treeChooseMultiData || !!selectMemberData || !!treePlayerInputData || !!treeMiniGameData) && (
                 <button
                   type="button"
                   className="pc-input-btn pc-cancel-pending"
@@ -2501,6 +2372,7 @@ function Chat() {
                     sendWsMessage('update_pain', { pain: level });
                   }}
                   capacity={sessionState.capacity || 0}
+                  volumeText={ccText(sessionState.capacity, maxVolumeFor(null, activePersona, false))}
                   onCapacityChange={(cap) => {
                     setSessionState(prev => ({ ...prev, capacity: cap }));
                     sendWsMessage('update_capacity', { capacity: cap });
@@ -2617,9 +2489,7 @@ function Chat() {
                       <MemberCapacityGauge
                         name={m.name || 'Character'}
                         capacity={memberCap}
-                        onChangeCapacity={(pct) => isBaseMember
-                          ? sendWsMessage('update_character_capacity', { characterCapacity: pct })
-                          : sendWsMessage('update_member_capacity', { memberId: m.id, capacity: pct })}
+                        volumeText={ccText(memberCap, maxVolumeFor(activeCharacter, m, isBaseMember))}
                       />
                     )}
                     {m.isPumpable && (
@@ -2652,16 +2522,11 @@ function Chat() {
               title={(sessionState.pumpReady?.character ?? false) ? 'Pump connected — click to disconnect' : 'Not pump-connected — click to connect (AI may inflate them)'}
             >🔃</button>
           )}
-          {/* Character Capacity Gauge + Pain Emoji - top left of portrait */}
+          {/* Character Capacity Gauge + Pain Emoji - top left of portrait (display-only; adjust via the auto-pump row gauge) */}
           {activeCharacter?.isPumpable && (
             <div
               className="char-inflate-overlay"
-              ref={charCapRef}
-              onClick={() => {
-                if (!showCharCapSlider) setCharCapSliderValue(sessionState.characterCapacity || 0);
-                setShowCharCapSlider(!showCharCapSlider);
-              }}
-              style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+              title="Set capacity from the gauge in the auto-pump row above the chat"
             >
               <div className="char-capacity-gauge">
                 <div className="char-gauge-bg"></div>
@@ -2672,6 +2537,10 @@ function Chat() {
                 <div className="char-gauge-center"></div>
                 <span className="char-gauge-value">{sessionState.characterCapacity || 0}%</span>
               </div>
+              {(() => {
+                const vt = ccText(sessionState.characterCapacity, maxVolumeFor(activeCharacter, activeCharacter?.multiChar?.characters?.[0], true));
+                return vt ? <span className="char-gauge-volume" title="Mock volume (capacity × Volume at 100%)">{vt}</span> : null;
+              })()}
               <span className="char-pain-emoji">
                 {(() => {
                   const cap = sessionState.characterCapacity || 0;
@@ -2680,53 +2549,6 @@ function Chat() {
                   return emojis[painLevel];
                 })()}
               </span>
-              {showCharCapSlider && (
-                <div className="char-cap-slider-popup" onClick={(e) => e.stopPropagation()}>
-                  <span className="capacity-slider-label">{charCapSliderValue}%</span>
-                  <div
-                    className="capacity-slider-track char-cap-track"
-                    onMouseDown={(e) => {
-                      const track = e.currentTarget;
-                      const update = (ev) => {
-                        const rect = track.getBoundingClientRect();
-                        const pct = Math.round(Math.max(0, Math.min(100, ((rect.bottom - ev.clientY) / rect.height) * 100)));
-                        setCharCapSliderValue(pct);
-                        sendWsMessage('update_character_capacity', { characterCapacity: pct });
-                      };
-                      update(e);
-                      const onMove = (ev) => update(ev);
-                      const onUp = () => {
-                        document.removeEventListener('mousemove', onMove);
-                        document.removeEventListener('mouseup', onUp);
-                      };
-                      document.addEventListener('mousemove', onMove);
-                      document.addEventListener('mouseup', onUp);
-                    }}
-                    onTouchStart={(e) => {
-                      const track = e.currentTarget;
-                      const update = (ev) => {
-                        const touch = ev.touches[0];
-                        const rect = track.getBoundingClientRect();
-                        const pct = Math.round(Math.max(0, Math.min(100, ((rect.bottom - touch.clientY) / rect.height) * 100)));
-                        setCharCapSliderValue(pct);
-                        sendWsMessage('update_character_capacity', { characterCapacity: pct });
-                      };
-                      update(e);
-                      const onMove = (ev) => { ev.preventDefault(); update(ev); };
-                      const onEnd = () => {
-                        document.removeEventListener('touchmove', onMove);
-                        document.removeEventListener('touchend', onEnd);
-                      };
-                      document.addEventListener('touchmove', onMove, { passive: false });
-                      document.addEventListener('touchend', onEnd);
-                    }}
-                  >
-                    <div className="capacity-slider-fill" style={{ height: `${charCapSliderValue}%` }} />
-                    <div className="capacity-slider-thumb" style={{ bottom: `${charCapSliderValue}%` }} />
-                  </div>
-                  <span className="capacity-slider-min">0</span>
-                </div>
-              )}
             </div>
           )}
           {/* Character Pump Toggle Button - top center of portrait, right of gauge */}

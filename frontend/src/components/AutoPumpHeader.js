@@ -1,5 +1,7 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
+import MemberCapacityGauge from './chat/MemberCapacityGauge';
+import { maxVolumeFor, ccText } from '../utils/volume';
 
 // Auto-pump rows: one compact row per pumpable character in the session —
 // name · live capacity · AUTO-PUMP toggle. The toggle's armed state lives in AppContext
@@ -8,7 +10,7 @@ import { useApp } from '../context/AppContext';
 //   • AutoPumpHeader (default export) — fixed strip hanging from the desktop top frame
 //   • AutoPumpRows — embedded in-flow under the mobile chat header (Chat.js)
 export function AutoPumpRows() {
-  const { characters, settings, sessionState, toggleAutoPump } = useApp();
+  const { characters, settings, sessionState, toggleAutoPump, sendWsMessage } = useApp();
 
   const active = (characters || []).find(c => c.id === settings?.activeCharacterId);
   if (!active) return null;
@@ -22,9 +24,10 @@ export function AutoPumpRows() {
         id: m.id,
         name: m.name,
         isBase: !!mm[0] && m.id === mm[0].id,
-        cap: mm[0] && m.id === mm[0].id ? (sessionState.characterCapacity ?? 0) : (sessionState.memberCapacities?.[m.id] ?? 0)
+        cap: mm[0] && m.id === mm[0].id ? (sessionState.characterCapacity ?? 0) : (sessionState.memberCapacities?.[m.id] ?? 0),
+        maxCc: maxVolumeFor(active, m, !!mm[0] && m.id === mm[0].id)
       }))
-    : (active.isPumpable ? [{ id: 'base', name: active.name, isBase: true, cap: sessionState.characterCapacity ?? 0 }] : []);
+    : (active.isPumpable ? [{ id: 'base', name: active.name, isBase: true, cap: sessionState.characterCapacity ?? 0, maxCc: maxVolumeFor(active, mm[0], true) }] : []);
 
   if (!rows.length) return null;
 
@@ -36,7 +39,17 @@ export function AutoPumpRows() {
         return (
           <div className="auto-pump-row" key={r.id}>
             <span className="apr-name" title={r.name}>{r.name}</span>
-            <span className="apr-cap">{Math.round(r.cap)}%</span>
+            {/* Tap the gauge to set this character's capacity (moved here from the portrait overlay). */}
+            <MemberCapacityGauge
+              name={r.name}
+              capacity={r.cap}
+              className="apr-cap"
+              popupClassName="apr-cap-slider-popup"
+              volumeText={ccText(r.cap, r.maxCc)}
+              onChangeCapacity={(pct) => r.isBase
+                ? sendWsMessage('update_character_capacity', { characterCapacity: pct })
+                : sendWsMessage('update_member_capacity', { memberId: r.id, capacity: pct })}
+            />
             <button type="button"
               className={`apr-btn ${on ? 'on' : ''}`}
               onClick={() => toggleAutoPump(r.isBase ? '' : r.id, !on)}

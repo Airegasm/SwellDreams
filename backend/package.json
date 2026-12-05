@@ -1,6 +1,6 @@
 {
   "name": "swelldreams-backend",
-  "version": "7.0.4",
+  "version": "8.0.0",
   "description": "SwellDreams - Single-player inflation roleplay backend",
   "main": "server.js",
   "engines": {

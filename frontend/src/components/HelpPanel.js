@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import GettingStartedTab from './help/GettingStartedTab';
 import ConversationsTab from './help/ConversationsTab';
 import SystemTab from './help/SystemTab';
-import FlowTab from './help/FlowTab';
+import StoryToolsTab from './help/StoryToolsTab';
 import ExternalApisTab from './help/ExternalApisTab';
 import './HelpPanel.css';
 
@@ -11,7 +11,7 @@ const TABS = [
   { id: 'conversations', label: 'Conversations' },
   { id: 'external-apis', label: 'External APIs' },
   { id: 'system', label: 'System' },
-  { id: 'flow', label: 'Flow' }
+  { id: 'story-tools', label: 'Story Tools' }
 ];
 
 function HelpPanel({ isOpen, onClose }) {
@@ -77,8 +77,8 @@ function HelpPanel({ isOpen, onClose }) {
         return <ExternalApisTab />;
       case 'system':
         return <SystemTab />;
-      case 'flow':
-        return <FlowTab />;
+      case 'story-tools':
+        return <StoryToolsTab />;
       default:
         return <GettingStartedTab />;
     }

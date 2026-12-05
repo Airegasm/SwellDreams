@@ -146,3 +146,7 @@
   .post-welcome-trigger-row .drag-handle { font-size: 1.25rem; }
   .post-welcome-trigger-row .btn-remove { font-size: 1.5rem; padding: 0 8px; }
 }
+
+/* Two-step action picker: categories first, then that category's actions. */
+.trigger-type-option.trigger-type-cat { font-weight: 600; }
+.trigger-type-option.trigger-type-back { opacity: 0.7; font-size: 0.9em; border-bottom: 1px solid rgba(255,255,255,0.08); }

@@ -158,7 +158,7 @@ function EventTriggersSection({ events = [], onChange, rowProps = {}, source = '
             </label>
             <button type="button" className="btn btn-sm btn-danger" style={{ marginLeft: 'auto' }} onClick={() => remove(b.id)} title="Delete this event trigger">🗑️</button>
           </div>
-          <ScopeTreeSection label="" hint="" refValue={b.ref} onChange={(r) => update(b.id, { ref: r })}
+          <ScopeTreeSection defaultOnce={b.event === 'every_reply' || b.event === 'random'} label="" hint="" refValue={b.ref} onChange={(r) => update(b.id, { ref: r })}
             defaultName="Event Script" source={source} rowProps={rowProps} />
         </div>
       ))}

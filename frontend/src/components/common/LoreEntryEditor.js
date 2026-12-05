@@ -70,6 +70,17 @@ function LoreEntryEditor({ entry, onChange, showEnabled = false, showTarget = tr
             </label>
           </div>
           <div className="dict-adv-row">
+            <label className="dict-adv-field" title="Once triggered, stays active for this many MORE replies even if the keyword isn't mentioned again (0 = off)">Sticky
+              <input type="number" min={0} max={50} value={e.sticky ?? ''} placeholder="0" onChange={(ev) => set({ sticky: ev.target.value === '' ? '' : Math.max(0, parseInt(ev.target.value, 10) || 0) })} />
+            </label>
+            <label className="dict-adv-field" title="After it ends, it can't trigger again for this many replies (0 = off)">Cooldown
+              <input type="number" min={0} max={50} value={e.cooldown ?? ''} placeholder="0" onChange={(ev) => set({ cooldown: ev.target.value === '' ? '' : Math.max(0, parseInt(ev.target.value, 10) || 0) })} />
+            </label>
+            <label className="dict-adv-field" title="Can't trigger before this reply number of the session (slow-burn reveals; 0 = off)">Delay
+              <input type="number" min={0} max={500} value={e.delay ?? ''} placeholder="0" onChange={(ev) => set({ delay: ev.target.value === '' ? '' : Math.max(0, parseInt(ev.target.value, 10) || 0) })} />
+            </label>
+          </div>
+          <div className="dict-adv-row">
             {showTarget && (
               <label className="dict-adv-field" title="Where this entry is shown">Display position
                 <select value={e.target || 'character'} onChange={(ev) => set({ target: ev.target.value })}>

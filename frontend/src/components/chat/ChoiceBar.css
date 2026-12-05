@@ -1,0 +1,92 @@
+/* Choice Bar — docked between the chat scroll and the input. Never scrolls away with the chat. */
+.choice-bar {
+  position: relative;
+  flex-shrink: 0;
+  padding: 6px 10px 6px;
+  background: var(--skin-input-bg, linear-gradient(180deg, #23262c 0%, #1a1d21 100%));
+  border-top: 1px solid var(--border-color, #3d4147);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 20;
+  animation: cbSlideUp 0.18s ease-out;
+}
+@keyframes cbSlideUp { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.cb-prompt {
+  all: unset;
+  display: block;
+  font-size: 0.78rem;
+  color: var(--text-secondary, #aab);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.cb-prompt.open { white-space: normal; color: var(--text-primary, #e8e8e8); }
+
+.cb-row { display: flex; align-items: flex-start; gap: 8px; }
+.cb-heading {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary, #99a);
+  padding-top: 7px;
+}
+/* Wrap to at most two rows; beyond that the chip area scrolls instead of growing. */
+.cb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 72px;
+  overflow-y: auto;
+  flex: 1;
+  min-width: 0;
+}
+.cb-chip {
+  min-height: 0 !important;  /* beat the global 44px mobile touch-target rule */
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  border: 1px solid var(--skin-player-outline, #4caf50);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary, #e8e8e8);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.cb-chip:hover { background: rgba(255, 255, 255, 0.12); }
+.cb-chip:active { transform: scale(0.97); }
+.cb-chip-on { background: rgba(76, 175, 80, 0.25); border-color: #4caf50; }
+.cb-chip-aux { border-color: #5a5f69; padding: 0 10px; }
+.cb-chip-cancel { color: #f08080; }
+.cb-chip-confirm { border-color: #4caf50; background: rgba(76, 175, 80, 0.35); }
+.cb-chip:disabled { opacity: 0.4; cursor: default; }
+
+/* Long-press / tap-to-read description bubble, floats above the bar */
+.cb-peek {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(100% + 6px);
+  padding: 8px 28px 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-card, #1e2127);
+  border: 1px solid var(--border-color, #3d4147);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  font-size: 0.85rem;
+  color: var(--text-primary, #e8e8e8);
+  z-index: 30;
+}
+.cb-peek-close { position: absolute; top: 6px; right: 8px; opacity: 0.6; }
+.cb-input-rows { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cb-input-row { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; }
+.cb-input-row input { min-height: 0; height: 30px; }

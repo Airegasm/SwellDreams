@@ -15,11 +15,33 @@ function parseParagraph(para, speakerNames) {
     }
   }
 
-  // Parse *action* segments
+  // Parse *action* segments. Quotes are tracked so *emphasis* INSIDE "dialogue" renders as emphasis,
+  // not as an action span (it used to get the action style mid-sentence).
   let i = 0;
   let currentText = '';
+  let inQuote = false;
 
   while (i < para.length) {
+    const qc = para[i];
+    if (qc === '"' || qc === '\u201C' || qc === '\u201D') {
+      inQuote = qc === '\u201C' ? true : qc === '\u201D' ? false : !inQuote;
+      currentText += qc;
+      i++;
+      continue;
+    }
+    if (para[i] === '*' && inQuote) {
+      const closeIdx = para.indexOf('*', i + 1);
+      const quoteEnd = para.slice(i + 1).search(/["\u201D]/);
+      // A closing * before the dialogue ends → emphasis; otherwise drop the stray asterisk.
+      if (closeIdx !== -1 && (quoteEnd === -1 || closeIdx < i + 1 + quoteEnd) && closeIdx > i + 1) {
+        if (currentText) { segments.push({ type: 'text', content: currentText }); currentText = ''; }
+        segments.push({ type: 'emph', content: para.slice(i + 1, closeIdx) });
+        i = closeIdx + 1;
+      } else {
+        i++;
+      }
+      continue;
+    }
     if (para[i] === '*') {
       // Check if this asterisk touches a word on its right
       if (i + 1 < para.length && para[i + 1] !== ' ' && para[i + 1] !== '*') {
@@ -100,6 +122,8 @@ export function formatMessageContent(text, playerName, characterName, multiCharN
       if (seg.type === 'speaker') {
         const cls = seg.speakerType === 'player' ? 'player-speaker' : 'char-speaker';
         result.push(<span key={key} className={`speaker-prefix ${cls}`}>{seg.content}</span>);
+      } else if (seg.type === 'emph') {
+        result.push(<em key={key}>{seg.content}</em>);
       } else if (seg.type === 'action') {
         result.push(<span key={key} className="action-text">{seg.content}</span>);
       } else {

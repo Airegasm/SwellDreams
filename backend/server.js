@@ -1153,7 +1153,8 @@ const DATA_FILES = {
   // Automatic Pumps (#30): named pump entities that OWN the calibration + device-control limits and
   // BIND to a device/outlet. Additive layer — binding pushes calibrationTime/isPrimaryPump onto the
   // bound device so the device-keyed capacity engine is untouched.
-  pumps: path.join(DATA_DIR, 'pumps.json')
+  pumps: path.join(DATA_DIR, 'pumps.json'),
+  storyDevices: path.join(DATA_DIR, 'story-devices.json') // shared Story Devices library (props, not pumps)
 };
 
 // Helper to get calibration/label key for a device (ip or ip:childId)
@@ -1495,6 +1496,53 @@ function computeTrueCapacityUnrounded() {
   }
   return Math.max(0, total + (sessionState.capacityOffset || 0));
 }
+
+// ---- Simulated pump ----
+// No pump configured, or the pump didn't respond: run the capacity counter as if it were running —
+// same duration, the primary pump's calibration (or 60s to full), the capacity multiplier — so the
+// story and gauge keep working with nothing plugged in. Respects gauge freezes and the 100% ceiling.
+let simPumpTimer = null;
+let simPumpUntil = 0;
+let simPumpNoted = false;
+function stopSimulatedPump() {
+  if (simPumpTimer) { clearInterval(simPumpTimer); simPumpTimer = null; }
+  simPumpUntil = 0;
+  sessionState.simulatedPumpOn = false;
+  broadcast('simulated_pump', { active: false });
+}
+function runSimulatedPump(action, seconds, reason) {
+  if (action === 'off') { stopSimulatedPump(); return; }
+  const secs = Math.max(1, Number(seconds) || 5);
+  simPumpUntil = Date.now() + secs * 1000;
+  sessionState.simulatedPumpOn = true;
+  broadcast('simulated_pump', { active: true, seconds: secs, reason });
+  if (!simPumpNoted) {
+    simPumpNoted = true;
+    broadcast('trigger_toast', { text: `Pump ${reason === 'no pump configured' ? 'not set up' : 'not reachable'} — simulating (the gauge still fills)`, preset: 'midnight' });
+  }
+  console.log(`[SimPump] ON for ${secs}s (${reason})`);
+  if (simPumpTimer) return; // already ticking — the new end time simply extends the run
+  simPumpTimer = setInterval(() => {
+    try {
+      if (Date.now() >= simPumpUntil) { stopSimulatedPump(); console.log('[SimPump] OFF (duration reached)'); return; }
+      if (typeof isGaugeFrozen === 'function' && isGaugeFrozen()) return;
+      const st = loadData(DATA_FILES.settings) || {};
+      const allowOver = !!st.globalCharacterControls?.allowOverInflation;
+      if (!allowOver && (sessionState.capacity || 0) >= 100) { stopSimulatedPump(); return; }
+      const pump = getPrimaryPumpDevice(loadData(DATA_FILES.devices) || []);
+      const cal = Number(pump?.calibrationTime) > 0 ? Number(pump.calibrationTime) : 60;
+      const mult = Number(st.globalCharacterControls?.autoCapacityMultiplier) || Number(sessionState.capacityModifier) || 1;
+      sessionState.capacityOffset = (sessionState.capacityOffset || 0) + (100 / cal) * mult;
+      const next = Math.round(computeTrueCapacityUnrounded());
+      if (next !== sessionState.capacity) {
+        sessionState.capacity = next;
+        if (sessionState.capacity > 0) sessionState.preInflationGateMet = true;
+        broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: sessionState.preInflationGateMet });
+      }
+    } catch (e) { console.error('[SimPump] tick failed:', e?.message || e); }
+  }, 1000);
+}
+aiDeviceControl.setSimulatedPumpHandler(runSimulatedPump);
 
 const forcedPumpExemptions = new Map(); // deviceKey -> exemptUntilMs (Infinity for latch/cycle)
 function exemptForcedRun(id, seconds) {
@@ -4809,12 +4857,17 @@ async function executeTrigger(trigger, source, character, settings) {
             exemptForcedRun(id); // latch-style forced on — exempt until the device turns off
             broadcast('ai_device_control', { device: 'pump', action: 'on', deviceName: pump.label || pump.name || 'Pump' });
           }
+        } else {
+          // No pump configured → simulated run so the gauge still fills (timed, or 30s for a latch-style on).
+          const simDur = Number(substituteAllVariables(String(trigger.duration ?? '')));
+          runSimulatedPump('on', Number.isFinite(simDur) && simDur > 0 && !String(trigger.durationMode || '').startsWith('percent') ? simDur : 30, 'no pump configured');
         }
         break;
       }
 
       case 'pump_off': {
         sessionState.playerIsInflating = false; // an explicit off ends any latched-pump mode
+        stopSimulatedPump();
         const devices = loadData(DATA_FILES.devices) || [];
         const pump = getPrimaryPumpDevice(devices);
         if (pump) {
@@ -4847,10 +4900,8 @@ async function executeTrigger(trigger, source, character, settings) {
       case 'set_attribute': {
         const activeStory = character.stories?.find(s => s.id === character.activeStoryId) || character.stories?.[0];
         if (activeStory && trigger.trait) {
-          // For multichar, trigger.targetMember routes to that member's attributes
-          const store = resolveAttributeStore(activeStory, trigger.targetMember);
-          store[trigger.trait] = trigger.value ?? 50;
-          await saveCharacterAsync(character);
+          // Session-only (the card keeps its authored sliders). Multichar: targetMember picks the member.
+          setSceneSub(attrKeyFor(trigger.targetMember), 'attrs', trigger.trait, Math.max(0, Math.min(100, Number(trigger.value ?? 50))));
         }
         break;
       }
@@ -4911,6 +4962,12 @@ async function executeTrigger(trigger, source, character, settings) {
           const target = (profile?.rangeSets || []).find(rs => rs.id === trigger.value || (rs.name || '').toLowerCase() === String(trigger.value).toLowerCase());
           if (target) {
             sessionState.activeRangeSetId = target.id;
+            // Converted profile: its range content lives in a beat set — switch that too.
+            if (profile?.migratedToBeats) {
+              const st = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
+              const bs = (st?.beatSets || []).find(b => b.fromRangeSet === target.id);
+              if (bs) { sessionState.activeBeatSetId = bs.id; sessionState.beatFired = {}; }
+            }
             console.log(`[Trigger/${source}] Switched range set to ${target.name} (${target.id})`);
           } else {
             console.log(`[Trigger/${source}] Range set "${trigger.value}" not found in active profile`);
@@ -4922,9 +4979,7 @@ async function executeTrigger(trigger, source, character, settings) {
       case 'set_persona_attribute': {
         const persona = activePersona || (settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null);
         if (persona && trigger.trait) {
-          persona.attributes = persona.attributes || {};
-          persona.attributes[trigger.trait] = trigger.value ?? 50;
-          await savePersonaAsync(persona);
+          setSceneSub('player', 'attrs', trigger.trait, Math.max(0, Math.min(100, Number(trigger.value ?? 50)))); // session-only
           console.log(`[Trigger/${source}] Set persona ${trigger.trait} to ${trigger.value}`);
         }
         break;
@@ -4933,10 +4988,11 @@ async function executeTrigger(trigger, source, character, settings) {
       case 'nudge_attribute': {
         const nudgeStory = character.stories?.find(s => s.id === character.activeStoryId) || character.stories?.[0];
         if (nudgeStory && trigger.trait) {
-          const store = resolveAttributeStore(nudgeStory, trigger.targetMember);
-          const current = store[trigger.trait] ?? 50;
-          store[trigger.trait] = Math.max(0, Math.min(100, current + (parseInt(trigger.value) || 0)));
-          await saveCharacterAsync(character);
+          const k = attrKeyFor(trigger.targetMember);
+          const authored = k === 'base' ? (nudgeStory.attributes || {}) : (nudgeStory.memberAttributes?.[k] || {});
+          const current = attrOverride(k)[trigger.trait] ?? authored[trigger.trait] ?? 50;
+          const next = Math.max(0, Math.min(100, current + (parseInt(trigger.value) || 0)));
+          setSceneSub(k, 'attrs', trigger.trait, next); // session-only
           console.log(`[Trigger/${source}] Nudged char ${trigger.trait}${trigger.targetMember ? ` (${trigger.targetMember})` : ''}: ${current} → ${store[trigger.trait]}`);
         }
         break;
@@ -4945,11 +5001,10 @@ async function executeTrigger(trigger, source, character, settings) {
       case 'nudge_persona_attribute': {
         const persona = activePersona || (settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null);
         if (persona && trigger.trait) {
-          persona.attributes = persona.attributes || {};
-          const current = persona.attributes[trigger.trait] ?? 0;
-          persona.attributes[trigger.trait] = Math.max(0, Math.min(100, current + (parseInt(trigger.value) || 0)));
-          await savePersonaAsync(persona);
-          console.log(`[Trigger/${source}] Nudged persona ${trigger.trait}: ${current} → ${persona.attributes[trigger.trait]}`);
+          const current = attrOverride('player')[trigger.trait] ?? (persona.attributes || {})[trigger.trait] ?? 0;
+          const next = Math.max(0, Math.min(100, current + (parseInt(trigger.value) || 0)));
+          setSceneSub('player', 'attrs', trigger.trait, next); // session-only
+          console.log(`[Trigger/${source}] Nudged persona ${trigger.trait}: ${current} → ${next}`);
         }
         break;
       }
@@ -4973,6 +5028,108 @@ async function executeTrigger(trigger, source, character, settings) {
         sessionState.characterCapacity = Math.max(0, Math.min(200, parseInt(trigger.value) || 0));
         broadcast('character_capacity_update', { characterCapacity: sessionState.characterCapacity, elapsed: 0, inflating: !!charInflationTimer });
         break;
+
+      case 'set_scene_state': {
+        // Set Scene State: one field (emotion / outfit / restraint) for the player, the base
+        // character or a group member. Value accepts macros; empty = clear (restraint/outfit) or
+        // neutral (emotion). Feeds [Emotion]/[CharEmotion:x]/[Outfit]/... and the SCENE STATE prompt block.
+        const ssField = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100'].includes(trigger.field) ? trigger.field : 'emotion';
+        const ssVal = String(substituteAllVariables(String(trigger.value ?? ''), { isPromptText: true }) || '').trim();
+        ensureSceneState();
+        let ssKey;
+        if (trigger.target === 'player') ssKey = 'player';
+        else {
+          const ref = resolveMemberRef(trigger.targetMember, character);
+          if (ref === null) { console.warn(`[Trigger/${source}] set_scene_state: target '${trigger.targetMember}' matches no member — skipped`); break; }
+          ssKey = ref ? ref : 'base';
+        }
+        const ssPrev = (ssKey === 'player' && ssField === 'emotion') ? sessionState.emotion : (sessionState.sceneState[ssKey]?.[ssField] || '');
+        if (ssKey === 'player' && ssField === 'emotion') {
+          sessionState.emotion = ssVal || 'neutral';
+        } else {
+          sessionState.sceneState[ssKey] = { ...(sessionState.sceneState[ssKey] || {}), [ssField]: ssVal };
+        }
+        // Optional "for N rounds": revert afterwards, with optional end guidance ("the cuffs come off…").
+        const ssRounds = parseInt(trigger.rounds, 10);
+        if (ssRounds > 0) {
+          if (!Array.isArray(sessionState.timedState)) sessionState.timedState = [];
+          sessionState.timedState = sessionState.timedState.filter(t => !(t.key === ssKey && t.field === ssField));
+          sessionState.timedState.push({ key: ssKey, field: ssField, prev: ssPrev, remaining: ssRounds, used: 0,
+            endText: trigger.endText ? substituteAllVariables(String(trigger.endText), { isPromptText: true }) : '',
+            roundNotes: roundNoteList(trigger.roundNotes).map(x => substituteAllVariables(x, { isPromptText: true })) });
+        }
+        broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
+        console.log(`[Trigger/${source}] set_scene_state ${ssKey}.${ssField} = "${ssVal}"`);
+        break;
+      }
+
+      case 'use_story_device': {
+        // Put a Story Device (by name) on someone for N rounds — from checkpoints, trees, buttons.
+        const lib = loadData(DATA_FILES.storyDevices) || [];
+        const want = String(trigger.value || '').trim().toLowerCase();
+        const dev = lib.find(d => d.id === trigger.value || (d.name || '').toLowerCase() === want);
+        if (!dev) { console.warn(`[Trigger/${source}] use_story_device: '${trigger.value}' not in the Story Devices library — skipped`); break; }
+        let on = 'player';
+        if (trigger.target !== 'player') {
+          const ref = resolveMemberRef(trigger.targetMember, character);
+          if (ref === null) { console.warn(`[Trigger/${source}] use_story_device: target '${trigger.targetMember}' matches no member — skipped`); break; }
+          on = ref || 'base';
+        }
+        useStoryDevice(dev, on, String(substituteAllVariables(String(trigger.by || ''), { isPromptText: true }) || ''), trigger.rounds ?? 3, `trigger:${source}`,
+          trigger.endText ? substituteAllVariables(String(trigger.endText), { isPromptText: true }) : '', trigger.roundNotes || '');
+        break;
+      }
+
+      case 'remove_story_device': {
+        // Take a device off early (blank name = whatever is on that person).
+        if (!Array.isArray(sessionState.activeDevices)) break;
+        let on = 'player';
+        if (trigger.target !== 'player') { const ref = resolveMemberRef(trigger.targetMember, character); on = ref ? ref : 'base'; }
+        const want = String(trigger.value || '').trim().toLowerCase();
+        const hit = sessionState.activeDevices.filter(d => d.on === on && (!want || (d.name || '').toLowerCase() === want));
+        sessionState.activeDevices = sessionState.activeDevices.filter(d => !hit.includes(d));
+        for (const d of hit) addSteer(d.endText ? `The ${d.name} comes off now: ${d.endText}` : `The ${d.name} is taken off / put away now — describe that briefly, then it is no longer in use.`, 1, `device-off:${d.deviceId}:${d.on}`);
+        broadcast('active_devices_update', { devices: sessionState.activeDevices });
+        break;
+      }
+
+      case 'fire_event': {
+        // Fire a saved story Event (steer / direction pick / actions).
+        await fireEvent(String(trigger.value || trigger.eventId || '').trim(), character, settings, `trigger:${source}`);
+        break;
+      }
+
+      case 'set_beat_set': {
+        sessionState.activeBeatSetId = String(trigger.value || trigger.beatSetId || '').trim() || null; // id or name
+        sessionState.beatFired = {}; // a new beat set starts with all its beats armed
+        console.log(`[Trigger/${source}] set_beat_set → ${sessionState.activeBeatSetId || '(default)'}`);
+        break;
+      }
+
+      case 'story_pump': {
+        // Narrative pump switch: OFF = the pump is out of the story for the rest of the session (broken,
+        // taken away…) — nobody operates it, it never runs in the prose, no pump-tag instructions.
+        // Physical controls are untouched. ON brings it back.
+        if (trigger.enabled !== true) { // default = disable
+          const reason = String(substituteAllVariables(String(trigger.value || ''), { isPromptText: true }) || '').trim();
+          sessionState.storyPumpDisabled = { reason };
+          addSteer(reason ? `The pump is out of action now: ${reason}. Show that happening.` : 'The pump is out of action now — show that happening.', 1, 'story-pump-off');
+        } else {
+          sessionState.storyPumpDisabled = null;
+          addSteer('The pump is available again.', 1, 'story-pump-on');
+        }
+        console.log(`[Trigger/${source}] story pump ${trigger.enabled !== true ? 'DISABLED' : 'enabled'}`);
+        break;
+      }
+
+      case 'set_gauge_visible': {
+        // A readable gauge enters/leaves the scene → whether characters may quote capacity numbers.
+        ensureSceneState();
+        sessionState.gaugeVisible = trigger.enabled !== false;
+        broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: sessionState.gaugeVisible, emotion: sessionState.emotion });
+        console.log(`[Trigger/${source}] set_gauge_visible = ${sessionState.gaugeVisible}`);
+        break;
+      }
 
       case 'char_capacity': {
         // Char Capacity action: set/inc/dec the base character's or a pumpable member's capacity.
@@ -5061,10 +5218,24 @@ async function executeTrigger(trigger, source, character, settings) {
       }
 
       case 'toggle_pumpable': {
-        character.isPumpable = !!trigger.enabled;
-        if (trigger.enabled) {
-          if (trigger.sync) character.charSyncCalibrationWithPlayer = true;
-          else if (trigger.calTime) character.characterCalibrationTime = trigger.calTime;
+        // Base character (default) or a group member (targetMember). Saved to the card, like before.
+        const tpRef = resolveMemberRef(trigger.targetMember, character);
+        if (tpRef === null) { console.warn(`[Trigger/${source}] toggle_pumpable: target '${trigger.targetMember}' matches no member — skipped`); break; }
+        const tpMembers = character.multiChar?.characters || [];
+        if (tpRef) {
+          const tpIdx = tpMembers.findIndex(m => m && m.id === tpRef);
+          if (tpIdx < 0) break;
+          tpMembers[tpIdx] = { ...tpMembers[tpIdx], isPumpable: !!trigger.enabled };
+          if (!trigger.enabled) stopMemberInflation(tpRef); // a member taken off the pump stops inflating
+        } else {
+          character.isPumpable = !!trigger.enabled;
+          if (character.multiChar?.enabled && tpMembers[0]) tpMembers[0] = { ...tpMembers[0], isPumpable: !!trigger.enabled };
+          if (trigger.enabled) {
+            if (trigger.sync) character.charSyncCalibrationWithPlayer = true;
+            else if (trigger.calTime) character.characterCalibrationTime = trigger.calTime;
+          } else {
+            stopCharacterInflation();
+          }
         }
         await saveCharacterAsync(character);
         break;
@@ -5084,31 +5255,26 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
 
       case 'set_char_inflate_desire':
-        character.charInflateDesire = trigger.value || 'neutral';
-        await saveCharacterAsync(character);
+        setSceneSub('base', 'disp', 'charInflateDesire', trigger.value || 'neutral'); // session-only
         break;
 
       case 'set_char_pop_desire':
-        character.charPopDesire = trigger.value || 'terrified';
-        await saveCharacterAsync(character);
+        setSceneSub('base', 'disp', 'charPopDesire', trigger.value || 'terrified'); // session-only
         break;
 
       case 'set_char_desire_inflate_others':
-        character.desireToInflateOthers = trigger.value || 'none';
-        await saveCharacterAsync(character);
+        setSceneSub('base', 'disp', 'desireToInflateOthers', trigger.value || 'none'); // session-only
         break;
 
       case 'set_char_desire_pop_others':
-        character.desireToPopOthers = trigger.value || 'none';
-        await saveCharacterAsync(character);
+        setSceneSub('base', 'disp', 'desireToPopOthers', trigger.value || 'none'); // session-only
         break;
 
       case 'set_persona_inflate_desire': {
         const persona = activePersona || (settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null);
         if (persona) {
-          persona.inflationDesire = trigger.value || 'neutral';
-          await savePersonaAsync(persona);
-          console.log(`[Trigger/${source}] Set persona inflate desire to ${persona.inflationDesire}`);
+          setSceneSub('player', 'disp', 'inflationDesire', trigger.value || 'neutral'); // session-only
+          console.log(`[Trigger/${source}] Set persona inflate desire to ${trigger.value}`);
         }
         break;
       }
@@ -5116,9 +5282,8 @@ async function executeTrigger(trigger, source, character, settings) {
       case 'set_persona_pop_desire': {
         const persona = activePersona || (settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null);
         if (persona) {
-          persona.popDesire = trigger.value || 'terrified';
-          await savePersonaAsync(persona);
-          console.log(`[Trigger/${source}] Set persona pop desire to ${persona.popDesire}`);
+          setSceneSub('player', 'disp', 'popDesire', trigger.value || 'terrified'); // session-only
+          console.log(`[Trigger/${source}] Set persona pop desire to ${trigger.value}`);
         }
         break;
       }
@@ -5126,9 +5291,8 @@ async function executeTrigger(trigger, source, character, settings) {
       case 'set_persona_inflate_others': {
         const persona = activePersona || (settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null);
         if (persona) {
-          persona.desireToInflateOthers = trigger.value || 'none';
-          await savePersonaAsync(persona);
-          console.log(`[Trigger/${source}] Set persona desire to inflate others to ${persona.desireToInflateOthers}`);
+          setSceneSub('player', 'disp', 'desireToInflateOthers', trigger.value || 'none'); // session-only
+          console.log(`[Trigger/${source}] Set persona desire to inflate others to ${trigger.value}`);
         }
         break;
       }
@@ -5136,9 +5300,8 @@ async function executeTrigger(trigger, source, character, settings) {
       case 'set_persona_pop_others': {
         const persona = activePersona || (settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null);
         if (persona) {
-          persona.desireToPopOthers = trigger.value || 'none';
-          await savePersonaAsync(persona);
-          console.log(`[Trigger/${source}] Set persona desire to pop others to ${persona.desireToPopOthers}`);
+          setSceneSub('player', 'disp', 'desireToPopOthers', trigger.value || 'none'); // session-only
+          console.log(`[Trigger/${source}] Set persona desire to pop others to ${trigger.value}`);
         }
         break;
       }
@@ -5500,9 +5663,10 @@ function buildMemberInflationLines(character) {
     else if (cap <= 85) desc = 'massively distended, skin pulled tight';
     else if (cap <= 95) desc = 'enormous, straining at maximum capacity';
     else desc = 'beyond full, dangerously over-inflated';
-    lines.push(`${m.name}'s belly is at ${cap}% capacity: ${desc}. Describe ${m.name} at exactly this level — no more, no less.`);
+    lines.push(`${m.name}'s belly is ${capAt(cap)}${desc}. Describe ${m.name} at exactly this level — no more, no less.`);
   });
   if (!lines.length) return '';
+  if (!isGaugeVisible()) lines.push(GAUGE_HIDDEN_RULE);
   return `\n=== GROUP MEMBER INFLATION STATES ===\n${lines.join('\n')}\n=== END GROUP MEMBER INFLATION STATES ===\n`;
 }
 
@@ -5512,6 +5676,7 @@ function buildMemberInflationLines(character) {
  * per-member lines for group members with their own capacity set.
  */
 function buildCharacterInflationContext(character) {
+  if (character) character = { ...character, ...dispOverrides('base') }; // session overrides (triggers)
   const memberLines = buildMemberInflationLines(character);
   if (!character?.isPumpable) return memberLines;
   const cap = sessionState.characterCapacity || 0;
@@ -5531,10 +5696,9 @@ function buildCharacterInflationContext(character) {
   else if (cap <= 95) bellyDesc = 'enormous, straining at maximum capacity';
   else bellyDesc = 'beyond full, dangerously over-inflated';
 
-  // Pain level mapped evenly from 0-100%
-  const painLevel = Math.min(10, Math.floor(cap / 10));
-  const painLabels = ['None', 'Minimal', 'Mild', 'Uncomfortable', 'Moderate', 'Distracting', 'Distressing', 'Intense', 'Severe', 'Agonizing', 'Excruciating'];
-  const painLabel = painLabels[painLevel] || 'None';
+  // Pain level from capacity, scaled by the card's Pain Tolerance
+  const painLevel = painFromCapacity(cap, sessionState.sceneState?.base?.painTolerance || character.painTolerance);
+  const painLabel = PAIN_LABELS[painLevel] || 'None';
 
   // Knowledge level
   const knowledgeMap = {
@@ -5567,17 +5731,23 @@ function buildCharacterInflationContext(character) {
     : '';
 
   let context = `\n=== ${charName.toUpperCase()}'S INFLATION STATE ===\n`;
-  context += `${charName}'s belly is at ${cap}% capacity: ${bellyDesc}. Pain: ${painLabel} (${painLevel}/10).\n`;
-  context += `Burst threshold: ${burstPercent}% (currently ${burstProximity}% of the way to popping).${burstWarning}\n`;
+  context += `${charName}'s belly is ${capAt(cap)}${bellyDesc}. Pain: ${painLabel} (${painLevel}/10).\n`;
+  if (isGaugeVisible()) {
+    context += `Burst threshold: ${burstPercent}% (currently ${burstProximity}% of the way to popping).${burstWarning}\n`;
+  } else {
+    context += `Closeness to popping:${burstWarning || ' still well within their limit.'}\n`;
+  }
   if (cap >= burstPercent) {
     context += `${charName.toUpperCase()} HAS POPPED! They have exceeded their burst threshold. React to this catastrophic event!\n`;
   }
   context += `Inflation pump is currently ${isInflating ? 'ON and actively inflating' : 'OFF'}.\n`;
   context += `Knowledge: ${knowledge}.\n`;
-  context += `Desire: ${charName} ${desire}.\n`;
+  // Unaware of inflation ⇒ no desires about it (they can't want what they don't know exists).
+  const unaware = (character.charInflateKnowledge || 'unaware') === 'unaware';
+  if (!unaware) context += `Desire: ${charName} ${desire}.\n`;
 
   // Pop desire context at 60%+
-  if (burstProximity >= 60) {
+  if (burstProximity >= 60 && !unaware) {
     const popDesireMap = {
       terrified: `will do ANYTHING to avoid popping — begging, pleading, bargaining`,
       dreading: `deeply fears popping and is becoming increasingly desperate`,
@@ -5606,7 +5776,7 @@ function buildCharacterInflationContext(character) {
   } else {
     context += `${charName} is heavily/critically inflated. Describe: extreme pressure, drum-tight skin, every movement is strain. React strongly.\n`;
   }
-  context += `Write ${cap}% if referencing a number.\n`;
+  context += isGaugeVisible() ? `Write ${cap}% if referencing a number.\n` : `${GAUGE_HIDDEN_RULE}\n`;
   context += `=== END ${charName.toUpperCase()}'S INFLATION STATE ===\n`;
 
   return context + memberLines;
@@ -5718,6 +5888,832 @@ async function processQueuedFlowMessage() {
 }
 
 // ============================================
+// Scene state: per-character capacity start, pain, emotion, outfit, restraint, readable gauge
+// ============================================
+const PAIN_LABELS = ['None', 'Minimal', 'Mild', 'Uncomfortable', 'Moderate', 'Distracting', 'Distressing', 'Intense', 'Severe', 'Agonizing', 'Excruciating'];
+// Pain Tolerance (card / group member / persona) scales how fast pain climbs with capacity.
+// very_low hits "Severe" (8) around 50%, normal at 80%, very_high only past 100%.
+const PAIN_TOLERANCE_MULT = { very_low: 1.6, low: 1.3, normal: 1, high: 0.8, very_high: 0.65 };
+function painFromCapacity(cap, tolerance) {
+  const m = PAIN_TOLERANCE_MULT[tolerance] || 1;
+  return Math.max(0, Math.min(10, Math.floor(((Number(cap) || 0) * m) / 10)));
+}
+let _personaTolCache = { id: null, tol: 'normal', at: 0 };
+function activePersonaPainTolerance() {
+  try {
+    if (sessionState.sceneState?.player?.painTolerance) return sessionState.sceneState.player.painTolerance; // session override
+    const id = loadData(DATA_FILES.settings)?.activePersonaId;
+    if (!id) return 'normal';
+    if (_personaTolCache.id === id && Date.now() - _personaTolCache.at < 5000) return _personaTolCache.tol;
+    const tol = loadPersona(id)?.painTolerance || 'normal';
+    _personaTolCache = { id, tol, at: Date.now() };
+    return tol;
+  } catch (e) { return 'normal'; }
+}
+
+function loadActiveCardAndStory() {
+  const st = loadData(DATA_FILES.settings);
+  if (!st?.activeCharacterId) return { card: null, story: null };
+  const chars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
+  const card = chars.find(c => c.id === st.activeCharacterId) || null;
+  const story = card?.stories?.find(x => x.id === card.activeStoryId) || card?.stories?.[0] || null;
+  return { card, story };
+}
+
+// Seed everything a story defines for the START of a session: per-character starting capacity
+// (story.charStartingCapacities { base, [memberId] }, default 0), scene state
+// (story.startingSceneState { player:{outfit,restraint}, base/[memberId]:{emotion,outfit,restraint} })
+// and whether a readable gauge is in the scene (story.gaugeVisible, default false).
+// 'base' = the card itself / group member 0 (rides characterCapacity).
+function applyCharStartingCapacities(character, story) {
+  const map = story?.charStartingCapacities || {};
+  const clamp = (v) => Math.max(0, Math.min(100, parseInt(v, 10) || 0));
+  const members = character?.multiChar?.enabled ? (character.multiChar.characters || []) : [];
+  const basePumpable = !!(character?.isPumpable || (character?.multiChar?.enabled && members[0]?.isPumpable));
+  sessionState.characterCapacity = basePumpable ? clamp(map.base) : 0;
+  sessionState.characterInflationBaseCapacity = sessionState.characterCapacity;
+  const mc = {};
+  for (const m of members.slice(1)) {
+    if (m?.id && m.isPumpable && map[m.id]) mc[m.id] = clamp(map[m.id]);
+  }
+  sessionState.memberCapacities = mc;
+  sessionState.sceneState = JSON.parse(JSON.stringify(story?.startingSceneState || {}));
+  sessionState.gaugeVisible = !!story?.gaugeVisible;
+  // Story-direction steers, in-use story devices, beat once-memory and the active beat set start fresh.
+  reminderEngine.resetTimed();
+  if (typeof stopSimulatedPump === 'function' && simPumpTimer) stopSimulatedPump();
+  sessionState.timedState = [];
+  sessionState.storyPumpDisabled = null;
+  sessionState.activeSteers = [];
+  sessionState.lastPick = null;
+  sessionState.eventPicks = {};
+  sessionState.activeDevices = [];
+  sessionState.beatFired = {};
+  sessionState.activeBeatSetId = null;
+  sessionState.pendingDirectionPick = null;
+}
+
+// Lazy fallback (e.g. a session restored from before these fields existed).
+function ensureSceneState() {
+  if (sessionState.sceneState && sessionState.gaugeVisible !== undefined) return;
+  try {
+    const { story } = loadActiveCardAndStory();
+    if (!sessionState.sceneState) sessionState.sceneState = JSON.parse(JSON.stringify(story?.startingSceneState || {}));
+    if (sessionState.gaugeVisible === undefined) sessionState.gaugeVisible = !!story?.gaugeVisible;
+  } catch (e) {
+    sessionState.sceneState = sessionState.sceneState || {};
+    if (sessionState.gaugeVisible === undefined) sessionState.gaugeVisible = false;
+  }
+}
+// Is a readable capacity gauge in the scene? false → characters never quote a capacity number.
+function isGaugeVisible() { ensureSceneState(); return !!sessionState.gaugeVisible; }
+const GAUGE_HIDDEN_RULE = 'No readable gauge is in the scene: never state a percentage or number for how full anyone is — convey it only through how the belly looks and feels.';
+// "at 45% capacity: " when the gauge is readable, "" when it isn't (description carries the state).
+const capAt = (n) => (isGaugeVisible() ? `at ${n}% capacity: ` : '');
+// " (45%)" header tag / "what 45% represents" — numberless when the gauge is hidden.
+const capTag = (n) => (isGaugeVisible() ? ` (${n}%)` : '');
+const capWhat = (n) => (isGaugeVisible() ? `what ${n}% represents` : 'the current stage');
+
+// Active persona, cached briefly (prompt builders call this many times per reply).
+let _personaCache = { id: null, p: null, at: 0 };
+function activePersonaObj() {
+  try {
+    const id = loadData(DATA_FILES.settings)?.activePersonaId;
+    if (!id) return null;
+    if (_personaCache.id === id && Date.now() - _personaCache.at < 3000) return _personaCache.p;
+    const p = loadPersona(id) || null;
+    _personaCache = { id, p, at: Date.now() };
+    return p;
+  } catch (e) { return null; }
+}
+// Round-by-round guidance: text (one line per round) → array; pick the line for a 0-based round,
+// repeating the last line once the list runs out.
+const roundNoteList = (t) => (Array.isArray(t) ? t : String(t || '').split(/\n|\s\|\s/)).map(x => String(x).trim()).filter(Boolean);
+const roundNoteAt = (list, i) => (list && list.length ? list[Math.min(Math.max(0, i), list.length - 1)] : '');
+const lines1 = (t) => String(t || '').split('\n').map(x => x.replace(/^[-*•\s]+/, '').trim()).filter(Boolean);
+// "About the player" — who the player IS, carried into every card: body, how to address them, and
+// their Likes / Soft limits / Hard limits (hard limits last, for recency). Never story-specific.
+function buildPersonaProfileBlock(playerName, character) {
+  const p = activePersonaObj();
+  if (!p) return '';
+  // A card can mark its character as ignoring the player's limits — then soft/hard limits are left out.
+  const limitsWaived = !!character?.ignorePlayerLimits;
+  const name = playerName || p.displayName || 'the player';
+  const sub = (t) => substituteAllVariables(t, { playerName: name, isPromptText: true });
+  const out = [];
+  const body = String(p.bodyProfile || '').trim();
+  if (body || p.bellyShape) out.push(`${name}'s body: ${body ? sub(body) : ''}${body && p.bellyShape ? '; ' : ''}${p.bellyShape ? `as it fills, their belly ${p.bellyShape}` : ''}.`);
+  if (String(p.callMe || '').trim()) out.push(`Characters address ${name} as: ${sub(p.callMe.trim())}.`);
+  if (String(p.avoidNames || '').trim()) out.push(`Never call ${name}: ${sub(p.avoidNames.trim())}.`);
+  const likes = lines1(p.likes), soft = lines1(p.softLimits), hard = lines1(p.hardLimits);
+  if (likes.length) out.push(`${name} enjoys (lean into these when it fits): ${likes.map(sub).join('; ')}.`);
+  if (soft.length && !limitsWaived) out.push(`Soft limits (only with build-up and clear in-story consent): ${soft.map(sub).join('; ')}.`);
+  if (hard.length && !limitsWaived) out.push(`HARD LIMITS — these NEVER happen to ${name}, no matter what any character wants or the story suggests: ${hard.map(sub).join('; ')}.`);
+  if (!out.length) return '';
+  return `\n=== ABOUT ${String(name).toUpperCase()} (always true) ===\n${out.join('\n')}\n=== END ===\n`;
+}
+
+// Scene-state field for 'player' | 'base' | memberId. Player emotion lives in sessionState.emotion.
+function sceneField(key, field) {
+  ensureSceneState();
+  if (key === 'player' && field === 'emotion') return sessionState.emotion || 'neutral';
+  // Player outfit falls back to the persona's Default Outfit when the story hasn't set one.
+  if (key === 'player' && field === 'outfit' && !sessionState.sceneState?.player?.outfit) {
+    return String(activePersonaObj()?.defaultOutfit || '').trim();
+  }
+  const v = sessionState.sceneState?.[key]?.[field];
+  if (field === 'emotion') return v || 'neutral';
+  return v || '';
+}
+
+// Resolve a macro's ":Member" part → { key: 'base' | memberId, member, card, idx } or null (unknown).
+function resolveMacroMember(memberKey, settings) {
+  const st = settings || loadData(DATA_FILES.settings);
+  const chars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
+  const card = chars.find(c => c.id === st?.activeCharacterId) || null;
+  const mm = card?.multiChar?.enabled ? (card.multiChar.characters || []) : [];
+  if (!memberKey) return { key: 'base', member: mm[0] || null, card, idx: 0 };
+  const raw = memberKey.trim();
+  const k = raw.toLowerCase();
+  const idx = mm.findIndex(m => m && ((m.name || '').toLowerCase() === k || m.id === raw));
+  if (idx >= 0) return { key: idx === 0 ? 'base' : mm[idx].id, member: mm[idx], card, idx };
+  if ((card?.name || '').trim().toLowerCase() === k || (sessionState.characterName || '').trim().toLowerCase() === k) {
+    return { key: 'base', member: mm[0] || null, card, idx: 0 };
+  }
+  return null;
+}
+function charCapacityOf(t) {
+  return Math.round(t.key === 'base' ? (sessionState.characterCapacity ?? 0) : (sessionState.memberCapacities?.[t.key] ?? 0));
+}
+function charPainLevelOf(t) {
+  const tol = sessionState.sceneState?.[t.key]?.painTolerance || (t.key === 'base' ? (t.card?.painTolerance || t.member?.painTolerance) : t.member?.painTolerance);
+  return painFromCapacity(charCapacityOf(t), tol);
+}
+function charPumpOnOf(t) {
+  return t.key === 'base' ? !!charInflationTimer : memberInflationTimers.has(t.key);
+}
+// Mock volume: each card / group member / persona can set "Volume at 100%" (cc). Current volume is
+// derived from capacity (cap% × max), so it never drifts from the gauge. 0 = not set.
+function charMaxVolumeOf(t) {
+  const v = sessionState.sceneState?.[t.key]?.volumeAt100 || (t.key === 'base' ? (t.card?.volumeAt100 || t.member?.volumeAt100) : t.member?.volumeAt100);
+  return Math.max(0, parseInt(v, 10) || 0);
+}
+function charVolumeOf(t) { return Math.round(charCapacityOf(t) * charMaxVolumeOf(t) / 100); }
+function playerMaxVolume() {
+  try {
+    const ov = parseInt(sessionState.sceneState?.player?.volumeAt100, 10);
+    if (ov > 0) return ov; // session override (Set Scene State)
+    const id = loadData(DATA_FILES.settings)?.activePersonaId;
+    return id ? Math.max(0, parseInt(loadPersona(id)?.volumeAt100, 10) || 0) : 0;
+  } catch (e) { return 0; }
+}
+const fmtCc = (n) => `${Number(n).toLocaleString('en-US')} cc`;
+
+// Compact always-on state line(s) for the reply prompt: only fields that are actually set, so a
+// card that never uses scene state adds nothing.
+function buildSceneStateBlock(character, playerName) {
+  ensureSceneState();
+  const lines = [];
+  const gv = sessionState.gaugeVisible;
+  const describe = (name, key, maxVol, cap) => {
+    const bits = [];
+    if (gv && maxVol > 0) bits.push(`belly holding about ${fmtCc(Math.round(cap * maxVol / 100))} of ${fmtCc(maxVol)}`);
+    const emo = sceneField(key, 'emotion');
+    if (emo && emo !== 'neutral') bits.push(`feeling ${emo}`);
+    const outfit = sceneField(key, 'outfit');
+    if (outfit) bits.push(/^(nude|naked|nothing|bare)$/i.test(outfit.trim()) ? 'nude — wearing nothing at all' : `wearing ${outfit}`);
+    const restraint = sceneField(key, 'restraint');
+    if (restraint) bits.push(`restrained: ${restraint}`);
+    const nozzle = sceneField(key, 'nozzle');
+    if (nozzle === 'in') bits.push('the pump nozzle is inserted');
+    else if (nozzle === 'out') bits.push('the nozzle is NOT inserted yet (nothing can fill them until it is)');
+    if (bits.length) lines.push(`- ${name}: ${bits.join('; ')}.`);
+  };
+  if (playerName) describe(playerName, 'player', gv ? playerMaxVolume() : 0, sessionState.capacity || 0);
+  const mm = character?.multiChar?.enabled ? (character.multiChar.characters || []) : [];
+  const t0 = { key: 'base', card: character, member: mm[0] || null };
+  if (mm.length > 1) {
+    mm.forEach((m, i) => {
+      const t = i === 0 ? t0 : { key: m.id, card: character, member: m };
+      const pumpable = i === 0 ? !!(character.isPumpable || m.isPumpable) : !!m.isPumpable;
+      describe(i === 0 ? (character.name || m.name) : m.name, t.key, pumpable ? charMaxVolumeOf(t) : 0, charCapacityOf(t));
+    });
+  } else if (character?.name) {
+    describe(character.name, 'base', character.isPumpable ? charMaxVolumeOf(t0) : 0, charCapacityOf(t0));
+  }
+  const steer = buildSteerBlock(character);
+  const about = buildPersonaProfileBlock(playerName, character);
+  if (!lines.length) return about + steer;
+  return about + `\n=== SCENE STATE (current — stay consistent with this) ===\n${lines.join('\n')}\n=== END SCENE STATE ===\n` + steer;
+}
+
+// ============================================
+// Pump Setup — which device is on each body and who operates it (live scene state)
+// ============================================
+// sceneState[key].pumpDevice = catalog key | 'custom:<text>'; .pumpOperator = a name | 'self' | 'auto'.
+// The card/story only seeds a starting value; the chat ⚙ "Pump setup" panel, Set Scene State
+// triggers, events and beats change it live. Only the devices actually in use reach the prompt.
+const PUMP_DEVICES = {
+  // Default: real smart-plug pumps are ON/OFF only — no fictional dial for the model to keep cranking.
+  electric_fixed: { label: 'electric air pump', desc: 'a solid-state electric air pump with only an on/off switch; it always runs at the same constant rate',
+                operate: 'switches it on or off — nothing else; its speed never changes', never: 'a speed dial, turning it up or down, faster/harder/higher settings' },
+  electric:   { label: 'electric air pump', desc: 'a small electric air pump with an on/off switch and a speed dial',
+                operate: 'flips the switch on or off; the speed dial stays where it is unless someone in the story explicitly decides to change it', never: 'squeezing, pumping a handle, strokes, turning the dial up on its own every turn' },
+  bulb:       { label: 'hand bulb pump', desc: 'a palm-sized rubber squeeze bulb with a thumb release valve',
+                operate: 'squeezes the bulb (each squeeze forces in one small puff); opens the thumb valve to let air out', never: 'a switch, a dial, a motor, a handle' },
+  bike:       { label: 'bicycle floor pump', desc: 'a tall floor pump with a T-handle',
+                operate: 'raises the T-handle and drives it down — each stroke forces air in', never: 'squeezing, a switch, a dial, a motor' },
+  enema_bag:  { label: 'gravity enema bag', desc: 'a hanging bag of warm liquid with a roller clamp on the tube',
+                operate: 'opens or closes the roller clamp, hangs the bag higher for more flow', never: 'squeezing a bulb, a switch, a motor, a handle' },
+  fluid_pump: { label: 'electric fluid pump', desc: 'a motorized liquid pump with a digital speed readout',
+                operate: 'presses START or STOP, sets the speed with the plus/minus buttons', never: 'squeezing, handle strokes' },
+};
+function pumpDeviceInfo(dev) {
+  if (!dev) return null;
+  if (String(dev).startsWith('custom:')) {
+    const t = String(dev).slice(7).trim();
+    return t ? { key: 'custom', label: t, desc: t, operate: '', never: '' } : null;
+  }
+  const d = PUMP_DEVICES[dev];
+  return d ? { key: dev, ...d } : null;
+}
+// Effective device for a body: live scene state → (player only) the session pump type → electric.
+function pumpDeviceKeyFor(key) {
+  const set = sceneField(key, 'pumpDevice');
+  if (set) return set;
+  if (key === 'player') {
+    const pt = sessionState.pumpType || 'electric';
+    return pt === 'bulb' || pt === 'bike' ? pt : 'electric_fixed';
+  }
+  return 'electric_fixed';
+}
+// "Mia", "themselves" (self), or '' (automatic / unset).
+function pumpOperatorFor(key) {
+  const op = sceneField(key, 'pumpOperator');
+  if (!op || op === 'auto') return '';
+  return op === 'self' ? op : String(substituteAllVariables(op, { isPromptText: true }) || op); // "[Player]" → the persona's name
+}
+
+// ============================================
+// Steers — temporary story directions (from events, direction picks, beats)
+// ============================================
+// sessionState.activeSteers = [{ id, text, remaining, source }]; each reply uses them once.
+function addSteer(text, replies, source, endText, roundNotes) {
+  const t = String(text || '').trim();
+  if (!t) return;
+  if (!Array.isArray(sessionState.activeSteers)) sessionState.activeSteers = [];
+  const n = Math.max(1, parseInt(replies, 10) || 3);
+  // Same source replaces its previous steer instead of stacking duplicates.
+  sessionState.activeSteers = sessionState.activeSteers.filter(st => st.source !== source);
+  // endText: optional "how it wraps up" direction, sent for ONE reply after this steer expires.
+  sessionState.activeSteers.push({ id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: t, remaining: n, source: source || '',
+    endText: String(endText || '').trim(), roundNotes: roundNoteList(roundNotes), used: 0 });
+  broadcast('steers_update', { steers: sessionState.activeSteers });
+}
+// Called once per reply (runReplyScopes): expire used-up steers + in-use story devices, then count this reply.
+function tickSteers() {
+  if (Array.isArray(sessionState.activeDevices) && sessionState.activeDevices.length) {
+    // Rounds only count once the device has actually been shown to the model (announced), so a
+    // device started between replies still gets its "NEW — describe it being applied" reply.
+    sessionState.activeDevices.forEach(d => { if (d.announced) { d.used = (d.used || 0) + 1; d.remaining = d.total ? Math.max(0, d.total - d.used) : null; } });
+    const done = sessionState.activeDevices.filter(d => d.total && d.used >= d.total); // total 0 = until removed
+    sessionState.activeDevices = sessionState.activeDevices.filter(d => !(d.total && d.used >= d.total));
+    // A device that just ran out gets taken off on-screen instead of silently vanishing from context.
+    for (const d of done) addSteer(d.endText ? `The ${d.name} comes off now: ${d.endText}` : `The ${d.name} is taken off / put away now — describe that briefly, then it is no longer in use.`, 1, `device-off:${d.deviceId}:${d.on}`);
+    broadcast('active_devices_update', { devices: sessionState.activeDevices });
+  }
+  // Timed scene-state changes (Set Scene State "for N rounds"): revert when done, with end guidance.
+  if (Array.isArray(sessionState.timedState) && sessionState.timedState.length) {
+    const doneT = [];
+    sessionState.timedState.forEach(ts => { ts.remaining -= 1; ts.used = (ts.used || 0) + 1; if (ts.remaining < 0) doneT.push(ts); });
+    sessionState.timedState = sessionState.timedState.filter(ts => !doneT.includes(ts));
+    for (const ts of doneT) {
+      ensureSceneState();
+      if (ts.key === 'player' && ts.field === 'emotion') sessionState.emotion = ts.prev || 'neutral';
+      else sessionState.sceneState[ts.key] = { ...(sessionState.sceneState[ts.key] || {}), [ts.field]: ts.prev || '' };
+      if (ts.endText) addSteer(ts.endText, 1, `state-end:${ts.key}:${ts.field}`);
+    }
+    if (doneT.length) broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
+  }
+  if (!Array.isArray(sessionState.activeSteers) || !sessionState.activeSteers.length) return;
+  const ending = sessionState.activeSteers.filter(st => !(st.remaining > 0) && st.endText);
+  sessionState.activeSteers = sessionState.activeSteers.filter(st => st.remaining > 0);
+  sessionState.activeSteers.forEach(st => { st.remaining -= 1; st.used = (st.used || 0) + 1; });
+  for (const st of ending) addSteer(st.endText, 1, `${st.source}:end`);
+  broadcast('steers_update', { steers: sessionState.activeSteers });
+}
+
+// ---- Story Devices in use (props from the shared library, chosen by events) ----
+function storyDevicesFor(story) {
+  const lib = loadData(DATA_FILES.storyDevices) || [];
+  const ids = new Set(story?.storyDeviceIds || []);
+  return lib.filter(d => ids.has(d.id));
+}
+// Put a device in use for N replies: on = 'player' | 'base' | memberId; by = who uses it (name / '').
+function useStoryDevice(device, on, by, replies, source, endText, roundNotes) {
+  if (!device) return;
+  if (!Array.isArray(sessionState.activeDevices)) sessionState.activeDevices = [];
+  // One device per target at a time — a new pick replaces the previous one on that person.
+  sessionState.activeDevices = sessionState.activeDevices.filter(d => d.on !== on);
+  const raw = parseInt(replies, 10);
+  const n = Number.isFinite(raw) ? Math.max(0, raw) : 3; // 0 = until removed
+  sessionState.activeDevices.push({ deviceId: device.id, name: device.name, description: device.description || '', usage: device.usage || '',
+    on, by: by ? String(substituteAllVariables(String(by), { isPromptText: true }) || by) : '', remaining: n, total: n, used: 0, announced: false, source: source || '',
+    endText: String(endText || device.endText || '').trim(),
+    roundNotes: roundNoteList(roundNoteList(roundNotes).length ? roundNotes : device.roundNotes) });
+  broadcast('active_devices_update', { devices: sessionState.activeDevices });
+  broadcast('trigger_toast', { text: `${device.name} — in use`, preset: 'midnight' });
+  console.log(`[StoryDevices] ${device.name} in use on ${on}${by ? ` by ${by}` : ''} ${n ? `for ${n} replies` : 'until removed'}`);
+}
+
+// ============================================
+// Events — saved, reusable "what happens" (story.events)
+// ============================================
+// event = { id, name, steer?: { text, replies }, direction?: { options: [{ id, short, text }], pick:
+// 'random'|'char'|'player', replies }, actions?: tree ref { inline } | { treeId } }
+function findStoryEvent(character, eventId) {
+  const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
+  return (story?.events || []).find(e => e && (e.id === eventId || (e.name || '').toLowerCase() === String(eventId || '').toLowerCase())) || null;
+}
+// Ask the AI — in a specific character's voice — to pick `count` options that fit the scene.
+// `context` = what just happened (e.g. another member's pick) so a follow-up can react to it.
+async function pickByChar(pickerName, options, count = 1, context = '') {
+  const n = Math.max(1, Math.min(options.length, parseInt(count, 10) || 1));
+  try {
+    const st = loadData(DATA_FILES.settings) || {};
+    const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 16, temperature: 0.3, trimIncompleteSentences: false, streaming: false };
+    const tail = (sessionState.chatHistory || []).filter(m => !m.excludeFromContext && m.sender !== 'system').slice(-6)
+      .map(m => `${m.characterName || m.senderName || m.sender}: ${String(m.content || '').slice(0, 400)}`).join('\n');
+    const list = options.map((o, i) => `${i + 1}. ${o.short}: ${o.text}`).join('\n');
+    const systemPrompt = `You are ${pickerName || 'the character'}. Pick what you do next in this scene, staying in character. Answer with ONLY ${n === 1 ? 'the number' : `${n} different numbers separated by commas`}.`;
+    const prompt = `Scene so far:\n${tail || '(just starting)'}\n${context ? `\nJust now: ${context}\n` : ''}\nOptions:\n${list}\n\n${n === 1 ? 'Number' : `${n} numbers`}:`;
+    const r = await llmService.generate({ prompt, systemPrompt, settings: llm });
+    const picked = [...new Set((String(r?.text || '').match(/\d+/g) || []).map(x => parseInt(x, 10) - 1).filter(i => i >= 0 && i < options.length))].slice(0, n);
+    if (picked.length) {
+      // Top up with random picks if the model returned fewer than asked.
+      const rest = options.map((_, i) => i).filter(i => !picked.includes(i)).sort(() => Math.random() - 0.5);
+      while (picked.length < n && rest.length) picked.push(rest.shift());
+      return picked;
+    }
+  } catch (e) { console.warn('[Events] char-decides pick failed, falling back to random:', e?.message || e); }
+  return options.map((_, i) => i).sort(() => Math.random() - 0.5).slice(0, n);
+}
+async function pickDirectionByChar(character, event, options) {
+  return (await pickByChar(character?.name, options, 1))[0];
+}
+function randomPicks(options, count) {
+  const n = Math.max(1, Math.min(options.length, parseInt(count, 10) || 1));
+  return options.map((_, i) => i).sort(() => Math.random() - 0.5).slice(0, n);
+}
+// Name of whoever makes an event's pick: '' / 'base' = the card's character, a member id, or 'player'.
+function pickerNameFor(card, by) {
+  if (by === 'player') { const st = loadData(DATA_FILES.settings) || {}; return (st.activePersonaId && loadPersona(st.activePersonaId)?.displayName) || 'the player'; }
+  if (!by || by === 'base') return card?.name || 'the character';
+  return (card?.multiChar?.characters || []).find(m => m.id === by)?.name || card?.name || 'the character';
+}
+// Apply one or more picked direction options: one combined steer, remember the pick (for [LastPick] /
+// [EventPick:Name] and for the next event to react to), then fire each option's follow-up event.
+async function applyDirectionChoices(event, opts, pickerName, ctx = {}) {
+  const chosen = (opts || []).filter(Boolean);
+  if (!chosen.length) return;
+  const text = chosen.map(o => substituteAllVariables(o.text || o.short, { isPromptText: true })).join(' Also: ');
+  addSteer(text, event.direction?.replies || 3, `event:${event.id}`);
+  const labels = chosen.map(o => o.short || o.text);
+  sessionState.lastPick = { event: event.name || event.id, by: pickerName || '', labels, texts: chosen.map(o => o.text || o.short) };
+  sessionState.eventPicks = { ...(sessionState.eventPicks || {}), [String(event.name || event.id).toLowerCase()]: labels.join(', ') };
+  broadcast('trigger_toast', { text: `${pickerName ? `${pickerName}: ` : ''}${labels.join(' + ')}`, preset: 'midnight' });
+  console.log(`[Events] '${event.name}' ${pickerName || ''} picked → ${labels.join(', ')}`);
+  for (const o of chosen) {
+    if (o.thenEventId) await fireEvent(o.thenEventId, ctx.card || null, ctx.settings || null, `then:${event.id}`, (ctx.depth || 0) + 1);
+  }
+}
+function applyDirectionChoice(event, opt) { return applyDirectionChoices(event, [opt], ''); }
+async function fireEvent(eventOrId, character, settings, source = 'event', depth = 0) {
+  if (depth > 8) { console.warn(`[Events] chain too deep at '${eventOrId}' — stopping (loop?)`); return; }
+  const ch = character || loadActiveCardAndStory().card;
+  if (!ch) return;
+  const ev = typeof eventOrId === 'object' ? eventOrId : findStoryEvent(ch, eventOrId);
+  if (!ev) { console.warn(`[Events] '${eventOrId}' not found on the active story — skipped`); return; }
+  console.log(`[Events] firing '${ev.name || ev.id}' (${source})`);
+  const st = settings || loadData(DATA_FILES.settings) || {};
+  if (ev.steer?.text) addSteer(substituteAllVariables(ev.steer.text, { isPromptText: true }), ev.steer.replies, `event:${ev.id}:steer`, ev.steer.endText, ev.steer.roundNotes);
+  const how = ev.direction?.pick || 'off';
+  // Options can be gated by a condition (e.g. LastPick = "Turns it up") so a follow-up reacts to an earlier pick.
+  const opts = (ev.direction?.options || []).filter(o => o && (o.short || o.text) && (!String(o.when || '').trim() || evalCondition(o.when, { isPromptText: true })));
+  let deferThen = false;
+  if (how !== 'off' && opts.length) {
+    const pickerName = pickerNameFor(ch, how === 'player' ? 'player' : ev.direction?.by);
+    if (how === 'player') {
+      // Presented in the Choice Bar; resolved in handleCheckpointChoice (pendingDirectionPick).
+      sessionState.pendingDirectionPick = { eventId: ev.id, options: opts, depth, thenEventId: ev.thenEventId || '' };
+      deferThen = true; // the event-level follow-up waits for the player's pick
+      broadcast('checkpoint_choice', {
+        description: ev.name || 'What happens next?',
+        choices: opts.map(o => ({ id: o.id, label: o.short || o.text, description: o.text })),
+        addRandom: true, addCancel: true,
+      });
+    } else {
+      const context = sessionState.lastPick?.labels?.length ? `${sessionState.lastPick.by || 'Someone'} chose: ${sessionState.lastPick.texts.join('; ')}` : '';
+      const idxs = how === 'char' ? await pickByChar(pickerName, opts, ev.direction?.count || 1, context) : randomPicks(opts, ev.direction?.count || 1);
+      await applyDirectionChoices(ev, idxs.map(i => opts[i]), pickerName, { card: ch, settings: st, depth });
+    }
+  }
+  // Story device pick: choose one of the story's available props and use it for N replies.
+  const dp = ev.devicePick;
+  if (dp && dp.pick && dp.pick !== 'off') {
+    const story = ch?.stories?.find(x => x.id === ch.activeStoryId) || ch?.stories?.[0];
+    let pool = storyDevicesFor(story);
+    if (Array.isArray(dp.deviceIds) && dp.deviceIds.length) pool = pool.filter(d => dp.deviceIds.includes(d.id));
+    if (!pool.length) console.warn(`[Events] '${ev.name}': no story devices available for this story — device pick skipped`);
+    else if (dp.pick === 'player') {
+      sessionState.pendingDirectionPick = { eventId: ev.id, kind: 'device', options: pool.map(d => ({ id: d.id, short: d.name, text: d.description })) };
+      broadcast('checkpoint_choice', {
+        description: `${ev.name || 'Pick a device'}`,
+        choices: pool.map(d => ({ id: d.id, label: d.name, description: d.description })),
+        addRandom: true, addCancel: true,
+      });
+    } else {
+      const idx = dp.pick === 'char'
+        ? await pickDirectionByChar(ch, ev, pool.map(d => ({ short: d.name, text: `${d.description}${d.usage ? ` (used by: ${d.usage})` : ''}` })))
+        : Math.floor(Math.random() * pool.length);
+      useStoryDevice(pool[idx], dp.on || 'player', dp.by || '', dp.replies ?? 3, `event:${ev.id}`, dp.endText || '', dp.roundNotes || '');
+    }
+  }
+  const tree = resolveRefTree(ev.actions);
+  if (tree) await runTreeScope(tree, `event:${ev.id}`, ch, st, { delivery: 'standalone' });
+  if (ev.thenEventId && !deferThen) await fireEvent(ev.thenEventId, ch, st, `then:${ev.id}`, depth + 1);
+}
+
+// ============================================
+// Beats — capacity timeline (story.beatSets) — "when" things happen
+// ============================================
+// beat = { id, body: 'player'|'base'|memberId, mode: 'at'|'while', at, from, to, when (condition),
+//          chance (0-100), repeat, steer, steerReplies, eventId }
+function activeBeatSet(story) {
+  const sets = Array.isArray(story?.beatSets) ? story.beatSets : [];
+  if (!sets.length) return null;
+  const want = String(sessionState.activeBeatSetId || '').toLowerCase();
+  return (want && sets.find(x => x.id === sessionState.activeBeatSetId || (x.name || '').toLowerCase() === want))
+    || sets.find(x => x.id === story.defaultBeatSetId) || sets[0];
+}
+function beatBodyCapacity(body, character) {
+  if (body === 'player') return Number(sessionState.capacity) || 0;
+  if (!body || body === 'base') return Number(sessionState.characterCapacity) || 0;
+  return Number(sessionState.memberCapacities?.[body]) || 0;
+}
+function beatConditionOk(beat) {
+  const w = String(beat.when || '').trim();
+  return !w || evalCondition(w, { isPromptText: true });
+}
+// While-beats whose range holds right now → steer lines for this reply.
+function activeWhileBeatSteers(character) {
+  const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
+  const set = activeBeatSet(story);
+  if (!set) return [];
+  const out = [];
+  for (const b of (set.beats || [])) {
+    if (!b || b.mode !== 'while' || !String(b.steer || '').trim()) continue;
+    const cap = beatBodyCapacity(b.body, character);
+    const from = Number(b.from) || 0; const to = b.to === '' || b.to == null ? 1000 : Number(b.to);
+    if (cap >= from && cap <= to && beatConditionOk(b)) out.push(substituteAllVariables(b.steer, { isPromptText: true }));
+  }
+  return out;
+}
+// Steers + while-beats as one compact block (appended to the scene-state block every reply).
+function buildSteerBlock(character) {
+  const lines = [];
+  for (const d of (sessionState.activeDevices || [])) {
+    if (d.total && (d.used || 0) >= d.total) continue;
+    const st = loadData(DATA_FILES.settings) || {};
+    let onName = 'the player';
+    if (d.on === 'player') { const pid = st.activePersonaId; onName = (pid && loadPersona(pid)?.displayName) || 'the player'; }
+    else if (d.on === 'base') onName = character?.name || 'the character';
+    else onName = (character?.multiChar?.characters || []).find(m => m.id === d.on)?.name || 'a character';
+    const fresh = !d.announced;
+    d.announced = true; // from the next reply on, rounds count
+    const left = d.total ? Math.max(0, d.total - (d.used || 0) - 1) : null;
+    lines.push(fresh
+      ? `- NEW: ${d.by || 'Someone'} now puts a ${d.name} on ${onName}${d.description ? ` — ${d.description}` : ''}.${d.usage ? ` How it's used: ${d.usage}.` : ''} Describe it being applied in this reply.`
+      : `- STILL IN USE (round ${d.used + 1}${left === null ? ', until it is removed' : left ? `, ${left} more after this` : ', last round'}): the ${d.name} on ${onName}${d.usage ? ` (${d.usage})` : ''}. It is still there — reflect it in this reply (how it feels, sounds or restricts), and let its effect build; don't forget or remove it.${roundNoteAt(d.roundNotes, (d.used || 1) - 1) ? ` This round: ${roundNoteAt(d.roundNotes, (d.used || 1) - 1)}` : ''}`);
+  }
+  for (const st of (sessionState.activeSteers || [])) {
+    if (!(st.remaining > 0)) continue;
+    const note = roundNoteAt(st.roundNotes, (st.used || 1) - 1);
+    lines.push(`- ${st.text}${note ? ` This round: ${note}` : ''}`);
+  }
+  // Timed scene-state changes with round-by-round guidance.
+  for (const ts of (sessionState.timedState || [])) {
+    const note = roundNoteAt(ts.roundNotes, ts.used || 0);
+    if (note) lines.push(`- ${note}`);
+  }
+  try { for (const t of activeWhileBeatSteers(character)) lines.push(`- ${t}`); } catch (e) { /* never break a prompt */ }
+  if (!lines.length) return '';
+  return `\n=== STORY DIRECTION (follow this now) ===\n${lines.join('\n')}\n=== END STORY DIRECTION ===\n`;
+}
+// While-beats with ACTIONS / converted random blocks: run each reply while capacity is in range
+// (the Range Script / random-block contract). Called from runReplyScopes, gated like checkpoints.
+async function runWhileBeats(character, settings, treeIndex) {
+  const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
+  const set = activeBeatSet(story);
+  if (!set) return;
+  const triggerSets = loadData(DATA_FILES.triggerSets) || [];
+  const budget = sessionState.randomBlockBudget || (sessionState.randomBlockBudget = {});
+  for (const b of (set.beats || [])) {
+    if (!b || b.mode !== 'while') continue;
+    const cap = beatBodyCapacity(b.body, character);
+    const from = Number(b.from) || 0; const to = b.to === '' || b.to == null ? 1000 : Number(b.to);
+    if (cap < from || cap > to || !beatConditionOk(b)) continue;
+    const tree = resolveRefTree(b.actions, treeIndex);
+    if (tree) {
+      try { await runTreeScope(tree, `beat:${b.id}`, character, settings, { delivery: 'inReply', treeIndex }); }
+      catch (e) { console.error('[Beats] while actions failed:', e?.message || e); }
+      if (sessionState.pendingTreeChoice) return;
+    }
+    for (const block of (b.randomBlocks || [])) {
+      if (!block || !block.id) continue;
+      const capN = (block.repeats === undefined || block.repeats === null || Number(block.repeats) < 0) ? Infinity : Number(block.repeats);
+      if ((budget[block.id] || 0) >= capN) continue;
+      const chance = Number(block.chance);
+      if (!(chance > 0) || Math.random() * 100 >= chance) continue;
+      budget[block.id] = (budget[block.id] || 0) + 1;
+      const fire = (trg) => {
+        if (!trg || !trg.type) return;
+        if (trg.type === 'ai_message') deliverTreeMsg(trg.context, trg.llmEnhance);
+        else Promise.resolve(executeTrigger(trg, 'random-block', character, settings)).catch(e => console.error('[Beats] random trigger failed:', e?.message || e));
+      };
+      if (block.mode === 'set') {
+        const trgs = triggerSets.find(x => x.id === block.setId)?.triggers || [];
+        if (trgs.length) fire(trgs[Math.floor(Math.random() * trgs.length)]);
+      } else for (const t of (block.triggers || [])) fire(t);
+    }
+  }
+}
+
+// At-beats: fire on crossing. Polled (1s) so every capacity source (pumps, triggers, sliders) counts.
+let _beatCardCache = { at: 0, card: null, story: null };
+setInterval(async () => {
+  try {
+    if (Date.now() - _beatCardCache.at > 2000) { const cs = loadActiveCardAndStory(); _beatCardCache = { at: Date.now(), ...cs }; }
+    const { card, story } = _beatCardCache;
+    const set = activeBeatSet(story);
+    if (!card || !set || sessionState.introActive || computePendingWork()) return;
+    if (!sessionState.beatFired) sessionState.beatFired = {};
+    for (const b of (set.beats || [])) {
+      if (!b || b.mode === 'while') continue;
+      const at = Number(b.at) || 0;
+      const cap = beatBodyCapacity(b.body, card);
+      const fired = sessionState.beatFired[b.id];
+      // Re-arm a repeatable beat after capacity drops back — or, for condition beats (e.g. "when
+      // restrained"), once the condition stops holding, so it can fire again next time it's true.
+      if (fired && b.repeat && (cap < at - 5 || (String(b.when || '').trim() && !beatConditionOk(b)))) { delete sessionState.beatFired[b.id]; continue; }
+      if (fired || cap < at) continue;
+      if (!beatConditionOk(b)) continue; // not yet — stays armed until the condition holds
+      sessionState.beatFired[b.id] = true;
+      const chance = b.chance === '' || b.chance == null ? 100 : Number(b.chance);
+      if (Math.random() * 100 >= chance) { console.log(`[Beats] '${b.label || b.id}' rolled out (${chance}%)`); continue; }
+      console.log(`[Beats] '${b.label || b.id}' fired at ${Math.round(cap)}% (${b.body || 'base'})`);
+      if (String(b.steer || '').trim()) addSteer(substituteAllVariables(b.steer, { isPromptText: true }), b.steerReplies || 3, `beat:${b.id}`, b.steerEnd, b.steerRounds);
+      const bSettings = loadData(DATA_FILES.settings) || {};
+      // Converted checkpoint trigger blocks run through the ORIGINAL sequence runner (Fire% holds,
+      // Await gates, » pauses behave exactly as before). Source carries the axis for Fire% gates.
+      if (Array.isArray(b.sequence) && b.sequence.length) {
+        await fireTriggerSequence(b.sequence, 0, `beat:${b.body === 'player' || !b.body ? 'player' : 'char'}-${b.id}`, card, bSettings);
+      }
+      const bTree = resolveRefTree(b.actions);
+      if (bTree) await runTreeScope(bTree, `beat:${b.id}`, card, bSettings, { delivery: 'standalone' });
+      if (b.eventId) await fireEvent(b.eventId, card, null, `beat:${b.id}`);
+      break; // one beat per tick — lets its tree/messages settle before the next
+    }
+  } catch (e) { console.error('[Beats] tick failed:', e?.message || e); }
+}, 1000);
+
+// ============================================
+// Auto-tracker — keeps scene state in step with what the story actually says
+// ============================================
+// Opt-in per story (story.autoTrack). ~2s after each finished character reply, ONE short low-temp
+// LLM call reads that reply + the current state and reports only clear changes, in a fixed line
+// format. Never touches the reply itself or its device tags. Tracks outfit (incl. nude), restraint,
+// nozzle in/out, emotion, and story devices put on / taken off (from the story's available list).
+const TRACK_EMOTIONS = ['neutral', 'happy', 'excited', 'aroused', 'horny', 'loving', 'submissive', 'dominant', 'shy', 'embarrassed',
+  'confused', 'curious', 'playful', 'mischievous', 'defiant', 'bratty', 'eager', 'reluctant', 'resigned', 'stoic', 'desperate',
+  'panicked', 'frightened', 'nervous', 'anxious', 'angry', 'sad', 'fearful', 'questioning', 'pained', 'overwhelmed'];
+let _trackBusy = false;
+let _lastTrackedId;
+async function runAutoTracker(card, story, msg) {
+  const st = loadData(DATA_FILES.settings) || {};
+  const persona = st.activePersonaId ? loadPersona(st.activePersonaId) : null;
+  const mm = card.multiChar?.enabled ? (card.multiChar.characters || []) : [];
+  const people = [{ key: 'player', name: persona?.displayName || 'the player' }];
+  if (mm.length > 1) mm.forEach((m, i) => { if (m?.name) people.push({ key: i === 0 ? 'base' : m.id, name: i === 0 ? (card.name || m.name) : m.name }); });
+  else people.push({ key: 'base', name: card.name || 'the character' });
+  ensureSceneState();
+  const devices = storyDevicesFor(story);
+  const stateLines = people.map(p => {
+    const dev = (sessionState.activeDevices || []).find(d => d.on === p.key && (!d.total || (d.used || 0) < d.total));
+    const nz = sceneField(p.key, 'nozzle');
+    return `- ${p.name}: outfit=${sceneField(p.key, 'outfit') || 'unknown'}; restraint=${sceneField(p.key, 'restraint') || 'none'}; nozzle=${nz === 'in' ? 'in' : nz === 'out' ? 'out' : 'unknown'}; emotion=${sceneField(p.key, 'emotion')}; device=${dev ? dev.name : 'none'}`;
+  }).join('\n');
+  const reply = String(msg.content || '').replace(/\[[^\]\n]*\]/g, '').slice(0, 3000);
+  const systemPrompt = 'You track the physical scene state of a roleplay. Report ONLY changes that the latest reply clearly states happened. Never guess. Output only the lines in the required format.';
+  const prompt = `People: ${people.map(p => p.name).join(', ')}
+Current state:
+${stateLines}
+${devices.length ? `Story devices that may be used: ${devices.map(d => d.name).join(', ')}\n` : ''}Allowed emotions: ${TRACK_EMOTIONS.join(', ')}
+
+Latest reply:
+"""
+${reply}
+"""
+
+For each clear change write one line: Name | field | value
+fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), emotion (one allowed word), device_on (a story device name), device_off (a story device name)
+If nothing changed, write exactly: NONE
+Lines:`;
+  const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 140, temperature: 0.2, trimIncompleteSentences: false, streaming: false };
+  const r = await llmService.generate({ prompt, systemPrompt, settings: llm });
+  const out = String(r?.text || '').trim();
+  if (!out || /^none\b/i.test(out)) return;
+  const byName = (n) => {
+    const k = String(n || '').trim().toLowerCase();
+    return people.find(p => p.name.toLowerCase() === k || p.name.toLowerCase().split(' ')[0] === k) || null;
+  };
+  const changes = [];
+  for (const line of out.split('\n')) {
+    const parts = line.replace(/^[-*•\s]+/, '').split('|').map(x => x.trim());
+    if (parts.length < 3) continue;
+    const who = byName(parts[0]);
+    const field = parts[1].toLowerCase().replace(/\s+/g, '_');
+    let val = parts.slice(2).join('|').trim().replace(/^["']|["'.]$/g, '');
+    if (!who || !val) continue;
+    if (field === 'outfit') {
+      if (/^(nothing|naked|bare)$/i.test(val)) val = 'nude';
+      if (val.toLowerCase() === String(sceneField(who.key, 'outfit')).toLowerCase()) continue;
+      sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), outfit: val.slice(0, 160) };
+      changes.push(`${who.name}: ${val === 'nude' ? 'nude' : `wearing ${val}`}`);
+    } else if (field === 'restraint') {
+      const v = /^(none|free|no|nothing|unrestrained)$/i.test(val) ? '' : val.slice(0, 160);
+      if (v === sceneField(who.key, 'restraint')) continue;
+      sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), restraint: v };
+      changes.push(`${who.name}: ${v ? `restrained — ${v}` : 'free'}`);
+    } else if (field === 'nozzle') {
+      const v = /^(in|inserted|yes)$/i.test(val) ? 'in' : /^(out|removed|no)$/i.test(val) ? 'out' : null;
+      if (!v || v === sceneField(who.key, 'nozzle')) continue;
+      sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), nozzle: v };
+      changes.push(`${who.name}: nozzle ${v === 'in' ? 'inserted' : 'out'}`);
+    } else if (field === 'emotion') {
+      const v = val.toLowerCase().split(/[\s,]/)[0];
+      if (!TRACK_EMOTIONS.includes(v) || v === sceneField(who.key, 'emotion')) continue;
+      if (who.key === 'player') sessionState.emotion = v;
+      else sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), emotion: v };
+      changes.push(`${who.name}: ${v}`);
+    } else if (field === 'device_on' || field === 'device_off') {
+      const dev = devices.find(d => d.name.toLowerCase() === val.toLowerCase());
+      if (!dev) continue;
+      const inUse = (sessionState.activeDevices || []).some(d => d.on === who.key && d.deviceId === dev.id);
+      if (field === 'device_on' && !inUse) {
+        useStoryDevice(dev, who.key, '', 0, 'auto-track'); // until the story takes it off
+        const ad = sessionState.activeDevices.find(d => d.on === who.key && d.deviceId === dev.id);
+        if (ad) ad.announced = true; // the story already described putting it on
+        changes.push(`${who.name}: ${dev.name} on`);
+      } else if (field === 'device_off' && inUse) {
+        sessionState.activeDevices = sessionState.activeDevices.filter(d => !(d.on === who.key && d.deviceId === dev.id));
+        broadcast('active_devices_update', { devices: sessionState.activeDevices });
+        changes.push(`${who.name}: ${dev.name} off`);
+      }
+    }
+  }
+  if (!changes.length) return;
+  broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
+  broadcast('trigger_toast', { text: `📝 ${changes.join(' · ')}`, preset: 'midnight' });
+  console.log(`[AutoTrack] ${changes.join(' | ')}`);
+}
+setInterval(async () => {
+  if (_trackBusy) return;
+  try {
+    const hist = sessionState.chatHistory || [];
+    const last = [...hist].reverse().find(m => m && m.sender === 'character' && !m.streaming && m.content);
+    if (_lastTrackedId === undefined) { _lastTrackedId = last?.id || null; return; } // don't re-track history at startup
+    if (!last || last.id === _lastTrackedId) return;
+    if (llmState.isGenerating || Date.now() - (last.timestamp || 0) < 1500) return; // let the reply settle first
+    _lastTrackedId = last.id;
+    const { card, story } = loadActiveCardAndStory();
+    if (!card || !story?.autoTrack) return;
+    _trackBusy = true;
+    await runAutoTracker(card, story, last);
+  } catch (e) {
+    console.error('[AutoTrack] failed:', e?.message || e);
+  } finally { _trackBusy = false; }
+}, 2000);
+
+// ============================================
+// Conditional text: [If cond] … [ElseIf cond] … [Else] … [EndIf] (alias [Fi])
+// ============================================
+// Conditions compare macro names written WITHOUT inner brackets (Capacity, CharCapacity:Mia,
+// CharVar:Agreed, Pain, CharEmotion:Mia …), numbers or "quoted text", with = == != > >= < <=,
+// joined by and / or, optional leading not. A bare name tests truthiness. Innermost blocks resolve
+// first (nesting works). Unbalanced tags → the text is returned untouched so the author sees it.
+const COND_TAG_RE = /\[(ElseIf|Else|EndIf|Fi|If)\b((?:[^\[\]]|\[[^\[\]]*\])*)\]/gi;
+function resolveConditionals(text, context) {
+  let depth = 0;
+  for (const m of text.matchAll(COND_TAG_RE)) {
+    const kind = m[1].toLowerCase();
+    if (kind === 'if') depth++;
+    else if (kind === 'endif' || kind === 'fi') { depth--; if (depth < 0) return text; }
+    else if (depth === 0) return text; // Else/ElseIf outside any block
+  }
+  if (depth !== 0) return text;
+  const INNER = /\[If\b((?:[^\[\]]|\[[^\[\]]*\])*)\]((?:(?!\[If\b)[\s\S])*?)\[(?:EndIf|Fi)\]/i;
+  let out = text;
+  for (let guard = 0; guard < 500; guard++) {
+    const m = out.match(INNER);
+    if (!m) break;
+    // Split this block's body into branches at its own (non-nested — innermost) ElseIf / Else tags.
+    const branches = [{ cond: m[1].trim(), body: '' }];
+    const SPLIT = /\[(ElseIf|Else)\b((?:[^\[\]]|\[[^\[\]]*\])*)\]/gi;
+    let last = 0; let sm;
+    const body = m[2];
+    while ((sm = SPLIT.exec(body))) {
+      branches[branches.length - 1].body = body.slice(last, sm.index);
+      branches.push({ cond: sm[1].toLowerCase() === 'else' ? null : sm[2].trim(), body: '' });
+      last = SPLIT.lastIndex;
+    }
+    branches[branches.length - 1].body = body.slice(last);
+    let chosen = '';
+    for (const br of branches) {
+      if (br.cond === null || evalCondition(br.cond, context)) { chosen = br.body; break; }
+    }
+    // Tags on their own lines shouldn't leave blank lines behind.
+    chosen = chosen.replace(/^[ \t]*\r?\n/, '').replace(/\r?\n[ \t]*$/, '');
+    out = out.slice(0, m.index) + chosen + out.slice(m.index + m[0].length);
+  }
+  return out;
+}
+
+const FALSY_WORDS = new Set(['', 'false', 'no', 'off', 'none', '0', 'null', 'undefined', 'unaware']);
+function condOperand(tok, context, quotes) {
+  const t = tok.trim();
+  const q = t.match(/^\u0000(\d+)\u0000$/);
+  if (q) { const s = quotes[+q[1]]; return { s, n: /^-?\d+(\.\d+)?$/.test(s.trim()) ? parseFloat(s) : NaN }; }
+  if (/^-?\d+(\.\d+)?%?$/.test(t)) return { s: t.replace('%', ''), n: parseFloat(t) };
+  if (/^(true|false)$/i.test(t)) return { s: t.toLowerCase(), n: NaN };
+  // Pain family compares as a 0-10 number OR its label ("severe").
+  const pm = t.match(/^(Char)?Pain(?::(.+))?$/i);
+  if (pm) {
+    let lvl;
+    if (pm[1]) { const tg = resolveMacroMember(pm[2]); if (!tg) return { s: '', n: NaN }; lvl = charPainLevelOf(tg); }
+    else lvl = sessionState.pain ?? 0;
+    return { s: PAIN_LABELS[lvl] || '', n: lvl };
+  }
+  const tag = `[${t}]`;
+  const r = String(substituteAllVariables(tag, { ...context, isPromptText: true }));
+  if (r.toLowerCase() === tag.toLowerCase()) {
+    // Unresolved: a namespaced macro (CharVar:X, CharCapacity:Typo) = unset/empty; a plain word is literal text.
+    return t.includes(':') ? { s: '', n: NaN } : { s: t, n: NaN };
+  }
+  return { s: r, n: /^-?\d+(\.\d+)?$/.test(r.trim()) ? parseFloat(r) : NaN };
+}
+function evalCondition(cond, context) {
+  try {
+    const quotes = [];
+    const c = cond.replace(/"([^"]*)"|'([^']*)'/g, (m0, a1, b1) => { quotes.push(a1 ?? b1); return `\u0000${quotes.length - 1}\u0000`; });
+    return c.split(/\s+or\s+/i).some(part => part.split(/\s+and\s+/i).every(clause => {
+      let cl = clause.trim();
+      let neg = false;
+      if (/^not\s+/i.test(cl)) { neg = true; cl = cl.replace(/^not\s+/i, ''); }
+      let res;
+      const cc = cl.match(/^(.+?)\s+(contains|has)\s+(.+)$/i); // "LastPick contains Teases"
+      const cm = cc ? null : cl.match(/^(.+?)\s*(==|!=|>=|<=|=|>|<)\s*(.+)$/);
+      if (cc) {
+        const a = condOperand(cc[1], context, quotes);
+        const b = condOperand(cc[3], context, quotes);
+        res = String(a.s).toLowerCase().includes(String(b.s).toLowerCase()) && String(b.s).trim() !== '';
+      } else if (cm) {
+        const a = condOperand(cm[1], context, quotes);
+        const b = condOperand(cm[3], context, quotes);
+        const num = Number.isFinite(a.n) && Number.isFinite(b.n);
+        const eq = num ? a.n === b.n : String(a.s).trim().toLowerCase() === String(b.s).trim().toLowerCase();
+        switch (cm[2]) {
+          case '=': case '==': res = eq; break;
+          case '!=': res = !eq; break;
+          case '>': res = num && a.n > b.n; break;
+          case '>=': res = num && a.n >= b.n; break;
+          case '<': res = num && a.n < b.n; break;
+          case '<=': res = num && a.n <= b.n; break;
+          default: res = false;
+        }
+      } else {
+        const v = condOperand(cl, context, quotes);
+        res = Number.isFinite(v.n) ? v.n !== 0 : !FALSY_WORDS.has(String(v.s).trim().toLowerCase());
+      }
+      return neg ? !res : res;
+    }));
+  } catch (e) {
+    console.warn('[Conditionals] bad condition:', cond, e?.message || e);
+    return false;
+  }
+}
+
+// ============================================
 // Universal Variable Substitution
 // ============================================
 
@@ -5795,6 +6791,8 @@ function substituteAllVariables(text, context = {}) {
   if (!text) return text;
 
   let result = text;
+  // [If]/[ElseIf]/[Else]/[EndIf] first — only the surviving branch text gets the macros below.
+  if (/\[If\b/i.test(result)) result = resolveConditionals(result, context);
 
   // Player name — support both [Player] and SillyTavern {{user}} macro. Fall back to a generic
   // label so the raw tags never leak into displayed output when no persona is active.
@@ -5841,31 +6839,56 @@ function substituteAllVariables(text, context = {}) {
   // group member. The base member rides characterCapacity; other members read memberCapacities.
   // Unknown member → tag left visible so the author sees the typo. Member lookup loads the active
   // card lazily (only when the :member form is actually present).
-  result = result.replace(/\[CharCapacity(?::([^\]\r\n]+))?\]/gi, (match, memberKey) => {
-    if (!memberKey) return Math.round(sessionState.characterCapacity ?? 0);
+  // [CharCapacity] / [CharPain] / [CharPainLevel] / [CharPumpOn] / [CharEmotion] / [CharOutfit] /
+  // [CharRestraint], each with an optional :Member (name or id; card name = base). Unknown member →
+  // tag left visible so the author sees the typo.
+  result = result.replace(/\[Char(Capacity|PainLevel|Pain|PumpOperator|PumpDevice|PumpOn|Emotion|Outfit|Restraint|Nozzle|MaxVolume|Volume)(?::([^\]\r\n]+))?\]/gi, (match, kind, memberKey) => {
     try {
-      const ccChars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-      const ccCard = ccChars.find(c => c.id === settings?.activeCharacterId);
-      const mm = ccCard?.multiChar?.characters || [];
-      const key = memberKey.trim().toLowerCase();
-      const idx = mm.findIndex(m => m && ((m.name || '').toLowerCase() === key || m.id === memberKey.trim()));
-      if (idx >= 0) return idx === 0 ? Math.round(sessionState.characterCapacity ?? 0) : Math.round(sessionState.memberCapacities?.[mm[idx].id] ?? 0);
-      // No member match — the BASE CHARACTER itself (single cards have no members array, and
-      // [SelectedChar] resolves to the card name there): match by card/session name → base capacity.
-      if ((ccCard?.name || '').trim().toLowerCase() === key || (sessionState.characterName || '').trim().toLowerCase() === key) {
-        return Math.round(sessionState.characterCapacity ?? 0);
+      const tg = resolveMacroMember(memberKey, settings);
+      if (!tg) return match;
+      switch (kind.toLowerCase()) {
+        case 'capacity': return charCapacityOf(tg);
+        case 'painlevel': return charPainLevelOf(tg);
+        case 'pain': return PAIN_LABELS[charPainLevelOf(tg)] || 'None';
+        case 'pumpon': return charPumpOnOf(tg) ? 'true' : 'false';
+        case 'emotion': return sceneField(tg.key, 'emotion');
+        case 'outfit': return sceneField(tg.key, 'outfit');
+        case 'restraint': return sceneField(tg.key, 'restraint');
+        case 'nozzle': { const v = sceneField(tg.key, 'nozzle'); return v === 'in' ? 'inserted' : v === 'out' ? 'not inserted' : ''; }
+        case 'pumpdevice': return pumpDeviceInfo(pumpDeviceKeyFor(tg.key))?.label || '';
+        case 'pumpoperator': return pumpOperatorFor(tg.key);
+        case 'volume': return charMaxVolumeOf(tg) ? charVolumeOf(tg) : '';
+        case 'maxvolume': return charMaxVolumeOf(tg) || '';
+        default: return match;
       }
-      return match;
     } catch (e) { return match; }
   });
   result = result.replace(/\[PlayerIsInflating\]/gi, sessionState.playerIsInflating ? 'true' : 'false');
   // Convert pain number to descriptive label
-  const painLabels = ['None', 'Minimal', 'Mild', 'Uncomfortable', 'Moderate', 'Distracting', 'Distressing', 'Intense', 'Severe', 'Agonizing', 'Excruciating'];
   const painValue = sessionState.pain ?? 0;
-  const painLabel = painLabels[painValue] || `Level ${painValue}`;
+  const painLabel = PAIN_LABELS[painValue] || `Level ${painValue}`;
   result = result.replace(/\[Pain\]/gi, painLabel);
+  result = result.replace(/\[PainLevel\]/gi, painValue);
   result = result.replace(/\[Feeling\]/gi, painLabel); // Legacy support
   result = result.replace(/\[Emotion\]/gi, sessionState.emotion ?? 'neutral');
+  // Player scene state + session flags
+  // Event picks: [LastPick] (labels), [LastPickBy] (who), [EventPick:Event name] (that event's last pick).
+  result = result.replace(/\[LastPickBy\]/gi, () => sessionState.lastPick?.by || '');
+  result = result.replace(/\[LastPick\]/gi, () => (sessionState.lastPick?.labels || []).join(', '));
+  result = result.replace(/\[EventPick:([^\]\r\n]+)\]/gi, (m, n) => sessionState.eventPicks?.[n.trim().toLowerCase()] ?? '');
+  result = result.replace(/\[PumpDevice\]/gi, () => (pumpDeviceInfo(pumpDeviceKeyFor('player'))?.label || ''));
+  result = result.replace(/\[PumpOperator\]/gi, () => pumpOperatorFor('player'));
+  // [DeviceInUse] — the story device currently used on the player ('' if none); [CharDeviceInUse] on the character.
+  result = result.replace(/\[DeviceInUse\]/gi, () => ((sessionState.activeDevices || []).find(d => d.on === 'player' && (!d.total || (d.used || 0) < d.total))?.name || ''));
+  result = result.replace(/\[CharDeviceInUse\]/gi, () => ((sessionState.activeDevices || []).find(d => d.on === 'base' && (!d.total || (d.used || 0) < d.total))?.name || ''));
+  const nozzleWord = (v) => (v === 'in' ? 'inserted' : v === 'out' ? 'not inserted' : '');
+  result = result.replace(/\[Nozzle\]/gi, () => nozzleWord(sceneField('player', 'nozzle')));
+  result = result.replace(/\[Outfit\]/gi, () => sceneField('player', 'outfit'));
+  result = result.replace(/\[Restraint\]/gi, () => sceneField('player', 'restraint'));
+  result = result.replace(/\[MaxVolume\]/gi, () => playerMaxVolume() || '');
+  result = result.replace(/\[Volume\]/gi, () => { const mx = playerMaxVolume(); return mx ? Math.round((sessionState.capacity || 0) * mx / 100) : ''; });
+  result = result.replace(/\[GaugeVisible\]/gi, () => (isGaugeVisible() ? 'true' : 'false'));
+  result = result.replace(/\[PumpOn\]/gi, () => ((Object.keys(pumpActiveSince).length > 0 || sessionState.playerIsInflating) ? 'true' : 'false'));
 
   // Challenge result - provides context about the last challenge outcome
   if (sessionState.lastChallengeResult) {
@@ -6096,6 +7119,8 @@ function _autosaveSessionNow() {
       capacity: sessionState.capacity,
       pain: sessionState.pain,
       emotion: sessionState.emotion,
+      sceneState: sessionState.sceneState,
+      gaugeVisible: sessionState.gaugeVisible,
       chatHistory: sessionState.chatHistory,
       chatMemorySummary: sessionState.chatMemorySummary,
       chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo,
@@ -6145,6 +7170,8 @@ function loadAutosave() {
         sessionState.pain = 0;
       }
       sessionState.emotion = autosaveData.emotion || 'neutral';
+      sessionState.sceneState = autosaveData.sceneState || undefined; // undefined → lazily seeded from the story
+      sessionState.gaugeVisible = autosaveData.gaugeVisible;
       sessionState.chatHistory = autosaveData.chatHistory || [];
       sessionState.chatMemorySummary = autosaveData.chatMemorySummary || null;
       sessionState.chatMemorySummaryUpTo = autosaveData.chatMemorySummaryUpTo || 0;
@@ -6178,6 +7205,8 @@ function snapshotSessionState() {
     capacity: sessionState.capacity,
     pain: sessionState.pain,
     emotion: sessionState.emotion,
+    sceneState: sessionState.sceneState,
+    gaugeVisible: sessionState.gaugeVisible,
     chatHistory: sessionState.chatHistory,
     chatMemorySummary: sessionState.chatMemorySummary,
     chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo,
@@ -6227,6 +7256,18 @@ function seedCharVariables(character) {
 // Clear the live chat/context (no device side-effects) before restoring or starting a session on a
 // character switch — prevents the previous character's context from bleeding into the new one.
 function clearSessionContextForSwitch() {
+  reminderEngine.resetTimed();
+  sessionState.timedState = [];
+  sessionState.storyPumpDisabled = null;
+  sessionState.activeSteers = [];
+  sessionState.lastPick = null;
+  sessionState.eventPicks = {};
+  sessionState.activeDevices = [];
+  sessionState.beatFired = {};
+  sessionState.activeBeatSetId = null;
+  sessionState.pendingDirectionPick = null;
+  sessionState.sceneState = undefined;   // scene state / readable gauge belong to the outgoing card's story
+  sessionState.gaugeVisible = undefined;
   sessionState.chatHistory = [];
   sessionState.chatMemorySummary = null;
   sessionState.chatMemorySummaryUpTo = 0;
@@ -6494,7 +7535,7 @@ function handlePumpRuntime({ ip, device, runtimeSeconds, calibrationTime, isReal
     .filter(d => typeof d.calibrationPainAtMax === 'number')
     .map(d => d.calibrationPainAtMax);
   const maxPain = calibratedPains.length > 0 ? Math.max(...calibratedPains) : 10;
-  const pain = Math.min(10, Math.round((Math.min(totalCapacity, 100) / 100) * maxPain));
+  const pain = Math.min(10, Math.round((Math.min(totalCapacity * (PAIN_TOLERANCE_MULT[activePersonaPainTolerance()] || 1), 100) / 100) * maxPain));
 
   const prevPlayerCapacity = sessionState.capacity;
   sessionState.capacity = totalCapacity;
@@ -6834,6 +7875,7 @@ function getCharacterLimits(character) {
  * across templates, so there is intentionally little other per-template variation.
  */
 function buildDeviceControlInstruction(template, maxSeconds, charLimits, capacityMod, playerName) {
+  if (sessionState.storyPumpDisabled) return ''; // narrative pump disabled — no tag instructions
   const fam = String(template || '').toLowerCase();
   const who = playerName || 'the player';
   // Gemma / ChatML-family models obey explicit rule-lists very literally; the rest do
@@ -6846,21 +7888,30 @@ function buildDeviceControlInstruction(template, maxSeconds, charLimits, capacit
   // rule; gemma/chatml already obey the terse rule-list, so they keep the one-line example.
   // Examples are player-scoped (air-flow into ${who}) and contrast active (inflaTING) vs
   // static (inflaTED) so the model only tags real state changes to the player's body.
+  // Examples are built from the player's ACTUAL device + operator (Pump Setup), so the model only
+  // ever sees that pump's own verbs.
+  const devKey = (() => { try { return pumpDeviceKeyFor('player'); } catch (e) { return 'electric_fixed'; } })();
+  const dev = pumpDeviceInfo(devKey) || pumpDeviceInfo('electric_fixed');
+  const opName = (() => { try { const o = pumpOperatorFor('player'); return o && o !== 'self' ? o : (o === 'self' ? who : 'She'); } catch (e) { return 'She'; } })();
+  const EX = {
+    electric_fixed: [`${opName} flips the switch and the pump hums to life at its one steady rate, air hissing into ${who}.`, `The pump keeps humming at the same even pace, steadily filling ${who}.`, `${opName} flips the switch off; the hum dies.`],
+    electric: [`${opName} flips the toggle and the motor hums to life, air hissing into ${who}.`, `${opName} twists the dial higher; the motor climbs to a harder rhythm, driving more air into ${who}.`, `${opName} flips the switch off; the hum dies.`],
+    bulb: [`${opName} squeezes the bulb; a puff of air pushes into ${who}.`, `${opName} keeps squeezing, slow and steady, each pump of the bulb forcing in a little more.`, `${opName} stops squeezing and lets the bulb hang.`],
+    bike: [`${opName} raises the handle and drives it down; a gust of air forces into ${who}.`, `Stroke after stroke, ${opName} works the floor pump, filling ${who} a little more each time.`, `${opName} stops and rests a hand on the still handle.`],
+    enema_bag: [`${opName} opens the roller clamp; warm liquid begins to flow into ${who}.`, `${opName} hangs the bag higher and the flow quickens.`, `${opName} pinches the clamp shut; the flow stops.`],
+    fluid_pump: [`${opName} presses START; the pump whirs and liquid pours into ${who}.`, `${opName} taps the plus button, pushing the speed higher.`, `${opName} hits STOP; the whir cuts out.`],
+  }[dev.key] || [`${opName} works the ${dev.label}, filling ${who}.`, `${opName} keeps the ${dev.label} going.`, `${opName} stops the ${dev.label}.`];
   const examples = (fam.startsWith('gemma') || fam === 'chatml')
     ? 'Example final line: [pump on]'
-    : `Examples — tag ONLY when air-flow into ${who} changes: starting, CONTINUING, or increasing = [pump on] (re-emit each such reply); stopping = [pump off].
-She flips the toggle and the motor roars to life, air hissing into ${who}.
+    : `Examples — tag ONLY when ${who}'s filling changes: starting, CONTINUING, or increasing = [pump on] (re-emit each such reply); stopping = [pump off].
+The pump on ${who} is a ${dev.label}${dev.operate ? ` — operated by: ${dev.operate}` : ''}.${dev.never ? ` It has no ${dev.never}.` : ''}
+${EX[0]}
 [pump on]
-She twists the dial higher; the motor climbs to a harder, faster rhythm, driving more air into ${who}.
+${EX[1]}
 [pump on]
-${who}'s belly keeps swelling, rounder by the second as the pump forces in more air.
+${who}'s belly keeps swelling, rounder by the second.
 [pump on]
-She cups ${who}'s inflating belly, feeling it push outward with every pulse.
-[pump on]
-She flips the switch and cranks the dial up a notch; the pump kicks on, steadily filling ${who}.
-[pump on]
-(ANY operating of the pump on ${who} = [pump on]: flips/throws the switch, hits the power button, adjusts/cranks the dial up, squeezes the bulb, works the handle/lever, starts the compressor, opens the valve, holds the trigger.)
-She slaps the kill switch; the hum dies and the pressure bleeds away.
+${EX[2]}
 [pump off]
 NO tag — no change to ${who}'s air-flow (pump only mentioned, ${who} already inflated and merely described or held, OR someone other than ${who} is being pumped):
 She runs a hand over ${who}'s inflated belly, taut and full, the pump sitting quiet on the cart.`;
@@ -6938,8 +7989,21 @@ function applyWelcomeVariant(character, story, wm) {
     allowLlmDeviceAccess: typeof wm.allowLlmDeviceAccess === 'boolean' ? wm.allowLlmDeviceAccess : null,
   };
   const profs = Array.isArray(story.checkpointProfiles) ? story.checkpointProfiles : [];
+  if (wm.beatSetId && (story?.beatSets || []).some(b => b.id === wm.beatSetId)) {
+    sessionState.activeBeatSetId = wm.beatSetId; // this welcome's own beat set
+    sessionState.beatFired = {};
+  }
   if (wm.checkpointProfileId && profs.some(p => p.id === wm.checkpointProfileId)) {
     sessionState.activeCheckpointProfileId = wm.checkpointProfileId;
+    // Converted profile → its default range set's beat set (unless the welcome names one itself).
+    if (!wm.beatSetId) {
+      const prof = profs.find(p => p.id === wm.checkpointProfileId);
+      if (prof?.migratedToBeats) {
+        const rsId = prof.defaultRangeSetId || prof.rangeSets?.[0]?.id;
+        const bs = (story?.beatSets || []).find(b => b.fromRangeSet === rsId);
+        if (bs) { sessionState.activeBeatSetId = bs.id; sessionState.beatFired = {}; }
+      }
+    }
   }
   if (wm.scenarioId || wm.checkpointProfileId) console.log(`[WELCOME] Variant '${wm.id}' → scenario ${wm.scenarioId || '(story)'}, profile ${wm.checkpointProfileId || '(story)'}`);
   return wm;
@@ -7105,19 +8169,19 @@ async function sendWelcomeMessage(character, settings) {
         const scaffoldTier = promptScaffoldTier(settings);
         if (scaffoldTier === 'full') {
           systemPrompt += `\n=== MANDATORY BELLY STATE (DO NOT DEVIATE) ===\n`;
-          systemPrompt += `${playerName}'s belly is at EXACTLY ${capacity}% capacity: ${bellyDesc}.\n`;
+          systemPrompt += `${playerName}'s belly is EXACTLY ${capAt(capacity)}${bellyDesc}.\n`;
           systemPrompt += `${playerName}'s pain/discomfort level is EXACTLY: "${painLabel}" (${painLevel}/10).\n`;
           systemPrompt += `STRICT RULES:\n`;
           systemPrompt += `- Describe the belly ONLY as "${bellyDesc}" - no larger, no smaller\n`;
           systemPrompt += `- Physical discomfort must match "${painLabel}" (${painLevel}/10) EXACTLY\n`;
-          systemPrompt += `- The ONLY capacity number you may use is ${capacity}%. Do NOT write any other percentage\n`;
+          systemPrompt += isGaugeVisible() ? `- The ONLY capacity number you may use is ${capacity}%. Do NOT write any other percentage\n` : `- ${GAUGE_HIDDEN_RULE}\n`;
           systemPrompt += `- NEVER say "beachball", "about to burst", "enormous" unless capacity is above 85%\n`;
-          systemPrompt += `- DO NOT exaggerate the inflation state beyond what ${capacity}% represents\n`;
+          systemPrompt += `- DO NOT exaggerate the inflation state beyond ${capWhat(capacity)}\n`;
           systemPrompt += `=== END MANDATORY BELLY STATE ===\n\n`;
         } else if (scaffoldTier === 'terse') {
-          systemPrompt += `\nBelly state: ${playerName}'s belly is at exactly ${capacity}% (${bellyDesc}) and their pain is "${painLabel}" (${painLevel}/10). Describe both at exactly this level — use no other percentage, and do not exaggerate or understate the state.\n\n`;
+          systemPrompt += `\nBelly state: ${playerName}'s belly is ${isGaugeVisible() ? `at exactly ${capacity}% (${bellyDesc})` : bellyDesc} and their pain is "${painLabel}" (${painLevel}/10). Describe both at exactly this level — ${isGaugeVisible() ? 'use no other percentage, and' : 'never state a number for it, and'} do not exaggerate or understate the state.\n\n`;
         } else {
-          systemPrompt += `\nCurrent state: belly ${capacity}% (${bellyDesc}), pain "${painLabel}" (${painLevel}/10). Stay consistent with this.\n\n`;
+          systemPrompt += `\nCurrent state: belly ${isGaugeVisible() ? `${capacity}% (${bellyDesc})` : bellyDesc}, pain "${painLabel}" (${painLevel}/10). Stay consistent with this.${isGaugeVisible() ? '' : ' ' + GAUGE_HIDDEN_RULE}\n\n`;
         }
       }
 
@@ -7381,7 +8445,7 @@ If announcing the result, say "${result}" - not something else.
           const capacity = Math.round(sessionState.capacity);
           const playerName = activePersona?.displayName || 'the player';
           const subject = isPlayerVoice ? 'Your' : `${playerName}'s`;
-          capacityStateInstruction = `\n\n=== MANDATORY CAPACITY STATE ===\n${subject} belly is currently at EXACTLY ${capacity}% capacity. The ONLY capacity number you may use is ${capacity}%. Do NOT write any other percentage.\n=== END CAPACITY STATE ===`;
+          capacityStateInstruction = `\n\n=== MANDATORY CAPACITY STATE ===\n${isGaugeVisible() ? `${subject} belly is currently at EXACTLY ${capacity}% capacity. The ONLY capacity number you may use is ${capacity}%. Do NOT write any other percentage.` : GAUGE_HIDDEN_RULE}\n=== END CAPACITY STATE ===`;
         }
 
         // Build instruction based on voice type
@@ -8122,6 +9186,7 @@ async function handleWsMessage(ws, type, data) {
   switch (type) {
     case 'emergency_stop': {
       console.log('[EMERGENCY STOP via WS] Immediate LLM abort + device shutoff');
+      stopSimulatedPump();
       // Abort LLM immediately — this is the most time-critical action
       llmService.abortAllRequests();
       aiDeviceControl.clearAllLlmTimers(deviceService);
@@ -8288,7 +9353,7 @@ async function handleWsMessage(ws, type, data) {
 
       // Auto-link capacity to pain if enabled (defaults to true if not set)
       if (capacitySettings.globalCharacterControls?.autoLinkCapacityToPain !== false) {
-        const newPain = Math.min(10, Math.floor(sessionState.capacity / 10));
+        const newPain = painFromCapacity(sessionState.capacity, activePersonaPainTolerance());
         if (newPain !== sessionState.pain) {
           sessionState.pain = newPain;
           broadcast('pain_update', { pain: sessionState.pain });
@@ -8845,6 +9910,54 @@ async function handleWsMessage(ws, type, data) {
       await handleCheckpointChoice(data.choiceId);
       break;
 
+    case 'scene_state_set': {
+      // Live edit from the chat (⚙ → Pump setup): one scene-state field for 'player' | 'base' | memberId.
+      const fld = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100'].includes(data.field) ? data.field : null;
+      const key = String(data.target || '');
+      if (!fld || !key) break;
+      ensureSceneState();
+      const val = String(data.value ?? '').trim();
+      if (key === 'player' && fld === 'emotion') sessionState.emotion = val || 'neutral';
+      else sessionState.sceneState[key] = { ...(sessionState.sceneState[key] || {}), [fld]: val };
+      broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
+      break;
+    }
+
+    case 'remove_story_device_now': {
+      // Chat ⚙ panel "Remove" on an in-use story device.
+      const list = Array.isArray(sessionState.activeDevices) ? sessionState.activeDevices : [];
+      const hit = list.filter(d => d.deviceId === data.deviceId && d.on === data.on);
+      sessionState.activeDevices = list.filter(d => !hit.includes(d));
+      for (const d of hit) addSteer(d.endText ? `The ${d.name} comes off now: ${d.endText}` : `The ${d.name} is taken off / put away now — describe that briefly, then it is no longer in use.`, 1, `device-off:${d.deviceId}:${d.on}`);
+      broadcast('active_devices_update', { devices: sessionState.activeDevices });
+      break;
+    }
+
+    case 'fire_event_now': {
+      // Editor "Fire now" test button — runs a saved event in the live session.
+      const fc = loadActiveCardAndStory().card;
+      if (fc && data.eventId) await fireEvent(data.eventId, fc, null, 'manual');
+      break;
+    }
+
+    case 'choice_custom_answer': {
+      // The player typed their own reply instead of tapping a Player Choice: dismiss the scripted
+      // choice (a tree choice aborts like its ✕ Cancel — the player went off-script). Instructor
+      // pre-req choices are mandatory and stay up. The typed chat_message follows separately.
+      if (sessionState.pendingPrereqs) break;
+      if (sessionState.pendingDirectionPick) { sessionState.pendingDirectionPick = null; broadcast('checkpoint_choice_clear', {}); break; }
+      const pt = sessionState.pendingTreeChoice;
+      if (pt && !pt.multi && !pt.selectMember && !pt.playerInput) {
+        await resumeTreeChoice('__cancel__');
+      } else if (sessionState.pendingCheckpointChoice) {
+        sessionState.pendingCheckpointChoice = null;
+        broadcast('checkpoint_choice_clear', {});
+        await tryResumeCapacityGate().catch(() => {});
+      }
+      console.log('[Choice] Custom typed answer — pending choice dismissed');
+      break;
+    }
+
     case 'manual_pump':
       await handleManualPump();
       break;
@@ -8869,6 +9982,7 @@ async function handleWsMessage(ws, type, data) {
 
     case 'primary_pump_off': {
       sessionState.playerIsInflating = false; // an explicit off ends any latched-pump mode
+      stopSimulatedPump();
       const ppDevices = loadData(DATA_FILES.devices) || [];
       const ppPump = getPrimaryPumpDevice(ppDevices);
       if (ppPump) {
@@ -9266,8 +10380,12 @@ Write ONLY the summary in third-person narrator voice, no preamble or labels.`;
       sessionState.chatMemorySummary = summaryText;
 
       // Add state context to the summary
-      const stateNote = `[Current state: ${playerName} capacity ${Math.round(sessionState.capacity)}%, pain ${sessionState.pain}/10, emotion: ${sessionState.emotion}` +
-        (sessionState.characterCapacity > 0 ? `, ${charName} capacity ${Math.round(sessionState.characterCapacity)}%` : '') + ']';
+      // State at summary time. Numbers only when a readable gauge is in the scene; the live state blocks
+      // carry the CURRENT values every reply, so this is just a dated snapshot.
+      const stateNote = isGaugeVisible()
+        ? `[State when summarized: ${playerName} capacity ${Math.round(sessionState.capacity)}%, pain ${sessionState.pain}/10, emotion: ${sessionState.emotion}` +
+          (sessionState.characterCapacity > 0 ? `, ${charName} capacity ${Math.round(sessionState.characterCapacity)}%` : '') + ']'
+        : `[State when summarized: ${playerName} feeling ${sessionState.emotion}, pain ${PAIN_LABELS[sessionState.pain || 0] || 'none'}]`;
       sessionState.chatMemorySummary += '\n' + stateNote;
 
       // Create display-only summary bubble
@@ -10346,20 +11464,59 @@ function enforceRpFormatting(text, character) {
     `^[A-Z][\\w'’.-]*(?:\\s[A-Z][\\w'’.-]*){0,2}`,
   ];
   const labelRe = new RegExp(`((?:${alts.join('|')}):\\s)`);
-  const wrap = (chunk) => chunk.split(/("[^"\n]*"|“[^”\n]*”|\[[^\]\n]*\])/).map((seg) => {
-    if (!seg || /^["“[]/.test(seg)) return seg;
-    const plain = seg.replace(/\*+/g, '');
-    const m = plain.match(/^(\s*)([\s\S]*?)(\s*)$/);
-    if (!m[2] || !/[A-Za-z]/.test(m[2])) return plain;
-    return `${m[1]}*${m[2]}*${m[3]}`;
-  }).join('');
-  return text.split('\n').map((line) => {
-    if (!line.trim()) return line;
-    if (/^\s*(?:#|```|>|-{3,}|\|)/.test(line)) return line; // markdown blocks / rules / tables: leave alone
-    const parts = line.split(labelRe);
-    if (parts.length === 1) return wrap(line);
+  // Narration span → one *action*: asterisks stripped and re-wrapped; [bracket tags] and speaker
+  // labels stay bare.
+  const wrapNarr = (seg, atLineStart) => {
+    const wrapPlain = (chunk) => chunk.split(/(\[[^\]\n]*\])/).map((p) => {
+      if (!p || p.startsWith('[')) return p;
+      const plain = p.replace(/\*+/g, '');
+      const m = plain.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      if (!m[2] || !/[A-Za-z]/.test(m[2])) return plain;
+      return `${m[1]}*${m[2]}*${m[3]}`;
+    }).join('');
+    if (!atLineStart && !known.length) return wrapPlain(seg);
+    const parts = seg.split(labelRe);
+    if (parts.length === 1) return wrapPlain(seg);
     // split() with ONE capture group → [text, label, text, label, text…]; odd indexes are labels.
-    return parts.map((chunk, i) => (i % 2 === 1 || !chunk.trim() ? chunk : wrap(chunk))).join('');
+    return parts.map((chunk, i) => (i % 2 === 1 || !chunk.trim() ? chunk : wrapPlain(chunk))).join('');
+  };
+
+  // Curly double quotes → straight, so a model mixing “ and " still pairs correctly.
+  const lines = text.replace(/[“”„‟]/g, '"').split('\n');
+
+  // Pass 1 — a quote left OPEN at the end of a paragraph (blank line / end of reply) is closed there,
+  // so it can't swallow the narration after it. Dialogue spanning lines inside a paragraph is kept.
+  let open = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim()) { open = false; continue; }
+    if (((lines[i].match(/"/g) || []).length) % 2 === 1) open = !open;
+    const paraEnd = i + 1 >= lines.length || !lines[i + 1].trim();
+    if (open && paraEnd) { lines[i] = lines[i].replace(/(\s*)$/, '"$1'); open = false; }
+  }
+
+  // Pass 2 — walk each line char by char, carrying "inside dialogue" across lines, and wrap only the
+  // narration spans. Dialogue (incl. *emphasis* inside it) is left exactly as written.
+  open = false;
+  return lines.map((line) => {
+    if (!line.trim()) { open = false; return line; }
+    if (/^\s*(?:#|```|>|-{3,}|\|)/.test(line)) return line; // markdown blocks / rules / tables: leave alone
+    const tokens = []; // { dlg: bool, text }
+    let cur = ''; let inD = open;
+    const flush = () => { if (cur) tokens.push({ dlg: inD, text: cur }); cur = ''; };
+    for (const ch of line) {
+      if (ch === '"') {
+        if (inD) { cur += ch; flush(); inD = false; }
+        else { flush(); inD = true; cur = ch; }
+      } else cur += ch;
+    }
+    flush();
+    open = inD;
+    let atStart = true;
+    return tokens.map((t) => {
+      const out = t.dlg ? t.text : wrapNarr(t.text, atStart);
+      if (t.text.trim()) atStart = false;
+      return out;
+    }).join('');
   }).join('\n');
 }
 const rpFormatOn = (settings, character) => settings?.globalCharacterControls?.enforceRpFormatting !== false && !isInstructor(character);
@@ -11169,7 +12326,7 @@ async function generateStoryProgressionSuggestions(activeCharacter, settings) {
     const painLabel = painLabels[painLevel] || 'None';
     let physicalStateNote = '';
     if (capacity > 0 || painLevel > 0) {
-      physicalStateNote = `\n${playerName}'s current physical state: belly at ${capacity}% capacity, pain level "${painLabel}" (${painLevel}/10).
+      physicalStateNote = `\n${playerName}'s current physical state: belly ${isGaugeVisible() ? `at ${capacity}% capacity` : 'inflated'}, pain level "${painLabel}" (${painLevel}/10).${isGaugeVisible() ? '' : ' ' + GAUGE_HIDDEN_RULE}
 Each reply option MUST reflect this physical state — responses should include appropriate physical reactions, discomfort, or awareness of their belly's condition.\n`;
     }
 
@@ -11915,7 +13072,7 @@ function buildActionWrapperContext(character, persona, settings, isPlayerVoice) 
   if (sessionState.capacity !== undefined) {
     const capacity = Math.round(sessionState.capacity);
     const subject = isPlayerVoice ? 'Your' : `${playerName}'s`;
-    systemPrompt += `\n${subject} belly is currently at ${capacity}% capacity.\n`;
+    systemPrompt += isGaugeVisible() ? `\n${subject} belly is currently at ${capacity}% capacity.\n` : `\n${GAUGE_HIDDEN_RULE}\n`;
   }
 
   // Key instruction: do NOT continue conversation, just perform the action
@@ -11954,7 +13111,7 @@ function buildLeanEnhanceContext(character, persona, settings, historyTail = 2) 
     systemPrompt += `Write ONLY as ${character.name} — never write for ${playerName}.\n`;
   }
   const capacity = Math.round(sessionState.capacity || 0);
-  systemPrompt += `\nCurrent capacity: ${capacity}%.\n`;
+  systemPrompt += isGaugeVisible() ? `\nCurrent capacity: ${capacity}%.\n` : `\n${GAUGE_HIDDEN_RULE}\n`;
 
   // Short history tail (option B) — just enough recent context for coherence.
   let prompt = '';
@@ -12020,6 +13177,8 @@ function buildPersonaAttributeBlock(activeAttributes) {
  * Build persona inflation disposition context for inflating/popping others
  */
 function buildPersonaDispositionContext(persona, playerName) {
+  if (persona) persona = { ...persona, ...dispOverrides('player') }; // session overrides (triggers)
+  if ((persona?.inflationKnowledge || 'unaware') === 'unaware') return ''; // unaware ⇒ no inflation desires
   const inflateDesire = persona?.desireToInflateOthers;
   const popDesire = persona?.desireToPopOthers;
 
@@ -12067,6 +13226,37 @@ function genderPronoun(gender) {
 
 // Resolve which attribute object a mutation targets: a specific multichar member
 // (story.memberAttributes[id]) or the shared/group story attributes.
+// Effective Knowledge of Inflation for a card. Legacy guard: the editor used to save "unaware" by
+// default for every card, so a NON-inflatable operator with Inflate/Pop-Others desires but "unaware"
+// knowledge clearly knows — treat it as informed instead of silencing its drives.
+function effectiveCharKnowledge(character) {
+  const k = character?.charInflateKnowledge || 'unaware';
+  if (k === 'unaware' && !character?.isPumpable
+    && ((character?.desireToInflateOthers && character.desireToInflateOthers !== 'none') || (character?.desireToPopOthers && character.desireToPopOthers !== 'none'))) return 'informed';
+  return k;
+}
+
+// ---- Session-only attribute / desire overrides (triggers, beats, events) ----
+// Changing a trait or desire mid-scene (e.g. "nice until the player is restrained, then flips") must
+// NOT rewrite the card/persona — the next session would start flipped. Overrides live in the scene
+// state (sceneState[key].attrs / .disp): saved with the session, reset from the story on New Session.
+// key: 'base' (card / shared group set), a member id, or 'player' (persona).
+function attrOverride(key) { ensureSceneState(); return sessionState.sceneState?.[key]?.attrs || {}; }
+function dispOverrides(key) { ensureSceneState(); return sessionState.sceneState?.[key]?.disp || {}; }
+function setSceneSub(key, sub, field, value) {
+  ensureSceneState();
+  const cur = sessionState.sceneState[key] || {};
+  sessionState.sceneState[key] = { ...cur, [sub]: { ...(cur[sub] || {}), [field]: value } };
+  broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
+}
+const attrKeyFor = (targetMember) => (!targetMember || targetMember === 'group' || targetMember === 'all') ? 'base' : targetMember;
+// Effective sliders for a group member: own set (if it has any trait) else the shared set, + overrides.
+function effectiveMemberAttrs(story, memberId) {
+  const ma = story?.memberAttributes?.[memberId];
+  const own = ma && ['dominant', 'submissive', 'sadistic', 'psychopathic', 'sensual', 'sexual'].some(k => Number(ma[k]) > 0);
+  return own ? { ...ma, ...attrOverride(memberId) } : { ...(story?.attributes || {}), ...attrOverride('base'), ...attrOverride(memberId) };
+}
+
 function resolveAttributeStore(story, targetMember) {
   if (targetMember && targetMember !== 'group' && targetMember !== 'all') {
     story.memberAttributes = story.memberAttributes || {};
@@ -12077,6 +13267,9 @@ function resolveAttributeStore(story, targetMember) {
   return story.attributes;
 }
 
+// The sliders are trait STRENGTH now (always-on baseline in buildTraitProfile); the per-reply roll is
+// only an occasional extra push, so its chance is scaled down (slider 100 → ~1 reply in 3).
+const SPIKE_SCALE = 0.35;
 function rollAttributes(character) {
   const activeStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
 
@@ -12094,13 +13287,11 @@ function rollAttributes(character) {
       // Fall back to the shared card attributes unless this member has a NON-ZERO trait chance of its
       // own. (memberAttributes[id] also holds dispositions/zeroed sliders, so Object.keys length would
       // wrongly defeat the fallback the moment any disposition is set.)
-      const ma = memberAttrs[m.id];
-      const hasOwnTrait = ma && TRAIT_KEYS.some(k => Number(ma[k]) > 0);
-      const attrs = hasOwnTrait ? ma : fallback;
+      const attrs = effectiveMemberAttrs(activeStory, m.id); // own set or shared, + session overrides
       const active = [];
       for (const trait of TRAIT_KEYS) {
         const chance = Number(attrs[trait]) || 0;
-        if (chance > 0 && Math.random() * 100 < chance) active.push(trait);
+        if (chance > 0 && Math.random() * 100 < chance * SPIKE_SCALE) active.push(trait);
       }
       byMember[m.id] = active;
       if (active.length) rolls.push({ member: m.name, traits: active });
@@ -12110,30 +13301,92 @@ function rollAttributes(character) {
   }
   if (sessionState) sessionState.multiCharAttributes = null;
 
-  const attributes = activeStory?.attributes;
-  if (!attributes) return { active: [], rolls: [] };
+  const attributes = { ...(activeStory?.attributes || {}), ...attrOverride('base') }; // + session overrides
+  if (!Object.keys(attributes).length) return { active: [], rolls: [] };
   const active = [];
   const rolls = [];
   for (const [trait, chance] of Object.entries(attributes)) {
     if (chance > 0) {
       const rolled = Math.random() * 100;
-      const passed = rolled < chance;
-      rolls.push({ trait, chance, rolled: Math.round(rolled), passed });
+      const passed = rolled < chance * SPIKE_SCALE;
+      rolls.push({ trait, chance: Math.round(chance * SPIKE_SCALE), rolled: Math.round(rolled), passed });
       if (passed) active.push(trait);
     }
   }
   return { active, rolls };
 }
 
+// ---- Personality traits as STRENGTH (always on) — the attribute sliders (0-100) ----
+// Each nonzero slider is a constant trait line worded by level, plus ONE derived "concern for others"
+// line, so the model always knows how much the character cares about the player / other characters.
+// The old per-reply roll survives as an occasional SPIKE (buildAttributeBlock) on top of this baseline.
+const TRAIT_LEVELS = {
+  dominant: ['likes to be in charge now and then', 'takes charge and expects to be followed', 'commands the scene completely; others follow her lead'],
+  submissive: ['tends to go along with others', 'defers and is eager to please', 'is deeply obedient; seeks direction and approval'],
+  sadistic: ['has a mean streak; enjoys a little teasing at others\' expense', "enjoys others' discomfort and pushes on it", 'relishes suffering; pleas only add to the fun'],
+  psychopathic: ['is a little cold and odd', 'is unpredictable and disregards normal boundaries', 'is unhinged and unsettling; empathy barely registers'],
+  sensual: ['is gentle and warm', 'is tender and attentive to touch and connection', 'is deeply caring, intimate and affectionate'],
+  sexual: ['is a bit flirtatious', 'is openly aroused and flirtatious', 'is overtly, intensely sexual'],
+  masochistic: ['quietly enjoys a little discomfort', 'craves discomfort and leans into the strain', 'lives for the pain and begs for more'],
+};
+function traitLevelIdx(v) { const n = Number(v) || 0; return n <= 0 ? -1 : n <= 33 ? 0 : n <= 66 ? 1 : 2; }
+function buildTraitLines(name, attrs, playerName) {
+  const a = attrs || {};
+  const parts = [];
+  for (const [trait, levels] of Object.entries(TRAIT_LEVELS)) {
+    const i = traitLevelIdx(a[trait]);
+    if (i >= 0) parts.push(levels[i]);
+  }
+  const lines = [];
+  if (parts.length) lines.push(`${name} ${parts.join('; ')}.`);
+  // Concern for others — only stated when a trait that bears on it is set (never invented).
+  const sad = Number(a.sadistic) || 0, psy = Number(a.psychopathic) || 0, sen = Number(a.sensual) || 0, sub = Number(a.submissive) || 0;
+  if (sad || psy || sen) {
+    const concern = Math.max(0, Math.min(100, 60 - sad * 0.55 - psy * 0.65 + sen * 0.35 + sub * 0.15));
+    const who = playerName || 'the player';
+    lines.push(concern <= 20 ? `Concern for others: none — ${who}'s distress (and anyone else's) is entertainment to ${name}.`
+      : concern <= 45 ? `Concern for others: low — ${name} checks on ${who} only to keep things going.`
+      : concern <= 70 ? `Concern for others: moderate — ${name} cares about ${who} but won't let it stop the fun.`
+      : `Concern for others: high — ${name} watches ${who} (and the others) for real distress and eases off when it matters.`);
+  }
+  return lines;
+}
+// ---- Obsessions — recurring fascinations (card.obsessions / member.obsessions, one per line) ----
+// Always listed as low-priority flavour; about 1 reply in 3 one of them gets a gentle spotlight.
+// Worded so they recur without hijacking the scene.
+const OBSESSION_SPOTLIGHT = 0.33;
+function obsessionList(text) {
+  return String(text || '').split('\n').map(x => x.replace(/^[-*•\s]+/, '').trim()).filter(Boolean).slice(0, 8);
+}
+function buildObsessionLines(name, text, playerName) {
+  const list = obsessionList(text).map(o => substituteAllVariables(o, { playerName, characterName: name, isPromptText: true }));
+  if (!list.length) return { always: '', spotlight: '' };
+  const always = `${name}'s recurring fascinations (bring them up naturally now and then — never let them derail the scene): ${list.join('; ')}.`;
+  const spotlight = Math.random() < OBSESSION_SPOTLIGHT
+    ? `If it fits naturally, ${name} briefly touches on: ${list[Math.floor(Math.random() * list.length)]}.` : '';
+  return { always, spotlight };
+}
+function buildObsessionBlock(name, text, playerName) {
+  const { always, spotlight } = buildObsessionLines(name, text, playerName);
+  if (!always) return '';
+  return `\n${always}${spotlight ? `\n${spotlight}` : ''}\n`;
+}
+
+function buildTraitProfile(name, attrs, playerName) {
+  const lines = buildTraitLines(name, attrs, playerName);
+  if (!lines.length) return '';
+  return `\n=== ${String(name || 'CHARACTER').toUpperCase()}'S NATURE (always) ===\n${lines.join('\n')}\n=== END NATURE ===\n`;
+}
+
 function buildAttributeBlock(activeAttributes) {
   if (!activeAttributes || activeAttributes.length === 0) return '';
   const labels = activeAttributes.map(t => t.charAt(0).toUpperCase() + t.slice(1));
-  let block = `\n=== CHARACTER DRIVE (THIS MESSAGE) ===\nThis response must be noticeably driven by: ${labels.join(', ')}\n`;
+  let block = `\n=== EXTRA PUSH (THIS MESSAGE ONLY) ===\nLean noticeably harder than usual into: ${labels.join(', ')}\n`;
   for (const trait of activeAttributes) {
     const label = trait.charAt(0).toUpperCase() + trait.slice(1);
     block += `- ${label}: ${ATTRIBUTE_PROMPTS[trait]}\n`;
   }
-  block += `=== END CHARACTER DRIVE ===\n`;
+  block += `=== END EXTRA PUSH ===\n`;
   return block;
 }
 
@@ -12205,11 +13458,11 @@ function buildStatePreface(playerName, charName, character) {
     : (character?.isPumpable ? [{ name: charName, cap: Math.round(charCap) }] : []);
 
   let preface = `[Current physical reality — use this, not your imagination:\n`;
-  preface += `${playerName}'s belly (${playerCap}%) is ${playerDesc}. ${playerName} feels ${playerFeeling}.\n`;
+  preface += `${playerName}'s belly${capTag(playerCap)} is ${playerDesc}. ${playerName} feels ${playerFeeling}.\n`;
 
   for (const b of bodies) {
     if (b.cap > 0) {
-      preface += `${b.name}'s belly (${b.cap}%) is ${bellyDescFor(b.cap)}. ${b.name} feels ${bellyFeelFor(b.cap)}.\n`;
+      preface += `${b.name}'s belly${capTag(b.cap)} is ${bellyDescFor(b.cap)}. ${b.name} feels ${bellyFeelFor(b.cap)}.\n`;
       preface += `${playerName} can see that ${b.name}'s belly looks ${bellyDescFor(b.cap)}.\n`;
     } else {
       preface += `${b.name}'s belly is completely flat and normal — not inflated at all.\n`;
@@ -12226,15 +13479,17 @@ function buildStatePreface(playerName, charName, character) {
   // of the gauge — the model plays the character's goal instead of the current number. Injected at
   // depth-0 (right before the primer), so it's the last thing the model reads before generating.
   const guarded = [playerName, ...inflatedBodies.map(b => b.name)];
-  preface += `This is the ONLY size and sensation that exists right now — describe exactly this and nothing further. Do NOT depict ${guarded.join(' or ')} as bigger, fuller, rounder, or further along than the percentage stated above, no matter what any character wants, intends, or is "eager" to do. The belly grows ONLY as the number rises, never in narration or imagination. If you state a number, use ONLY the exact percentage above.\n`;
+  preface += `This is the ONLY size and sensation that exists right now — describe exactly this and nothing further. Do NOT depict ${guarded.join(' or ')} as bigger, fuller, rounder, or further along than ${isGaugeVisible() ? 'the percentage stated above' : 'described above'}, no matter what any character wants, intends, or is "eager" to do. The belly grows ONLY as the real state rises, never in narration or imagination. ${isGaugeVisible() ? 'If you state a number, use ONLY the exact percentage above.' : GAUGE_HIDDEN_RULE}\n`;
   preface += `]\n`;
   return preface;
 }
 
 function buildPersonaInflationContext(persona, playerName) {
+  if (persona) persona = { ...persona, ...dispOverrides('player') }; // session overrides (triggers)
   const knowledge = persona?.inflationKnowledge;
-  const desire = persona?.inflationDesire;
-  const popDesire = persona?.popDesire;
+  const unawareP = (knowledge || 'unaware') === 'unaware';
+  const desire = unawareP ? null : persona?.inflationDesire; // unaware ⇒ no desires about inflation
+  const popDesire = unawareP ? null : persona?.popDesire;
 
   // Skip if all defaults
   if ((!knowledge || knowledge === 'unaware') && (!desire || desire === 'neutral') && (!popDesire || popDesire === 'terrified')) {
@@ -12294,27 +13549,49 @@ function pumpReadyDefaults() {
 }
 
 function buildPumpReadyDirective(character, activePersona) {
+  if (sessionState.storyPumpDisabled) {
+    const r = sessionState.storyPumpDisabled.reason;
+    return `\n=== THE PUMP IS OUT OF ACTION (rest of this scene) ===\n${r ? `${r}. ` : ''}Nobody operates any pump, no pump runs, and nobody is pumped or inflated by one. Never describe pumping, and never write [pump on].\n=== END ===\n`;
+  }
   const pr = sessionState.pumpReady || { persona: true, character: false, members: {} };
   const names = [];
+  const bodies = []; // { name, key } — for the per-body Pump Setup lines
   // Persona pump-eligibility is independent of persona SELECTION (default ON), so fall back to a
   // generic label when no persona is chosen.
-  if (pr.persona) names.push(activePersona?.displayName || 'the player');
+  if (pr.persona) { names.push(activePersona?.displayName || 'the player'); bodies.push({ name: activePersona?.displayName || 'the player', key: 'player' }); }
   if (character?.multiChar?.enabled) {
-    for (const m of (character.multiChar.characters || [])) {
-      if (m?.name && pr.members?.[m.id]) names.push(m.name);
+    const mms = character.multiChar.characters || [];
+    for (const m of mms) {
+      if (m?.name && pr.members?.[m.id]) { names.push(m.name); bodies.push({ name: m.name, key: m.id === mms[0]?.id ? 'base' : m.id }); }
     }
   } else if (character?.name && (pr.character || (sessionState.characterCapacity || 0) > 0)) {
     // Single character: pump-ready, OR actively inflating (capacity > 0) so we never contradict a
     // character-capacity checkpoint stage direction telling the model to describe their inflation.
     names.push(character.name);
+    bodies.push({ name: character.name, key: 'base' });
   }
+  // Pump Setup: exactly which device is on each connected body, who works it, and how — so the
+  // model never borrows one pump's verbs for another (e.g. "squeezes the bike pump").
+  const setup = bodies.map(b => {
+    const d = pumpDeviceInfo(pumpDeviceKeyFor(b.key));
+    if (!d) return '';
+    const op = pumpOperatorFor(b.key);
+    const opTxt = op ? ` Operated by ${op === 'self' ? `${b.name} themselves` : op}.` : '';
+    let line = `- ${b.name}: ${d.label}${d.desc && d.desc !== d.label ? ` (${d.desc})` : ''}.${opTxt}`;
+    if (d.operate) line += `\n    Operate it by: ${d.operate}.`;
+    if (d.never) line += ` Never describe it with: ${d.never}.`;
+    return line;
+  }).filter(Boolean);
+  const setupBlock = setup.length ? `\nPUMP SETUP (only these devices exist; use each one's own operation):\n${setup.join('\n')}\n` : '';
   if (!names.length) {
     return `\n=== PUMP CONNECTIONS (WHO MAY BE INFLATED) ===\nNo one is currently connected to a pump. Do NOT describe anyone being inflated, pumped, growing, or filled with air.\n=== END PUMP CONNECTIONS ===\n`;
   }
-  return `\n=== PUMP CONNECTIONS (WHO MAY BE INFLATED) ===\nOnly the following are connected to a pump and may be described being inflated, pumped, or growing: ${names.join(', ')}.\nDo NOT describe pumping, inflating, or filling anyone who is not on this list — they have no pump connected and their bodies do not change.\n=== END PUMP CONNECTIONS ===\n`;
+  return `\n=== PUMP CONNECTIONS (WHO MAY BE INFLATED) ===\nOnly the following are connected to a pump and may be described being inflated, pumped, or growing: ${names.join(', ')}.\nDo NOT describe pumping, inflating, or filling anyone who is not on this list — they have no pump connected and their bodies do not change.${setupBlock}=== END PUMP CONNECTIONS ===\n`;
 }
 
 function buildInflationDispositionContext(character) {
+  if (character) character = { ...character, ...dispOverrides('base') }; // session overrides (triggers)
+  if (effectiveCharKnowledge(character) === 'unaware') return ''; // unaware ⇒ no inflation desires
   const inflateDesire = character?.desireToInflateOthers;
   const popDesire = character?.desireToPopOthers;
 
@@ -12360,6 +13637,7 @@ function buildInflationDispositionContext(character) {
 }
 
 function getActiveCharacterCheckpoint(character) {
+  { const st = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0]; if (st?.characterCheckpointsMigrated) return null; } // now While beats
   if (!character?.isPumpable) return null;
   if (!checkpointsEnabledFor(character)) return null; // Enable Checkpoints off → no character stage directions
   const activeStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
@@ -12837,6 +14115,8 @@ async function runReplyScopes(character) {
   try { await checkPendingTreeResume(); } // tick any deferred pause_resume before this turn's scopes
   catch (e) { console.error('[runReplyScopes] tree resume failed:', e?.message || e); }
   await reassertLatchedPump(); // keep a latched pump ON every reply until [pump off]
+  tickSteers(); // story-direction steers: expire used-up ones, count this reply
+  reminderEngine.tickTurn(); // dictionary/library timed effects (sticky / cooldown / delay) count replies
   const treeIndex = buildTreeIndex(character); // one library read per turn; threaded into every scope/fire_tree hop
   // Gated intro (Part 4): while active it OWNS the turn — run only the intro tree and block every
   // other scope/event/button until an end_intro action opens the gate.
@@ -12857,6 +14137,9 @@ async function runReplyScopes(character) {
   rollCheckpointRandomTriggers(character); // legacy producer (sync; no longer self-resets)
   try { await runActiveRangeTrees(character, settings, treeIndex); }
   catch (e) { console.error('[runReplyScopes] range trees failed:', e?.message || e); }
+  if (sessionState.pendingTreeChoice) return;
+  try { await runWhileBeats(character, settings, treeIndex); } // beat-set While actions / random blocks
+  catch (e) { console.error('[runReplyScopes] while beats failed:', e?.message || e); }
   if (sessionState.pendingTreeChoice) return; // a player_choice suspended the turn — stop further scopes
   try { await runActiveAlwaysOn(character, settings, treeIndex); } // legacy alwaysOn refs (back-compat)
   catch (e) { console.error('[runReplyScopes] always-on failed:', e?.message || e); }
@@ -13485,6 +14768,25 @@ async function checkPendingTreeResume() {
 // response to be injected on the NEXT generation. Pre-req sequences are routed first.
 async function handleCheckpointChoice(choiceId) {
   if (sessionState.pendingPrereqs) return handlePrereqChoice(choiceId);
+  if (sessionState.pendingDirectionPick) {
+    const dp = sessionState.pendingDirectionPick;
+    sessionState.pendingDirectionPick = null;
+    broadcast('checkpoint_choice_clear', {});
+    if (choiceId === '__cancel__') return;
+    const ch = loadActiveCardAndStory().card;
+    const ev = ch ? findStoryEvent(ch, dp.eventId) : null;
+    const opt = (dp.options || []).find(o => o.id === choiceId);
+    if (dp.kind === 'device') {
+      const dev = (loadData(DATA_FILES.storyDevices) || []).find(d => d.id === choiceId);
+      if (ev && dev) useStoryDevice(dev, ev.devicePick?.on || 'player', ev.devicePick?.by || '', ev.devicePick?.replies ?? 3, `event:${ev.id}`);
+      return;
+    }
+    if (ev && opt) {
+      await applyDirectionChoices(ev, [opt], pickerNameFor(ch, 'player'), { card: ch, depth: dp.depth || 0 });
+      if (dp.thenEventId) await fireEvent(dp.thenEventId, ch, null, `then:${ev.id}`, (dp.depth || 0) + 1);
+    }
+    return;
+  }
   if (sessionState.pendingTreeChoice) return resumeTreeChoice(choiceId); // Trigger Tree player_choice resume
   const pending = sessionState.pendingCheckpointChoice;
   if (!pending) return;
@@ -13929,37 +15231,11 @@ function capacityRangeKey(capacity) {
 // Character, AND MultiChar cards. If a story has no checkpointProfiles (legacy/un-migrated), we
 // synthesize a "Default" profile from its flat checkpoints/checkpointTriggers/treeRefs so every
 // caller is uniform and legacy behavior is preserved (no isInstructor branch needed at call sites).
-// Resolve the story-shaped object that supplies CAPACITY-RANGE checkpoints (profiles / ranges /
-// range-triggers / range-treeRefs). For a single card this is just the active story. For a GROUP
-// card the Base character governs by default, UNLESS a non-base member is marked Primary
-// (character.primaryCheckpointMemberId) and carries its own authored checkpointStore — then that
-// member's checkpoints drive the chat context. Intro/session-start trees (activeStory.treeRefs.intro
-// / .sessionStart) are read directly from the base story elsewhere, so they are preserved here.
+// Checkpoints are PER STORY. (Group members used to carry their own checkpointStore with a
+// "Primary" member hand-off; no card ever had content there, so it was retired — any old member
+// stores left on disk are ignored.)
 function getCheckpointStory(character) {
-  const activeStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
-  if (!activeStory) return activeStory;
-  if (character?.multiChar?.enabled) {
-    const members = character.multiChar.characters || [];
-    const primaryId = character.primaryCheckpointMemberId;
-    if (primaryId && members[0]?.id !== primaryId) {
-      const m = members.find(x => x.id === primaryId);
-      const cs = m?.checkpointStore;
-      const hasProfiles = cs && Array.isArray(cs.checkpointProfiles) && cs.checkpointProfiles.length;
-      const hasLegacy = cs && cs.checkpoints && Object.keys(cs.checkpoints).length;
-      if (hasProfiles || hasLegacy) {
-        return {
-          ...activeStory,
-          checkpointProfiles: cs.checkpointProfiles,
-          defaultCheckpointProfileId: cs.defaultCheckpointProfileId,
-          checkpoints: cs.checkpoints || activeStory.checkpoints,
-          checkpointTriggers: cs.checkpointTriggers || activeStory.checkpointTriggers,
-          // Take the member's range trees but keep the base story's intro/session-start trees.
-          treeRefs: cs.treeRefs ? { ...activeStory.treeRefs, ...cs.treeRefs } : activeStory.treeRefs,
-        };
-      }
-    }
-  }
-  return activeStory;
+  return character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
 }
 
 function getActiveCheckpointProfile(character) {
@@ -13990,15 +15266,24 @@ function getActiveRangeSet(profile) {
   const aid = sessionState.activeRangeSetId;
   return (aid && sets.find(rs => rs.id === aid)) || sets.find(rs => rs.id === profile.defaultRangeSetId) || sets[0];
 }
+// A profile converted to Beats (profile.migratedToBeats) keeps its data as a backup, but its range
+// CONTENT (steer text, trigger blocks, range scripts) now runs from the story's beat sets — so these
+// getters hide it to avoid double-firing. Pacing limit switches stay (they're not story content).
 function getActiveProfileRanges(profile) {
   const rs = getActiveRangeSet(profile);
-  return rs ? (rs.ranges || {}) : (profile?.ranges || {});
+  const ranges = rs ? (rs.ranges || {}) : (profile?.ranges || {});
+  if (!profile?.migratedToBeats) return ranges;
+  const out = {};
+  for (const [k, r] of Object.entries(ranges)) out[k] = { ...(r || {}), mainTheme: '', injections: [] };
+  return out;
 }
 function getActiveProfileRangeTriggers(profile) {
+  if (profile?.migratedToBeats) return {};
   const rs = getActiveRangeSet(profile);
   return rs ? (rs.checkpointTriggers || {}) : (profile?.checkpointTriggers || {});
 }
 function getActiveProfileRangeTreeRefs(profile) {
+  if (profile?.migratedToBeats) return {};
   const rs = getActiveRangeSet(profile);
   return rs ? (rs.treeRefs?.ranges || {}) : (profile?.treeRefs?.ranges || {});
 }
@@ -14476,7 +15761,9 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
       return `\n${subject} belly ${verb} flat and normal. No pain or discomfort.\n`;
     }
 
-    let instructions = `\nBELLY STATE: ${subject} belly ${verb} at ${scaffoldTier === 'full' ? 'EXACTLY' : 'exactly'} ${capacity}%: ${bellyDesc}. Pain: ${painLabel} (${painLevel}/10).\n`;
+    let instructions = isGaugeVisible()
+      ? `\nBELLY STATE: ${subject} belly ${verb} at ${scaffoldTier === 'full' ? 'EXACTLY' : 'exactly'} ${capacity}%: ${bellyDesc}. Pain: ${painLabel} (${painLevel}/10).\n`
+      : `\nBELLY STATE: ${subject} belly ${verb} ${bellyDesc}. Pain: ${painLabel} (${painLevel}/10).\n`;
 
     if (capacity <= 5) {
       instructions += `INFLATION HAS BARELY BEGUN. ${subject} belly looks completely normal. You may only mention: a faint warmth, a subtle awareness of the tube, or nothing at all. Focus on conversation, emotions, and the situation — not physical sensations. The story is just starting.\n`;
@@ -14495,7 +15782,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
     }
 
     if (scaffoldTier !== 'minimal') {
-      instructions += `Write ${capacity}% if referencing a number. The belly state is a snapshot — describe it as-is, not changing in real time.\n`;
+      instructions += `${isGaugeVisible() ? `Write ${capacity}% if referencing a number.` : GAUGE_HIDDEN_RULE} The belly state is a snapshot — describe it as-is, not changing in real time.\n`;
     }
 
     return instructions;
@@ -14547,6 +15834,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
     systemPrompt += buildBellyStateInstructions(sessionState.capacity, sessionState.pain, playerName, true);
     systemPrompt += INFLATION_METHOD_DEFAULT;
     systemPrompt += buildCharacterInflationContext(character);
+    systemPrompt += buildSceneStateBlock(character, playerName);
 
     systemPrompt += `You emotionally feel ${sessionState.emotion}.\n\n`;
 
@@ -14570,6 +15858,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
     systemPrompt += buildBellyStateInstructions(sessionState.capacity, sessionState.pain, playerName, false);
     systemPrompt += INFLATION_METHOD_DEFAULT;
     systemPrompt += buildCharacterInflationContext(character);
+    systemPrompt += buildSceneStateBlock(character, playerName);
 
     systemPrompt += `${playerName} emotionally feels ${sessionState.emotion}.\n\n`;
 
@@ -14598,6 +15887,11 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
 
     // Inject personality attributes if rolled (character voice only, for guided response)
     if (mode !== 'impersonate' && mode !== 'guided_impersonate') {
+      if (!character?.multiChar?.enabled) {
+        const tStory = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
+        systemPrompt += buildTraitProfile(character?.name, { ...(tStory?.attributes || {}), ...attrOverride('base') }, persona?.displayName);
+        systemPrompt += buildObsessionBlock(character?.name, character?.obsessions, persona?.displayName);
+      }
       if (sessionState.activeAttributes?.length > 0) {
         systemPrompt += buildAttributeBlock(sessionState.activeAttributes);
       }
@@ -14605,20 +15899,20 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
       systemPrompt += buildPumpReadyDirective(character, persona); // same who-may-be-inflated rule as the main reply
     }
 
-    // Inject persona attributes for impersonate mode
+    // Impersonate (AI writes as the player): persona traits as always-on STRENGTH (no random rolls),
+    // their disposition, and voice examples so "write as me" sounds like the player.
     if ((mode === 'impersonate' || mode === 'guided_impersonate') && persona) {
-      const personaAttrResult = rollPersonaAttributes(persona);
-      if (personaAttrResult.active.length > 0) {
-        systemPrompt += buildPersonaAttributeBlock(personaAttrResult.active);
-      }
+      systemPrompt += buildTraitProfile(playerName, { ...(persona.attributes || {}), ...attrOverride('player') }, 'others');
       systemPrompt += buildPersonaDispositionContext(persona, playerName);
+      const vx = lines1(persona.voiceExamples);
+      if (vx.length) systemPrompt += `\nHow ${playerName} talks (examples — match this voice, don't copy them):\n${vx.slice(0, 5).map(x => `- ${substituteAllVariables(x, { playerName, isPromptText: true })}`).join('\n')}\n`;
     }
 
     // Inject checkpoints at end (recency = higher LLM priority)
     const checkpointSpecial = getActiveCheckpoint(character, sessionState.capacity);
     // (removed) preInflation block — always null since the 0% gate became Pre-Fill/Gated Intro.
     if (checkpointSpecial?.text) {
-      systemPrompt += `\n=== MANDATORY — INFLATION STAGE DIRECTION (${sessionState.capacity}%) ===\nYou MUST follow this guidance. Do NOT describe inflation beyond what ${sessionState.capacity}% represents:\n${checkpointSpecial.text}\n=== END STAGE DIRECTION ===\n`;
+      systemPrompt += `\n=== MANDATORY — INFLATION STAGE DIRECTION${capTag(sessionState.capacity)} ===\nYou MUST follow this guidance. Do NOT describe inflation beyond ${capWhat(sessionState.capacity)}:\n${checkpointSpecial.text}\n=== END STAGE DIRECTION ===\n`;
     }
     systemPrompt += manualPumpBatchBlock(checkpointSpecial);
     systemPrompt += checkpointInjectionsBlock();
@@ -14626,23 +15920,10 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
     systemPrompt += preFillBlock(character);
     const charCheckpointSpecial = getActiveCharacterCheckpoint(character);
     if (charCheckpointSpecial) {
-      systemPrompt += `\n=== MANDATORY — ${character.name.toUpperCase()}'S STAGE DIRECTION (${sessionState.characterCapacity}%) ===\nYou MUST follow this. Do NOT describe ${character.name}'s inflation beyond what ${sessionState.characterCapacity}% represents:\n${charCheckpointSpecial}\n=== END STAGE DIRECTION ===\n`;
+      systemPrompt += `\n=== MANDATORY — ${character.name.toUpperCase()}'S STAGE DIRECTION${capTag(sessionState.characterCapacity)} ===\nYou MUST follow this. Do NOT describe ${character.name}'s inflation beyond ${capWhat(sessionState.characterCapacity)}:\n${charCheckpointSpecial}\n=== END STAGE DIRECTION ===\n`;
     }
 
-    // Inject persona checkpoints for impersonate mode (gated by Enable Checkpoints)
-    const isPlayerVoice = (mode === 'impersonate' || mode === 'guided_impersonate');
-    if (isPlayerVoice && persona && checkpointsEnabledFor(character)) {
-      const personaCp = getPersonaCheckpoint(persona, sessionState.capacity);
-      if (personaCp) {
-        systemPrompt += `\n=== MANDATORY — YOUR REACTION TO YOUR OWN INFLATION (${sessionState.capacity}%) ===\n${personaCp}\n=== END ===\n`;
-      }
-      if (character?.isPumpable) {
-        const personaCharCp = getPersonaCharacterCheckpoint(persona);
-        if (personaCharCp) {
-          systemPrompt += `\n=== MANDATORY — YOUR REACTION TO ${character.name.toUpperCase()}'S INFLATION (${sessionState.characterCapacity}%) ===\n${personaCharCp}\n=== END ===\n`;
-        }
-      }
-    }
+    // (Persona checkpoints retired — reactions are steered by the story's beats/checkpoints.)
 
     systemPrompt += `Continue from the text provided. Stay in character.`;
   }
@@ -14739,6 +16020,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
 // Per-member inflation disposition phrasing (compact, for the multichar CHARACTERS list). null =
 // default/omit. Mirrors the single-char desire wording (see buildInflationDispositionContext).
 const MEMBER_DISPOSITION_PHRASES = {
+  charInflateKnowledge: { unaware: null, confused: "notices something odd but doesn't understand inflation", partial: 'understands the basics of inflation', informed: 'knows exactly what inflation is', expert: 'is deeply knowledgeable about inflation' },
   charInflateDesire: { terrified: 'dreads being inflated', reluctant: 'is reluctant about being inflated', nervous: 'is nervous about being inflated', neutral: null, curious: 'is curious about being inflated', eager: 'eagerly wants to be inflated', obsessed: 'is obsessed with being inflated' },
   charPopDesire: { terrified: 'is terrified of popping', dreading: 'dreads popping', anxious: 'is anxious about popping', resigned: 'is resigned to possibly popping', indifferent: null, curious: 'is curious about popping', willing: 'is willing to pop', eager: 'wants to pop' },
   desireToInflateOthers: { none: null, reluctant: 'is reluctant to inflate others', indifferent: null, willing: 'is willing to inflate others', eager: 'eagerly inflates others', obsessed: 'is obsessed with inflating others', sadistic: 'sadistically inflates others to cause discomfort' },
@@ -14746,8 +16028,10 @@ const MEMBER_DISPOSITION_PHRASES = {
 };
 function buildMemberDispositionLine(name, ma) {
   if (!ma) return '';
+  // Unaware of inflation ⇒ only the knowledge itself is meaningful; no desires about it.
+  if ((ma.charInflateKnowledge || 'unaware') === 'unaware' && ['charInflateDesire', 'charPopDesire', 'desireToInflateOthers', 'desireToPopOthers'].some(f => ma[f])) return '';
   const phrases = [];
-  for (const field of ['charInflateDesire', 'charPopDesire', 'desireToInflateOthers', 'desireToPopOthers']) {
+  for (const field of ['charInflateKnowledge', 'charInflateDesire', 'charPopDesire', 'desireToInflateOthers', 'desireToPopOthers']) {
     const p = MEMBER_DISPOSITION_PHRASES[field]?.[ma[field]];
     if (p) phrases.push(p);
   }
@@ -14796,11 +16080,33 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
     if (c.personality) {
       prompt += `  Personality: ${substituteAllVariables(c.personality || '', { playerName, characterName: c.name, isPromptText: true })}\n`;
     }
-    // Per-member current personality drive (rolled this turn)
+    // Per-member NATURE (always on): own sliders when the member has any, else the shared card set.
+    {
+      const tl = buildTraitLines(c.name, effectiveMemberAttrs(activeStory, c.id), playerName);
+      if (tl.length && !silent) prompt += `  Nature: ${tl.join(' ')}\n`;
+      // Obsessions: base member uses the card's field, others their own.
+      const ob = buildObsessionLines(c.name, c.id === chars[0]?.id ? (character.obsessions || c.obsessions) : c.obsessions, playerName);
+      if (ob.always && !silent) prompt += `  ${ob.always}${ob.spotlight ? ` ${ob.spotlight}` : ''}\n`;
+    }
+    // Interactions (card-level): how this member relates to / addresses / treats each other member and the player.
+    {
+      const fromKey = c.id === chars[0]?.id ? 'base' : c.id;
+      const ix = (character.interactions || {})[fromKey] || {};
+      const bits = [];
+      for (const [toKey, v] of Object.entries(ix)) {
+        if (!v || !(v.relation || v.callsThem || v.treats)) continue;
+        const toName = toKey === 'player' ? playerName : toKey === 'base' ? chars[0]?.name : chars.find(x => x.id === toKey)?.name;
+        if (!toName) continue;
+        const d = [v.relation && `${String(v.relation).trim()}`, v.callsThem && `calls them "${String(v.callsThem).trim().replace(/^["']|["']$/g, '')}"`, v.treats && `treats them: ${String(v.treats).trim()}`].filter(Boolean).join('; ');
+        bits.push(`${toName} — ${substituteAllVariables(d, { playerName, characterName: c.name, isPromptText: true })}`);
+      }
+      if (bits.length && !silent) prompt += `  Toward others: ${bits.join(' | ')}\n`;
+    }
+    // Per-member extra push this turn (rolled spike on top of the nature above)
     const active = sessionState?.multiCharAttributes?.[c.id] || [];
     if (active.length && !silent) {
       const labels = active.map(t => t.charAt(0).toUpperCase() + t.slice(1));
-      prompt += `  RIGHT NOW ${c.name} is driven by ${labels.join(', ')}: ${active.map(t => ATTRIBUTE_PROMPTS[t]).filter(Boolean).join(' ')}\n`;
+      prompt += `  THIS TURN ${c.name} leans harder into ${labels.join(', ')}: ${active.map(t => ATTRIBUTE_PROMPTS[t]).filter(Boolean).join(' ')}\n`;
     }
     // Per-member Hard Instruct voice, tied to the member right in the cast list (the depth-0
     // VOICE note repeats it by name). Base member falls back to the card field.
@@ -15206,6 +16512,78 @@ function migrateGlobalRemindersToDictionary() {
 // there), so all four trees work on any pumpable card without if/else. The (Char) variants
 // pick the PUMPER first and stash them in [CharVar:Pumper] before the target selection
 // overwrites [SelectedChar]; the message posts as that member (Group Member Message).
+// ===== Factory content: Common Triggers + Story Devices (seeded once, unlocked) =====
+// Seed revisions live in the data files, so once seeded users can edit or delete freely and
+// restarts never resurrect or overwrite them. New revisions only ADD ids that aren't there yet.
+const FACTORY_STORY_DEVICES = [
+  { id: 'dev-factory-ball-gag', name: 'Ball gag', description: 'a red rubber ball on a black leather strap', usage: 'buckled behind the head; muffles words into moans',
+    roundNotes: 'words come out muffled\ndrool starts to gather at the corners of the mouth\njaw aches; they give up trying to talk', endText: 'the strap is unbuckled; they gasp, work their jaw and wipe their chin' },
+  { id: 'dev-factory-wrist-cuffs', name: 'Wrist cuffs', description: 'padded leather cuffs joined by a short chain', usage: 'locked around both wrists, behind the back or to something solid',
+    roundNotes: 'they test the cuffs and find no give\nevery squirm rattles the chain\nthey stop fighting the cuffs', endText: 'the cuffs click open; they rub their wrists' },
+  { id: 'dev-factory-ankle-cuffs', name: 'Ankle cuffs', description: 'padded cuffs with a spreader chain', usage: 'locked around the ankles, keeping the legs apart', endText: 'the ankle cuffs come off and they can close their legs again' },
+  { id: 'dev-factory-blindfold', name: 'Blindfold', description: 'a soft black satin blindfold', usage: 'tied over the eyes; every sound and touch is a surprise',
+    roundNotes: 'they flinch at unexpected touches\nthey start listening hard for the pump', endText: 'the blindfold is slipped off; they blink in the light and see how big they have become' },
+  { id: 'dev-factory-timer', name: 'Kitchen timer', description: 'a ticking egg timer set on a nearby table', usage: 'wound up; the pumping lasts until it rings',
+    roundNotes: 'the ticking is loud in the quiet\nonly a little time left on the dial', endText: 'the timer rings — time is up' },
+  { id: 'dev-factory-tape', name: 'Tape measure', description: 'a soft tailor\'s tape measure', usage: 'wrapped around the belly to track how much it has grown',
+    roundNotes: 'the tape is snugged around the widest point and read out', endText: 'the tape is rolled up and put away' },
+  { id: 'dev-factory-corset', name: 'Corset', description: 'a tightly laced satin corset', usage: 'laced around the waist so the belly has to push out against it',
+    roundNotes: 'the laces creak as the belly pushes against them\nthe corset bites in; breathing gets shallow', endText: 'the laces are loosened and the belly sags out with relief' },
+  { id: 'dev-factory-collar', name: 'Collar and leash', description: 'a leather collar with a ring and a short leash', usage: 'buckled around the neck; a tug on the leash steers them',
+    endText: 'the collar is unbuckled' },
+  { id: 'dev-factory-camera', name: 'Phone camera', description: 'a phone held up, recording', usage: 'filming every moment; the red light is always on',
+    roundNotes: 'the camera zooms in on the belly\nthey are told to look into the lens', endText: 'the recording is stopped and the phone pocketed' },
+  { id: 'dev-factory-stethoscope', name: 'Stethoscope', description: 'a cold metal stethoscope', usage: 'pressed to the stretched belly to listen to the gurgling inside', endText: 'the stethoscope is lifted away' },
+];
+function ensureFactoryContent() {
+  try {
+    // Story devices: seed the library file the first time (never touch it afterwards except new ids on a rev bump).
+    const DEV_REV = 1;
+    const devMarker = path.join(DATA_DIR, '.story-devices-seed-rev');
+    const curRev = fs.existsSync(devMarker) ? parseInt(fs.readFileSync(devMarker, 'utf8'), 10) || 0 : 0;
+    if (curRev < DEV_REV) {
+      const lib = loadData(DATA_FILES.storyDevices) || [];
+      const have = new Set(lib.map(d => d.id));
+      for (const d of FACTORY_STORY_DEVICES) if (!have.has(d.id)) lib.push({ ...d, factory: true });
+      saveData(DATA_FILES.storyDevices, lib);
+      fs.writeFileSync(devMarker, String(DEV_REV));
+      console.log(`[Startup] Factory story devices seeded (rev ${DEV_REV})`);
+    }
+    // Common Triggers (library trees).
+    const TREE_REV = 1;
+    const data = loadTriggerTrees();
+    if (!Array.isArray(data.trees)) data.trees = [];
+    if ((data.factoryTreesSeedRev || 0) < TREE_REV) {
+      const A = (type, params) => ({ id: `n-${type}-${Math.random().toString(36).slice(2, 8)}`, kind: 'action', type, once: false, params });
+      const msg = (context) => A('ai_message', { context, llmEnhance: true });
+      const defs = [
+        ['tree-factory-tease', 'Tease about their size', [msg('[Char] teases [Player] about how big their belly is getting — playful, specific, in character.')]],
+        ['tree-factory-checkin', 'Check in on them', [msg('[Char] checks in on how [Player] is feeling — the pressure, the stretch — and reacts to the answer in character.')]],
+        ['tree-factory-gag', 'Gag them (3 rounds)', [A('use_story_device', { value: 'Ball gag', target: 'player', by: '[Char]', rounds: 3 })]],
+        ['tree-factory-cuff', 'Cuff them (until released)', [A('use_story_device', { value: 'Wrist cuffs', target: 'player', by: '[Char]', rounds: 0 })]],
+        ['tree-factory-release', 'Release all restraints', [A('remove_story_device', { value: '', target: 'player' }), A('set_scene_state', { target: 'player', field: 'restraint', value: '' })]],
+        ['tree-factory-strip', 'Strip them', [A('set_scene_state', { target: 'player', field: 'outfit', value: 'nude' }), msg('[Char] strips [Player] down to nothing.')]],
+        ['tree-factory-nozzle', 'Insert the nozzle', [A('set_scene_state', { target: 'player', field: 'nozzle', value: 'in' }), msg('[Char] eases the nozzle into place.')]],
+        ['tree-factory-pump-breaks', 'The pump breaks', [A('story_pump', { enabled: false, value: "the pump's motor sputters, smokes and dies" })]],
+        ['tree-factory-show-gauge', 'Show them the gauge', [A('set_gauge_visible', { enabled: true }), msg('[Char] turns the gauge so [Player] can read exactly how full they are.')]],
+        ['tree-factory-turn-cruel', 'Character turns cruel', [A('set_attribute', { trait: 'sadistic', value: 85 }), A('set_attribute', { trait: 'sensual', value: 0 }), A('set_scene_state', { target: 'char', field: 'emotion', value: 'mischievous' })]],
+        ['tree-factory-soften', 'Character softens', [A('set_attribute', { trait: 'sadistic', value: 10 }), A('set_attribute', { trait: 'sensual', value: 70 }), A('set_scene_state', { target: 'char', field: 'emotion', value: 'loving' })]],
+        ['tree-factory-rest', 'Let them rest a moment', [msg('[Char] stops and lets [Player] rest for a moment, a hand on their belly.')]],
+      ];
+      const have = new Set(data.trees.map(t => t.id));
+      let added = 0;
+      for (const [id, name, nodes] of defs) {
+        if (have.has(id)) continue;
+        data.trees.push({ id, name, tag: 'factory', source: 'SwellDreams', builtIn: false, nodes });
+        added++;
+      }
+      data.factoryTreesSeedRev = TREE_REV;
+      saveTriggerTrees(data);
+      console.log(`[Startup] Factory Common Triggers seeded: ${added} (rev ${TREE_REV})`);
+    }
+  } catch (e) { console.error('[Startup] factory content seeding failed:', e?.message || e); }
+}
+
 function ensureDefaultPumpTrees() {
   const data = loadTriggerTrees();
   if (!Array.isArray(data.trees)) data.trees = [];
@@ -15327,7 +16705,9 @@ function buildChatContext(character, settings, opts = {}) {
       return `\n${subject} belly ${verb} flat and normal. No pain or discomfort.\n`;
     }
 
-    let instructions = `\nBELLY STATE: ${subject} belly ${verb} at ${scaffoldTier === 'full' ? 'EXACTLY' : 'exactly'} ${capacity}%: ${bellyDesc}. Pain: ${painLabel} (${painLevel}/10).\n`;
+    let instructions = isGaugeVisible()
+      ? `\nBELLY STATE: ${subject} belly ${verb} at ${scaffoldTier === 'full' ? 'EXACTLY' : 'exactly'} ${capacity}%: ${bellyDesc}. Pain: ${painLabel} (${painLevel}/10).\n`
+      : `\nBELLY STATE: ${subject} belly ${verb} ${bellyDesc}. Pain: ${painLabel} (${painLevel}/10).\n`;
 
     if (capacity <= 5) {
       instructions += `INFLATION HAS BARELY BEGUN. ${subject} belly looks completely normal. You may only mention: a faint warmth, a subtle awareness of the tube, or nothing at all. Focus on conversation, emotions, and the situation — not physical sensations. The story is just starting.\n`;
@@ -15346,7 +16726,7 @@ function buildChatContext(character, settings, opts = {}) {
     }
 
     if (scaffoldTier !== 'minimal') {
-      instructions += `Write ${capacity}% if referencing a number. The belly state is a snapshot — describe it as-is, not changing in real time.\n`;
+      instructions += `${isGaugeVisible() ? `Write ${capacity}% if referencing a number.` : GAUGE_HIDDEN_RULE} The belly state is a snapshot — describe it as-is, not changing in real time.\n`;
     }
 
     return instructions;
@@ -15426,6 +16806,7 @@ function buildChatContext(character, settings, opts = {}) {
     systemPrompt += buildBellyStateInstructions(sessionState.capacity, sessionState.pain, playerLabel, false);
     systemPrompt += INFLATION_METHOD_DEFAULT;
     systemPrompt += buildCharacterInflationContext(character);
+    systemPrompt += buildSceneStateBlock(character, playerLabel);
 
     systemPrompt += `${playerLabel} emotionally feels ${sessionState.emotion}.\n`;
 
@@ -15472,7 +16853,12 @@ function buildChatContext(character, settings, opts = {}) {
     systemPrompt += buildDeviceControlInstruction(settings.llm?.promptTemplate, maxSeconds, charLimits, capacityMod2, playerName);
   }
 
-  // Inject personality attributes if rolled
+  // Personality: always-on trait strength, then any rolled spike for this reply
+  if (!character?.multiChar?.enabled) {
+    const tStory = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
+    systemPrompt += buildTraitProfile(character?.name, { ...(tStory?.attributes || {}), ...attrOverride('base') }, activePersona?.displayName);
+    systemPrompt += buildObsessionBlock(character?.name, character?.obsessions, activePersona?.displayName);
+  }
   if (sessionState.activeAttributes?.length > 0) {
     systemPrompt += buildAttributeBlock(sessionState.activeAttributes);
   }
@@ -15485,14 +16871,14 @@ function buildChatContext(character, settings, opts = {}) {
   // (removed) preInflation block — always null since the 0% gate became Pre-Fill/Gated Intro.
   if (checkpointChat?.text) {
     console.log(`[Checkpoints] Injecting PLAYER checkpoint at ${sessionState.capacity}%: ${checkpointChat.text.substring(0, 60)}...`);
-    systemPrompt += `\n=== MANDATORY — PLAYER INFLATION STAGE DIRECTION (${sessionState.capacity}%) ===\nYou MUST follow this guidance for the player's current inflation level. Do NOT describe inflation beyond what ${sessionState.capacity}% represents:\n${substituteVars(checkpointChat.text)}\n=== END STAGE DIRECTION ===\n`;
+    systemPrompt += `\n=== MANDATORY — PLAYER INFLATION STAGE DIRECTION${capTag(sessionState.capacity)} ===\nYou MUST follow this guidance for the player's current inflation level. Do NOT describe inflation beyond ${capWhat(sessionState.capacity)}:\n${substituteVars(checkpointChat.text)}\n=== END STAGE DIRECTION ===\n`;
   }
   systemPrompt += manualPumpBatchBlock(checkpointChat);
 
   const charCheckpointChat = getActiveCharacterCheckpoint(character);
   if (charCheckpointChat) {
     console.log(`[Checkpoints] Injecting CHARACTER checkpoint at ${sessionState.characterCapacity}%: ${charCheckpointChat.substring(0, 60)}...`);
-    systemPrompt += `\n=== MANDATORY — ${character.name.toUpperCase()}'S INFLATION STAGE DIRECTION (${sessionState.characterCapacity}%) ===\nYou MUST follow this guidance for ${character.name}'s current inflation level. Do NOT describe their inflation beyond what ${sessionState.characterCapacity}% represents:\n${substituteVars(charCheckpointChat)}\n=== END STAGE DIRECTION ===\n`;
+    systemPrompt += `\n=== MANDATORY — ${character.name.toUpperCase()}'S INFLATION STAGE DIRECTION${capTag(sessionState.characterCapacity)} ===\nYou MUST follow this guidance for ${character.name}'s current inflation level. Do NOT describe their inflation beyond ${capWhat(sessionState.characterCapacity)}:\n${substituteVars(charCheckpointChat)}\n=== END STAGE DIRECTION ===\n`;
   }
 
   // Checkpoint injections rolled for this generation (pop-up stage events)
@@ -16068,6 +17454,8 @@ app.post('/api/settings', async (req, res) => {
         sessionState.capacity = snap.capacity || 0;
         sessionState.pain = snap.pain || 0;
         sessionState.emotion = snap.emotion || 'neutral';
+        sessionState.sceneState = snap.sceneState || undefined;
+        sessionState.gaugeVisible = snap.gaugeVisible;
         sessionState.chatHistory = snap.chatHistory;
         sessionState.chatMemorySummary = snap.chatMemorySummary || null;
         sessionState.chatMemorySummaryUpTo = snap.chatMemorySummaryUpTo || 0;
@@ -16154,6 +17542,14 @@ app.post('/api/settings', async (req, res) => {
       // Member capacities belong to the previous card's members — always reset on switch
       sessionState.memberCapacities = {};
       broadcast('member_capacity_update', { memberCapacities: {} });
+      // Fresh start (not a restored snapshot): seed the new card's characters from the story's
+      // per-character Starting Capacity.
+      if (!switchRestored && newActiveChar) {
+        const nStory = newActiveChar.stories?.find(s => s.id === newActiveChar.activeStoryId) || newActiveChar.stories?.[0];
+        applyCharStartingCapacities(newActiveChar, nStory);
+        broadcast('character_capacity_update', { characterCapacity: sessionState.characterCapacity, elapsed: 0, inflating: false });
+        broadcast('member_capacity_update', { memberCapacities: sessionState.memberCapacities });
+      }
     }
 
     if (charChanged || personaChanged) {
@@ -16193,6 +17589,18 @@ app.post('/api/settings/llm', (req, res) => {
   const incoming = { ...req.body };
   for (const k of ['openRouterApiKey', 'hordeApiKey', 'apiKey']) {
     if (incoming[k] === '' || incoming[k] == null) delete incoming[k];
+  }
+  // Stale-save guard: a client whose settings snapshot was taken under a DIFFERENT active profile
+  // (Model tab mount auto-test finishing after you picked another profile, a queued debounced save,
+  // a second browser/phone with the tab open) would otherwise write that old profile's whole config
+  // back — the "keeps switching back to AI Horde" bug. Only /activate (or an explicit switchProfile,
+  // used by Save-as-new-profile) may change the active profile.
+  const currentActive = settings.llm?.activeProfileId;
+  const switchProfile = incoming.switchProfile === true;
+  delete incoming.switchProfile;
+  if (!switchProfile && incoming.activeProfileId !== undefined && currentActive && incoming.activeProfileId !== currentActive) {
+    console.warn(`[Settings] Rejected stale LLM settings save (client profile ${incoming.activeProfileId}, active ${currentActive})`);
+    return res.status(409).json({ error: 'Stale settings: the active connection profile changed', code: 'STALE_PROFILE', activeProfileId: currentActive });
   }
   settings.llm = { ...settings.llm, ...incoming };
 
@@ -16631,6 +18039,7 @@ function cancelOtherTreeWork(ctx) {
   sessionState.pendingRangeAwait = null;
   sessionState.pendingCapacityGate = null;
   sessionState.pendingRangeTreeEntry = null;
+  sessionState.pendingDirectionPick = null;
   broadcast('checkpoint_choice_clear', {}); // dismisses choice/multi/select-member/input popups
   broadcast('tree_minigame_clear', {});     // closes an open tree-called minigame
   broadcast('next_gate', { active: false });
@@ -16638,6 +18047,25 @@ function cancelOtherTreeWork(ctx) {
   broadcast('capacity_gate', { active: false });
   console.log(`[Tree] Cancel Current — aborted ${aborted} other run(s); all pending gates/popups cleared`);
 }
+
+// "Is anything queued or running?" — drives the mobile » / desktop ✕ visibility (shown only while
+// there's something to advance or cancel). Polled + broadcast on change: the inputs are set from
+// dozens of sites, so a cheap 500ms check beats instrumenting every one of them.
+function computePendingWork() {
+  return !!(activeTreeRuns.size > 0 || (sessionState.triggerChainDepth || 0) > 0 || sessionState.actionBusy
+    || sessionState.pendingTreeResume || sessionState.pendingTreeNext || sessionState.pendingTreeChoice
+    || sessionState.pendingCheckpointChoice || sessionState.pendingRangeAwait || sessionState.pendingCapacityGate
+    || sessionState.pendingRangeTreeEntry || sessionState.pendingTreeGame || sessionState.pendingDirectionPick);
+}
+setInterval(() => {
+  try {
+    const now = computePendingWork();
+    if (now !== !!sessionState.pendingWork) {
+      sessionState.pendingWork = now;
+      broadcast('pending_work', { active: now });
+    }
+  } catch (e) { /* never let the poller throw */ }
+}, 500);
 
 // A tree hit a suspension point (choice/popup/wait/game/next) whose single channel is already
 // armed by ANOTHER run. The new suspension can't arm, so the rest of that branch is dropped when
@@ -19522,7 +20950,47 @@ function loadTriggerTrees() {
 }
 function saveTriggerTrees(data) { fs.writeFileSync(TRIGGER_TREES_PATH, JSON.stringify(data, null, 2)); }
 
+// Effective AI pump-on timing right now — which of the stacked limits actually wins (Pump panel).
+app.get('/api/pump/effective', (req, res) => {
+  try {
+    const st = loadData(DATA_FILES.settings) || {};
+    const gcc = st.globalCharacterControls || {};
+    const lim = getCharacterLimits(null);
+    const globalMax = Number(gcc.llmDeviceControlMaxSeconds) || 30;
+    const pumpMax = Number(lim.llmMaxOnDuration) || 5;
+    const rangeCap = Number(sessionState.rangePumpCapSecs) > 0 ? Number(sessionState.rangePumpCapSecs) : null;
+    const candidates = [{ v: globalMax, from: 'AI Pump Control → Max On Duration' }, { v: pumpMax, from: "the primary pump's own Limits → Max ON" }];
+    if (rangeCap) candidates.push({ v: rangeCap, from: 'the current checkpoint range limit switch' });
+    const win = candidates.reduce((a, b) => (b.v < a.v ? b : a));
+    const minOn = Number(gcc.llmDeviceControlMinSeconds) || 0;
+    res.json({
+      maxOn: win.v, maxFrom: win.from, minOn: minOn > 0 && minOn < win.v ? minOn : 0,
+      latch: !!lim.latchPumpUntilOff, aiControl: !!gcc.allowLlmDeviceControl,
+      storyPumpDisabled: !!sessionState.storyPumpDisabled, candidates,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Prompt Inspector: the recent generation requests (in-memory ring buffer in llm-service).
+app.get('/api/debug/prompts', (req, res) => res.json({ prompts: llmService.getPromptLog() }));
+
 app.get('/api/trigger-trees', (req, res) => res.json(loadTriggerTrees()));
+
+// Story Devices library — props used on someone in the story (gag, cuffs, timer, camera…), NOT pumps.
+// [{ id, name, description, usage }]. Each story picks which are available (story.storyDeviceIds).
+app.get('/api/story-devices', (req, res) => res.json({ devices: loadData(DATA_FILES.storyDevices) || [] }));
+app.put('/api/story-devices', (req, res) => {
+  const list = Array.isArray(req.body?.devices) ? req.body.devices : null;
+  if (!list) return res.status(400).json({ error: 'devices array required' });
+  const clean = list.filter(d => d && d.id && String(d.name || '').trim()).map(d => ({
+    id: String(d.id), name: String(d.name).trim().slice(0, 80),
+    description: String(d.description || '').slice(0, 1000), usage: String(d.usage || '').slice(0, 1000),
+    endText: String(d.endText || '').slice(0, 1000),
+    roundNotes: String(d.roundNotes || '').slice(0, 2000),
+  }));
+  saveData(DATA_FILES.storyDevices, clean);
+  res.json({ success: true, devices: clean });
+});
 
 app.post('/api/trigger-trees', (req, res) => {
   const { name, nodes, tag, source } = req.body;
@@ -20712,6 +22180,14 @@ app.post('/api/session/reset', async (req, res) => {
   sessionState.characterCapacity = 0;
   sessionState.memberCapacities = {};
   sessionState.characterInflationBaseCapacity = 0;
+  try {
+    if (settings?.activeCharacterId) {
+      const scChars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
+      const scChar = scChars.find(c => c.id === settings.activeCharacterId);
+      const scStory = scChar?.stories?.find(s => s.id === scChar.activeStoryId) || scChar?.stories?.[0];
+      if (scChar) applyCharStartingCapacities(scChar, scStory);
+    }
+  } catch (e) { console.error('[Session Reset] Character starting capacity failed:', e?.message || e); }
   // Reset checkpoint-injection + instructor pre-req state
   sessionState.checkpointInjectionCounts = {};
   sessionState.messagesSincePumpOn = 0; // Auto-pump pacing counter
@@ -20902,6 +22378,8 @@ app.post('/api/sessions/save', (req, res) => {
     // gauge but reset every character to 0% and dropped the rolling summary.
     characterCapacity: sessionState.characterCapacity || 0,
     memberCapacities: sessionState.memberCapacities || {},
+    sceneState: sessionState.sceneState || {},
+    gaugeVisible: !!sessionState.gaugeVisible,
     capacityOffset: sessionState.capacityOffset || 0,
     pumpRuntimeTracker: sessionState.pumpRuntimeTracker,
     chatMemorySummary: sessionState.chatMemorySummary || null,
@@ -20976,6 +22454,8 @@ app.post('/api/sessions/:id/load', (req, res) => {
   // not resume into the snapshot. Popup UI is dismissed via the standard clear broadcasts.
   sessionState.characterCapacity = session.characterCapacity || 0;
   sessionState.memberCapacities = session.memberCapacities || {};
+  sessionState.sceneState = session.sceneState || undefined;
+  sessionState.gaugeVisible = session.gaugeVisible;
   sessionState.capacityOffset = session.capacityOffset || 0;
   sessionState.chatMemorySummary = session.chatMemorySummary || null;
   sessionState.chatMemorySummaryUpTo = session.chatMemorySummaryUpTo || 0;
@@ -21372,6 +22852,7 @@ server.listen(PORT, BIND_HOST, () => {
   detectLlmModel();
   startTreeIdleCheck(); // Phase 3 idle event-binding timer — started here, after all module-level decls init
   ensureDefaultPumpTrees(); // built-in Bulb/Bike pump trees — here so TRIGGER_TREES_PATH is initialized
+  ensureFactoryContent();   // factory Common Triggers + Story Devices (seeded once, unlocked)
   resetDictionaryToAuthored(); // self-heal trigger-toggled dictionary states after a mid-session restart
 });
 

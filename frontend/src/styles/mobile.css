@@ -118,6 +118,24 @@
     font-size: 0.9rem;
     text-shadow: 0 1px 2px rgba(0,0,0,0.6);
   }
+  /* Volume (cc) stacks under the % inside the chip. */
+  .mobile-header-badges .badge-capacity-circle:has(.gauge-volume-mini) {
+    flex-direction: column;
+    gap: 0;
+  }
+  .mobile-header-badges .gauge-volume-mini {
+    position: static !important;
+    transform: none !important;
+    background: none !important;
+    padding: 0 !important;
+    font-size: 0.55rem;
+    line-height: 1;
+    opacity: 0.85;
+  }
+  .mobile-header-badges .badge-capacity-circle:has(.gauge-volume-mini) .gauge-value-mini {
+    font-size: 0.8rem;
+    line-height: 1.05;
+  }
   /* Slider popup pops ABOVE the chip (it sits near the screen bottom). */
   .mobile-header-badges .capacity-slider-popup {
     position: absolute !important;
@@ -289,6 +307,10 @@
     border-bottom: 1px solid #3d4147;
     flex-shrink: 0;
   }
+  .mobile-auto-pump {
+    position: relative;
+    z-index: 30; /* the gauge's slider popup must paint over the chat messages below */
+  }
   .mobile-auto-pump:empty {
     display: none; /* no pumpable chars → no bar */
   }
@@ -316,6 +338,10 @@
   .mobile-auto-pump .apr-name { min-width: 80px; max-width: 140px; font-weight: 500; }
   .mobile-auto-pump .apr-cap { min-width: 34px; text-align: right; }
   .mobile-auto-pump .apr-btn {
+    /* The global mobile touch-target rule (`button { min-height: var(--mobile-touch-target) }`,
+       44px) beat every `height:` set here — THAT is why the button kept overflowing the 22px row.
+       Cancel it explicitly; the row itself is the touch target. */
+    min-height: 0;
     margin-left: auto;   /* push to a shared right column, max clearance from the text */
     min-width: 88px;     /* equal buttons across rows; grows only if the label truly needs it */
     width: auto;
@@ -336,6 +362,7 @@
   /* Lit state: same box, NO outer glow (it bleeds past compact rows and reads as growth) —
      the green fill is the indicator on mobile. Size re-locked at .on specificity. */
   .mobile-auto-pump .apr-btn.on {
+    min-height: 0;
     height: 17px;
     padding: 0 8px;
     font-size: 9px;
@@ -374,7 +401,8 @@
   .mch-next { width: 72px; font-size: 1.4rem; }   /* double width */
   /* Inactive (can't advance): a FIXED metallic-grey face + near-black » — deliberately NOT the skin
      button face, so it clearly reads as "not a live button" until a sequence is actually waiting. */
-  .mch-next:disabled {
+  .mch-next:disabled,
+  .mch-next.inactive {
     opacity: 1 !important;
     background: linear-gradient(180deg, #7a7f87 0%, #5c6067 45%, #43464c 100%) !important;
     border-color: #34373c !important;

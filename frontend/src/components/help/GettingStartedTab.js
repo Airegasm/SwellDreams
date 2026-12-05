@@ -118,11 +118,11 @@ function GettingStartedTab() {
               <li><strong>Zara</strong> - An adventurous graduate student in her mid-20s</li>
             </ul>
 
-            <h4 className="subsection-header">Flows</h4>
+            <h4 className="subsection-header">Story Tools</h4>
             <p>
-              Visual automation system using connected nodes. Create triggers that respond to
-              events (messages, device states, timers) and chain them to actions (send messages,
-              control devices, set variables).
+              Build what happens in a story with <strong>Beats</strong> (a capacity timeline per person),
+              <strong> Events</strong> (reusable story moments, direction picks and devices) and the
+              <strong> Scene</strong> tab (session start, intro, event triggers). See Help → Story Tools.
             </p>
 
             <h4 className="subsection-header">Device Control Modes</h4>

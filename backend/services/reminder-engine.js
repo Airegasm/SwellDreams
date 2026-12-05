@@ -146,7 +146,41 @@ class ReminderEngine {
       recurse: e.recurse !== false && e.preventRecursion !== true,
       excludeRecursion: !!e.excludeRecursion,
       scope: e.scope || 'global',
+      // Timed effects (SillyTavern-compatible names), in replies: sticky = stays active N more replies
+      // after it triggers; cooldown = can't re-trigger for N replies after it ends; delay = can't
+      // trigger before reply N of the session.
+      sticky: Math.max(0, parseInt(e.sticky, 10) || 0),
+      cooldown: Math.max(0, parseInt(e.cooldown, 10) || 0),
+      delay: Math.max(0, parseInt(e.delay, 10) || 0),
     };
+  }
+
+  // ---- Timed-effect state (per session; turn = reply count, ticked by the server each reply) ----
+  tickTurn() { this.turn = (this.turn || 0) + 1; }
+  resetTimed() { this.turn = 0; this.timed = {}; }
+  _held(e) { // inside its sticky window (decided once per turn, so repeated calls in one reply agree)
+    const st = (this.timed || {})[e.id];
+    const T = this.turn || 0;
+    return !!st && (st.lastOn === T || (st.stickyUntil != null && T <= st.stickyUntil));
+  }
+  _blocked(e) {
+    const T = this.turn || 0;
+    if (e.delay && T < e.delay) return true;
+    const st = (this.timed || {})[e.id];
+    return !!st && st.cooldownUntil != null && T < st.cooldownUntil;
+  }
+  _markOn(e) {
+    if (!e.sticky && !e.cooldown) return; // untimed entries keep no state
+    const T = this.turn || 0;
+    this.timed = this.timed || {};
+    const stickyUntil = e.sticky ? T + e.sticky : null;
+    this.timed[e.id] = { lastOn: T, stickyUntil, cooldownUntil: e.cooldown ? (stickyUntil ?? T) + e.cooldown + 1 : null };
+  }
+  _activate(e, matched) { // timed gate around a fresh activation
+    if (this._held(e)) return true;
+    if (this._blocked(e)) return false;
+    if (matched && this._rollProbability(e)) { this._markOn(e); return true; }
+    return false;
   }
 
   _stLogic(v) {
@@ -233,8 +267,8 @@ class ReminderEngine {
 
     // Round 0 — scan the conversation.
     for (const e of norm) {
-      const on = e.constant || this._matchKeys(e, this._scanText(messages, e.scanDepth));
-      if (on && this._rollProbability(e)) {
+      const matched = e.constant || this._matchKeys(e, this._scanText(messages, e.scanDepth));
+      if (this._activate(e, matched)) {
         activated.set(e.id, e);
         if (e.recurse && e.content) recursionContent.push(e.content);
       }
@@ -247,7 +281,7 @@ class ReminderEngine {
       recursionContent = [];
       for (const e of norm) {
         if (activated.has(e.id) || e.excludeRecursion || !e.keys.length) continue;
-        if (this._matchKeys(e, buf) && this._rollProbability(e)) {
+        if (this._activate(e, this._matchKeys(e, buf))) {
           activated.set(e.id, e);
           if (e.recurse && e.content) recursionContent.push(e.content);
         }

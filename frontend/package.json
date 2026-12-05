@@ -1,6 +1,6 @@
 {
   "name": "swelldreams-frontend",
-  "version": "7.0.4",
+  "version": "8.0.0",
   "private": true,
   "engines": {
     "node": ">=18"
