@@ -247,7 +247,8 @@ function Chat() {
   const activeCharacter = characters.find(c => c.id === settings?.activeCharacterId);
   const activePersona = personas.find(p => p.id === settings?.activePersonaId);
   // Player cc: a session override (Scene & pump setup / Scene State trigger) wins over the persona's.
-  const playerMaxCc = parseInt(sessionState?.sceneState?.player?.volumeAt100, 10) || maxVolumeFor(null, activePersona, false);
+  // The player's 100% is one fixed volume (Settings → Global, default 8000cc) so cc matches the pump calibration.
+  const playerMaxCc = parseInt(settings?.globalCharacterControls?.playerVolumeAt100, 10) || 8000;
 
   // Calculate effective pop threshold based on auto-pop settings
   const effectivePopThreshold = useMemo(() => {
@@ -1346,7 +1347,7 @@ function Chat() {
     if (!button || !button.actions) return;
     sendWsMessage('execute_button', {
       buttonId: button.buttonId || button.id,
-      personaId: activePersona.id,
+      personaId: activePersona?.id,
       actions: button.actions
     });
   };
@@ -1645,7 +1646,46 @@ function Chat() {
           {(() => {
             // Filter buttons to only show those with actions linked to assigned flows
             const assignedFlows = sessionState?.flowAssignments?.personas?.[activePersona?.id] || activePersona?.assignedFlows || [];
-            const filteredButtons = (activePersona?.buttons || []).filter(button => {
+            // Pump buttons from the pump ledger: every pump the PLAYER works (their own bulb/bike, or a
+            // character's pump they're assigned to) gets a button — no persona setup needed.
+            const ledgerButtons = (() => {
+              const ss = sessionState.sceneState || {};
+              const pName = String(activePersona?.displayName || '').toLowerCase();
+              const isPlayerOp = (op) => !!op && (op === '[Player]' || (pName && String(op).toLowerCase() === pName));
+              const mmL = activeCharacter?.multiChar?.enabled ? (activeCharacter.multiChar.characters || []) : [];
+              const bodiesL = mmL.length > 1
+                ? mmL.map((m, i) => ({ key: i === 0 ? 'base' : m.id, name: i === 0 ? (activeCharacter.name || m.name) : m.name, pumpable: i === 0 ? !!(activeCharacter.isPumpable || m.isPumpable) : !!m.isPumpable }))
+                : (activeCharacter?.name ? [{ key: 'base', name: activeCharacter.name, pumpable: !!activeCharacter.isPumpable }] : []);
+              const nid = (x) => `auto-${x}-${Math.random().toString(36).slice(2, 7)}`;
+              const manualBtn = (who, device, label) => {
+                const bike = device === 'bike';
+                const into = who === 'player' ? '[Gender] own belly' : `${label}'s belly`;
+                return { id: `ledger-${who}-${device}`, name: `${bike ? '🚲 Bike' : '🫧 Bulb'} → ${who === 'player' ? 'me' : label}`, actions: [{ type: 'run_tree', config: { treeRef: { inline: { id: nid('tree'), name: 'Manual pump', nodes: [{
+                  id: nid('in'), kind: 'container', type: 'player_input', params: { rows: [{ id: nid('r'), label: bike ? 'Strokes (200cc each)' : 'Squeezes (50cc each)', type: 'num', min: 1, max: bike ? 40 : 160, def: bike ? 3 : 10 }] },
+                  children: [
+                    { id: nid('mp'), kind: 'action', type: 'manual_pump', params: { who, device, count: '[PlayerInput:1]', awaitCompletion: who === 'player' } },
+                    { id: nid('msg'), kind: 'action', type: 'impersonate', params: { prependVerbatim: true,
+                      prependText: bike ? `*[Player] drives the bike pump's handle down [PlayerInput:1] time(s), forcing air into ${into}.*` : `*[Player] squeezes the bulb [PlayerInput:1] time(s), pushing air into ${into}.*`,
+                      context: `React to what you just did — the effect of those [PlayerInput:1] ${bike ? 'strokes' : 'squeezes'} on ${who === 'player' ? 'your own belly' : `${label}'s belly`}. Do NOT keep pumping or invent more pumps.` } },
+                  ] }] } } } }] };
+              };
+              const electricBtn = (who, label) => ({ id: `ledger-${who}-electric`, name: `⚡ ${label}'s pump`, actions: [{ type: 'run_tree', config: { treeRef: { inline: { id: nid('tree'), name: 'Electric pump', nodes: [{
+                id: nid('pc'), kind: 'container', type: 'player_choice', params: { prompt: `${label}'s pump` }, children: [
+                  { id: nid('on'), kind: 'container', type: 'choice', params: { label: 'Switch it on' }, children: [{ id: nid('a'), kind: 'action', type: 'pump', params: { state: 'on', who, by: 'player' } }] },
+                  { id: nid('off'), kind: 'container', type: 'choice', params: { label: 'Switch it off' }, children: [{ id: nid('b'), kind: 'action', type: 'pump', params: { state: 'off', who, by: 'player' } }] },
+                ] }] } } } }] });
+              const out = [];
+              const pd = ss.player?.pumpDevice;
+              const pop = ss.player?.pumpOperator;
+              if ((pd === 'bulb' || pd === 'bike') && (!pop || pop === 'self' || pop === 'auto' || isPlayerOp(pop))) out.push(manualBtn('player', pd, 'me'));
+              for (const b of bodiesL) {
+                const c = ss[b.key] || {};
+                if (!b.pumpable || !isPlayerOp(c.pumpOperator)) continue;
+                out.push(c.pumpDevice === 'bulb' || c.pumpDevice === 'bike' ? manualBtn(b.key, c.pumpDevice, b.name) : electricBtn(b.key, b.name));
+              }
+              return out;
+            })();
+            const filteredButtons = [...ledgerButtons, ...(activePersona?.buttons || []).filter(button => {
               // Only show enabled buttons
               if (button.enabled === false) return false;
               // If button has no actions, show it
@@ -1656,7 +1696,7 @@ function Chat() {
               );
               if (flowActions.length === 0) return true;
               return flowActions.some(a => assignedFlows.includes(a.config.flowId));
-            });
+            })];
 
             const isDisabled = sessionLoading || isGenerating || sessionState.isGenerating || sessionState.actionBusy
               || sessionState.nextGateActive || !!sessionState.awaitState || !!sessionState.capacityGate
@@ -2413,6 +2453,7 @@ function Chat() {
                   useAutoCapacity={settings?.globalCharacterControls?.useAutoCapacity ?? true}
                   onToggleAutoCapacity={(enabled) => sendWsMessage('update_auto_capacity', { enabled })}
                   hidePainEmotion={true}
+                  showPainMini
                   multichar={!!activeCharacter?.multiChar?.enabled}
                 />
               </div>

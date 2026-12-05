@@ -266,7 +266,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
         <label className="tree-check" style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, margin: 0 }}>
           <input type="checkbox" checked={story?.checkpointsEnabled !== false} onChange={(e) => updateStory('checkpointsEnabled', e.target.checked)} />
-          {section === 'scene' ? 'Enable story scripts (scene, event triggers, beats)' : 'Enable Checkpoints'}
+          {section === 'scene' ? 'Enable story scripts (scene, reactions, beats)' : 'Enable Checkpoints'}
         </label>
         <span style={{ flex: 1 }} />
         <button type="button" className="btn btn-sm btn-secondary" onClick={resetOnceMemory}
@@ -318,6 +318,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
       )}
 
       {showScene && (<>
+      {section !== 'scene' && (
       <div className="form-group" style={{ marginTop: 8 }}>
         <label>Pump Type for “{selProfile?.name || 'this profile'}”</label>
         <select value={selProfile?.pumpType || ''} onChange={(e) => setProfilePumpType(e.target.value)}>
@@ -334,6 +335,7 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
           </p>
         )}
       </div>
+      )}
 
       <div className="form-group" style={{ marginTop: 8 }}>
         <label>Rules for “{selProfile?.name || 'this profile'}”</label>
@@ -360,13 +362,13 @@ function CheckpointProfiles({ story, updateStory, defaultPumpType = 'electric', 
           return { ...p, treeRefs: tr };
         }));
         return (
-          <CollapsibleSection title="Event Triggers" subtitle={`${evtsOff ? '⛔ GROUP OFF — ' : ''}fire a tree every reply (always-on) or on a discrete event (device / state / idle / random)`} badge={evts.length ? `${evts.length}` : ''}>
+          <CollapsibleSection title="Reactions" subtitle={`${evtsOff ? '⛔ OFF — ' : ''}when something happens (keyword, device, state, idle, random, every reply) → fire a story Event or run a script`} badge={evts.length ? `${evts.length}` : ''}>
             <label className="tree-check" style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '6px 0' }}
               title="Group toggle — saved on the card. Off = none of this profile's event bindings fire. A Checkpoint Control tree block can flip this for the rest of the session.">
               <input type="checkbox" checked={!evtsOff} onChange={(e) => setEvtsEnabled(e.target.checked)} />
-              <span><strong>Group enabled</strong> — event bindings fire (a Checkpoint Control block can override this in-session)</span>
+              <span><strong>Reactions enabled</strong></span>
             </label>
-            <EventTriggersSection events={evts} onChange={setEvents} source={`from card: ${cardName}`} rowProps={profRowProps} />
+            <EventTriggersSection events={evts} onChange={setEvents} source={`from card: ${cardName}`} rowProps={profRowProps} storyEvents={story?.events || []} />
           </CollapsibleSection>
         );
       })()}

@@ -19,7 +19,9 @@ function RestraintInput({ value, onCommit }) {
 }
 
 function PumpSetupPanel({ onClose }) {
-  const { characters, personas, settings, sessionState, sendWsMessage } = useApp();
+  const { characters, personas, settings, sessionState, sendWsMessage, devices } = useApp();
+  // Spare physical pumps a character's pump can drive (never the player's primary pump).
+  const sparePumps = (devices || []).filter(d => d && d.deviceType === 'PUMP' && !d.isPrimaryPump);
   const card = (characters || []).find(c => c.id === settings?.activeCharacterId);
   const persona = (personas || []).find(p => p.id === settings?.activePersonaId);
   const mm = card?.multiChar?.enabled ? (card.multiChar.characters || []) : [];
@@ -41,7 +43,21 @@ function PumpSetupPanel({ onClose }) {
           <strong>Scene &amp; pump setup</strong>
           <button type="button" className="pump-setup-close" onClick={onClose} aria-label="Close">✕</button>
         </div>
-        <p className="pump-setup-hint">What each person is wearing, any restraint, and their pump. Sent to the AI every reply; changes apply from the next one.</p>
+        <p className="pump-setup-hint">What each person is wearing, any restraint, and their pump. Sent to the AI every reply; changes apply from the next one. Pump actions with a “by” and the story itself keep the pumps up to date.</p>
+        {/* Who's on what, worked by whom — the remembered pump ledger. */}
+        <div className="pump-setup-devices">
+          <div className="pump-setup-name">🎈 Pumps</div>
+          {bodies.filter(b => b.pumpable).map(b => {
+            const cur = ss[b.key] || {};
+            const dev = PUMP_DEVICE_OPTIONS.find(o => o.value === cur.pumpDevice)?.label || 'default pump';
+            const op = !cur.pumpOperator || cur.pumpOperator === 'auto' ? 'nobody set' : cur.pumpOperator === 'self' ? `${b.name} (self)` : cur.pumpOperator;
+            return (
+              <div key={`led-${b.key}`} className="pump-setup-dev">
+                <span><strong>{b.name}</strong> — {dev} · worked by {op} · nozzle {cur.nozzle === 'in' ? 'in' : cur.nozzle === 'out' ? 'out' : '?'}{cur.hardwareDeviceId ? ` · real pump: ${(sparePumps.find(d => (d.id || d.deviceId || d.ip) === cur.hardwareDeviceId) || {}).label || 'linked'}` : ''}</span>
+              </div>
+            );
+          })}
+        </div>
         <OutfitDatalist />
         {(sessionState.activeDevices || []).length > 0 && (
           <div className="pump-setup-devices">
@@ -80,6 +96,13 @@ function PumpSetupPanel({ onClose }) {
                 {people.filter(n => n !== b.name).map(n => <option key={n} value={n}>{n}</option>)}
                 {op && !people.includes(op) && op !== 'self' && op !== 'auto' && <option value="__other__">{op}</option>}
               </select>
+              {b.key !== 'player' && sparePumps.length > 0 && (
+                <select value={cur.hardwareDeviceId || ''} onChange={(e) => setField(b.key, 'hardwareDeviceId', e.target.value)}
+                  title="A real pump that switches on and off with this character's pump (its own calibration sets their fill rate)">
+                  <option value="">Real pump: none (simulated)</option>
+                  {sparePumps.map(d => { const v = d.id || d.deviceId || d.ip; return <option key={v} value={v}>Real pump: {d.label || d.name || v}</option>; })}
+                </select>
+              )}
               </>)}
             </div>
           );

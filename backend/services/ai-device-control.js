@@ -271,10 +271,10 @@ function parseDeviceCommands(text) {
 
   // Parse pulse commands [pump:pulse:#]
   while ((match = PULSE_COMMAND_PATTERN.exec(text)) !== null) {
+    // Pulse mode is retired — a stray [pump:pulse:N] from the model is treated as a plain ON.
     commands.push({
       device: match[1].toLowerCase(),  // pump, vibe, or tens
-      action: 'pulse',                 // pulse action
-      pulses: parseInt(match[2]),      // number of pulses
+      action: 'on',
       match: match[0]                  // full match for stripping
     });
   }
@@ -442,6 +442,11 @@ async function executeDeviceCommands(commands, devices, deviceService, options =
   }
 
   for (const cmd of dedupedCommands) {
+    // Manual player pump (bulb / bike): the story's counted squeezes/strokes drive it — ignore tags.
+    if (cmd.device === 'pump' && ['bulb', 'bike'].includes(sessionState?.sceneState?.player?.pumpDevice)) {
+      log.info(`Ignoring ${cmd.match || '[pump]'} — the player's pump is a manual ${sessionState.sceneState.player.pumpDevice} (counted from the story)`);
+      continue;
+    }
     // Release Button pump lock: the pump stays on until the player presses the button — AI offs are ignored.
     if (cmd.device === 'pump' && cmd.action === 'off' && sessionState?.pumpLocked) {
       log.info('[PumpLock] ignoring AI [pump off] — the pump is locked on until the Release Button is pressed');
@@ -1068,13 +1073,9 @@ function reinforcePumpControl(text, devices, sessionState, settings, characterLi
     // small capped pulse when the MATCHED SENTENCE itself reads as pulsing. The old logic
     // rolled RANDOM pulse(20-30)/cycle/timed modes, which amplified any false positive into
     // a long multi-burst run. A synthesized command should be the mildest thing the prose supports.
-    const maxPulse = characterLimits?.llmMaxPulseRepetitions ?? 5;
-    let tag = '[pump on]';
-    let mode = 'on';
-    if (containsPulsePhrase(sentence || matchedPhrase || '')) {
-      tag = `[pump:pulse:${Math.min(3, maxPulse)}]`;
-      mode = 'pulse';
-    }
+    // Pulse mode is retired: narrated pumping always reinforces as a plain [pump on].
+    const tag = '[pump on]';
+    const mode = 'on';
 
     log.info(`[Reinforce] Detected pump activity: "${matchedPhrase}" in sentence: "${(sentence || '').slice(0, 100)}" — using ${mode} mode: ${tag}`);
     const reinforcedText = text.trimEnd() + ` ${tag}`;

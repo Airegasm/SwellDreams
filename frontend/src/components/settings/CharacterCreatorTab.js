@@ -1,4 +1,3 @@
-import { convertStoryCheckpointsToBeats } from '../../utils/checkpointConverter';
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
@@ -282,7 +281,7 @@ function sanitizeBeat(raw) {
   t = t.replace(/[,;:\s]+$/, '');
   if (t && !/[.!?]$/.test(t)) t += '.';
   // Narrated pump control would contradict the real device state — drop those beats.
-  if (/\b(paus|stop|halt|switch|turn|crank|increas|decreas|adjust|speed|slow|dial|open|clos)\w*\b[^.]{0,40}\b(pump|valve|flow|nozzle|machine|pressure)/i.test(t)) return '';
+  if (/\b(paus|stop|halt|switch|turn|crank|increas|decreas|adjust|speed|slow|dial|open|clos|resum|restart|start|begin)\w*\b[^.]{0,40}\b(pump|valve|flow|nozzle|machine|pressure)/i.test(t) || /\b(resum|start|begin|continu|keep)\w*\s+pumping\b/i.test(t)) return '';
   return words.length >= 4 ? t : '';
 }
 
@@ -332,7 +331,6 @@ function CharacterCreatorTab() {
   const [createCheckpoints, setCreateCheckpoints] = useState(true);
   const [checkpointLevel, setCheckpointLevel] = useState('balanced');
   const [enforceBursting, setEnforceBursting] = useState(false);
-  const outputBeats = true; // checkpoints are retired — generated steps always land as Beats & Events
   const [welcomeCount, setWelcomeCount] = useState(1);
   const [multiChar, setMultiChar] = useState(false);
   const [extraCount, setExtraCount] = useState(1);
@@ -341,6 +339,7 @@ function CharacterCreatorTab() {
   const [features, setFeatures] = useState({});
   const [pacing, setPacing] = useState('preset-standard');
   const [createPersona, setCreatePersona] = useState(false);
+  const [villainMode, setVillainMode] = useState(false); // Ignore the player's Hard Limits (card + creator prompts)
   const [personaGender, setPersonaGender] = useState('female');
   const toggleFeature = (k, v) => setFeatures(prev => ({ ...prev, [k]: v }));
   const [genderSurprise, setGenderSurprise] = useState(false);
@@ -376,7 +375,7 @@ function CharacterCreatorTab() {
     extraCount: [extraCount, setExtraCount], guidance: [guidance, setGuidance],
     checkpointsPerWelcome: [checkpointsPerWelcome, setCheckpointsPerWelcome],
     features: [features, setFeatures], pacing: [pacing, setPacing],
-    createPersona: [createPersona, setCreatePersona], personaGender: [personaGender, setPersonaGender],
+    createPersona: [createPersona, setCreatePersona], villainMode: [villainMode, setVillainMode], personaGender: [personaGender, setPersonaGender],
     genderSurprise: [genderSurprise, setGenderSurprise], personalitySurprise: [personalitySurprise, setPersonalitySurprise],
     memberGender: [memberGender, setMemberGender], memberPersonality: [memberPersonality, setMemberPersonality],
     eventChance: [eventChance, setEventChance],
@@ -438,7 +437,7 @@ function CharacterCreatorTab() {
   const stepLabelRef = useRef('');
   const llm = async (prompt, maxTokens, { noGuidance = false, fmt = false } = {}) => {
     // The player's Hard Limits (active persona) bound everything the creator writes.
-    const hardLimits = String(activePersona?.hardLimits || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const hardLimits = villainMode ? [] : String(activePersona?.hardLimits || '').split('\n').map(x => x.trim()).filter(Boolean);
     if (hardLimits.length) prompt = `${prompt}\n\n=== THE PLAYER'S HARD LIMITS — never include these, anywhere ===\n${hardLimits.join('\n')}\n=== END ===`;
     const fullPrompt = !noGuidance && guidanceRef.current
       ? `${prompt}\n\n=== CREATOR'S GUIDANCE — MUST FOLLOW ===\n${guidanceRef.current}\nApply this to WHAT you write (people, relationships, tone, events). Keep the exact output format requested above.\n=== END GUIDANCE ===`
@@ -454,7 +453,10 @@ function CharacterCreatorTab() {
       try {
         const r = await api.generateText({ prompt: fullPrompt, maxTokens, ...(fmt ? { temperature: 0.7, trimIncomplete: false } : {}) });
         if (cancelRef.current) throw new Error('cancelled');
-        const text = r?.text || '';
+        // Models dress labels in markdown ("**VOICE:** …", "*ITEM:*") — strip it so the parsers see plain
+        // LABEL: lines (it once produced the Hard Instruct "Speak like **.").
+        const raw = r?.text || '';
+        const text = fmt ? raw.replace(/\*{2,}/g, '').replace(/(^|\n)\s*[*_#>-]+\s*(?=[A-Z][A-Z0-9 _]{1,20}\s*:)/g, '$1').replace(/^([A-Z][A-Z0-9 _]{1,20}:)\s*\*+\s*/gm, '$1 ') : raw;
         if (lastRun && text) lastRun.cache.set(key, text);
         return text;
       } catch (e) {
@@ -498,7 +500,7 @@ function CharacterCreatorTab() {
     const ov = {};
     // The pre-pass only pays off when the guidance names something a setting controls; pure tone
     // notes ("keep it playful, darker later") skip it and only ride along as prose steering.
-    const cueRe = new RegExp(`\\b(nam(e|ed)|call(ed)?|female|male|woman|man|girl|boy|guy|lady|non.?binary|enby|${[...PERSONALITIES, ...PLOTS.map(x => x.label), ...LOCATIONS.flatMap(x => x.label.split(' '))].map(x => escapeRe(x.toLowerCase())).join('|')}|inflat\\w*|pump\\w*|enema|air|fluid|water|burst\\w*|pop\\w*|welcome|opening|member|group|friends?|checkpoint\\w*|player|i am|i'm|clinic|office|school|house|room|location|place)\\b`, 'i');
+    const cueRe = new RegExp(`\\b(nam(e|ed)|call(ed)?|female|male|woman|man|girl|boy|guy|lady|non.?binary|enby|${[...PERSONALITIES, ...PLOTS.map(x => x.label), ...LOCATIONS.flatMap(x => x.label.split(' '))].map(x => escapeRe(x.toLowerCase())).join('|')}|inflat\\w*|pump\\w*|enema|air|fluid|water|burst\\w*|pop\\w*|welcome|opening|member|group|friends?|sisters?|brothers?|mom|mother|daughter|cousin|aunt|roommates?|girlfriend|boyfriend|wife|husband|boss|coworker|teacher|student|rival|ex|neighbou?r|checkpoint\\w*|player|i am|i'm|clinic|office|school|house|room|location|place)\\b`, 'i');
     if (gText && cueRe.test(gText)) {
       setRunning(true);
       stepLabelRef.current = 'Reading guidance';
@@ -520,8 +522,10 @@ OPERATOR: <player, character, story, shared, or NONE — who runs the pump>
 PLAYER_GENDER: <female, male, nonbinary, or NONE — the player's gender>
 WELCOMES: <1, 2 or 3 — how many opening messages, or NONE>
 MEMBERS: <0, 1 or 2 — how many EXTRA characters besides the main one, or NONE>
+MEMBER1: <first extra character: name | who they are to the player and to the main character | female, male or nonbinary — or NONE. Leave any part blank if not given>
+MEMBER2: <second extra character, same format — or NONE>
 BURSTING: <yes or no — must the story end in a burst/pop, or NONE>
-CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 180, { noGuidance: true, fmt: true });
+CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidance: true, fmt: true });
         const field = (k) => {
           const m = String(raw).match(new RegExp(`^\\s*${k}\\s*:\\s*(.+)$`, 'im'));
           const v = m ? m[1].trim().replace(/^["'*]+|["'*.]+$/g, '') : '';
@@ -560,6 +564,12 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 180, { noGuidanc
         const bu = field('BURSTING').toLowerCase(); if (/^(yes|true)/.test(bu)) ov.enforceBursting = true; else if (/^(no|false)/.test(bu)) ov.enforceBursting = false;
         const ck = field('CHECKPOINTS').toLowerCase().match(/off|minimal|balanced|thorough/);
         if (ck) { ov.createCheckpoints = ck[0] !== 'off'; if (ck[0] !== 'off') ov.checkpointLevel = ck[0]; }
+        // Group members named / related in the guidance: their name, relationship and gender are used as given.
+        const gms = ['MEMBER1', 'MEMBER2'].map(k => field(k)).filter(Boolean).map(v => {
+          const [nm, rel, gd] = v.split('|').map(x => String(x || '').trim().replace(/^["'*]+|["'*.]+$/g, ''));
+          return { name: /^[\p{L}][\p{L}' .-]{0,39}$/u.test(nm || '') && !/^none$/i.test(nm) ? nm : '', relation: rel && !/^none$/i.test(rel) ? rel.slice(0, 160) : '', gender: gen(gd || '') };
+        }).filter(m => m.name || m.relation);
+        if (gms.length) { ov.guidedMembers = gms; if (ov.multiChar === undefined) { ov.multiChar = true; ov.extraCount = Math.max(gms.length, Number(ov.extraCount) || 0); } }
         console.log('[CharacterCreator] guidance overrides:', ov);
       } catch (e) {
         if (e?.message === 'cancelled') {
@@ -592,6 +602,7 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 180, { noGuidanc
       plot: ov.plot || plot, plotSurprise: ov.plot ? false : plotSurprise,
       personaGender: ov.personaGender || personaGender,
       nameOverride: ov.name || '',
+      guidedMembers: ov.guidedMembers || [],
     });
   };
 
@@ -599,6 +610,7 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 180, { noGuidanc
     // Shadow the dropdown state with this run's resolved choices (guidance overrides win).
     const { gender, personality, inflated, inflatedSurprise, operator, operatorSurprise, location, locationSurprise, customLocation, plot, plotSurprise, personaGender, nameOverride, customPlot, types, typesSurprise, customType,
       welcomeCount, multiChar, extraCount, enforceBursting, createCheckpoints, checkpointLevel } = o;
+    const guidedMembers = Array.isArray(o.guidedMembers) ? o.guidedMembers : [];
 
     // ---- Resolve choices (Surprise Me picks at random) ----
 
@@ -692,7 +704,8 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 180, { noGuidanc
     const extras = [];
     if (multiChar) {
       for (let i = 0; i < Math.max(1, Math.min(2, Number(extraCount) || 1)); i++) {
-        const mg = memberGender === 'same' ? g : memberGender === 'random' ? pick(GENDERS) : (GENDERS.find(x => x.value === memberGender) || g);
+        const gm = guidedMembers[i] || {}; // named / related in the guidance → used as given
+        const mg = (gm.gender && GENDERS.find(x => x.value === gm.gender)) || (memberGender === 'same' ? g : memberGender === 'random' ? pick(GENDERS) : (GENDERS.find(x => x.value === memberGender) || g));
         const mp = memberPersonality === 'auto' ? '' : memberPersonality === 'random' ? pick(PERSONALITIES) : memberPersonality;
         const pool = NAMES[mg.value].first.filter(n => !usedFirst.has(n));
         const first = pick(pool.length ? pool : NAMES[mg.value].first);
@@ -704,8 +717,10 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 180, { noGuidanc
           `${charName}'s friend and accomplice`,
           'a stranger who just happens to be here',
         ];
-        const relation = pick(relations.filter(r => !extras.some(x => x.relation === r)));
-        extras.push({ arrivalOffset: 1 + Math.floor(rand() * 6), id: `m-${Date.now()}-${i + 1}`, name: `${first} ${pick(LAST_NAMES)}`, relation, g: mg, ptype: mp, description: '', personality: '', hardInstruct: '', pumpable: false });
+        const relation = gm.relation || pick(relations.filter(r => !extras.some(x => x.relation === r)));
+        const memberName = gm.name ? (gm.name.includes(' ') ? gm.name : `${gm.name} ${pick(LAST_NAMES)}`) : `${first} ${pick(LAST_NAMES)}`;
+        if (gm.name) usedFirst.add(gm.name.split(' ')[0]);
+        extras.push({ arrivalOffset: 1 + Math.floor(rand() * 6), id: `m-${Date.now()}-${i + 1}`, name: memberName, relation, g: mg, ptype: mp, description: '', personality: '', hardInstruct: '', pumpable: false });
       }
     }
     // ---- Random Mix resolution (needs the group cast) ----
@@ -816,15 +831,16 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 180, { noGuidanc
     const ckptRanges = plan ? [...plan.ranges, ...(enforceBursting ? ['100+'] : [])] : [];
 
     const vTag = (v) => (nWelcome > 1 ? `Welcome ${v + 1} · ` : '');
-    const ckptLabel = (k) => (k === '100+' ? 'Burst beat' : `Checkpoint ${k}%`);
+    const ckptLabel = (k) => (k === '100+' ? 'Burst beat' : `Story beats ${k}%`);
     const featureSteps = (tag) => [
       ...(F('choiceBranch') ? [`${tag}Branching choice`] : []),
       ...(F('extraChoices') ? [`${tag}Extra choice 1`, `${tag}Extra choice 2`] : []),
       ...(F('randomEvents') ? [`${tag}Random events`] : []),
       ...(F('plotTwist') ? [`${tag}Plot twist`] : []),
       ...(F('keywordGate') ? [`${tag}Keyword gate`] : []),
+      ...(plan ? [`${tag}Story items`] : []),
     ];
-    const stepList = ['Description & personality', ...extras.map((m, i) => `Group member ${i + 1}`), 'Example dialogue',
+    const stepList = ['Description & personality', ...extras.map((m, i) => `Group member ${i + 1}`), ...(extras.length ? ['Group relationships'] : []), 'Example dialogue',
       ...(F('stakes') ? ['Stakes'] : []), ...(F('groupDynamics') && extras.length ? ['Group dynamics'] : [])];
     for (let v = 0; v < nWelcome; v++) {
       const ownStory = v === 0 || perVariantScenario;
@@ -873,12 +889,13 @@ ${castLine(arr, w, ms)}
       // Description + personality + voice line in ONE structured call (saves two full-brief prompts);
       // any part that doesn't parse falls back to its own call inside the same step.
       const voiceFix = (raw) => {
-        let line = (String(raw || '').split('\n').map(l => l.trim()).find(Boolean) || '').replace(/^["“']+|["”']+$/g, '').trim();
+        let line = (String(raw || '').replace(/[*_]+/g, '').split('\n').map(l => l.trim()).find(Boolean) || '').replace(/^["“']+|["”']+$/g, '').trim();
         if (line && !/^speak like/i.test(line)) line = `Speak like ${line.replace(/^[A-Z]/, c => c.toLowerCase())}`;
+        if (line.replace(/^speak like/i, '').replace(/[^a-z]+/gi, ' ').trim().split(' ').filter(Boolean).length < 2) return ''; // "Speak like **." → no voice (fallback)
         if (line && !/[.!]$/.test(line)) line += '.';
         return line;
       };
-      const { description, persText, hardInstruct } = await run(async () => {
+      const { description, persText, hardInstruct, obsession } = await run(async () => {
         const raw = String(await llm(`You are writing a roleplay character card.
 ${cardBrief}
 
@@ -887,10 +904,12 @@ DESCRIPTION:
 <2 short paragraphs, third person: their appearance, clothing, background, how they came to be at this location, and their relationship to [Player]${extras.length ? ` and to ${extras.map(m => m.name).join(' and ')}` : ''}. Mention how they feel about inflation and their role in it${cardWho ? ` (${cardWho === 'player' ? 'they are involved in inflating [Player]' : 'they are going to be inflated'})` : ''}.>
 PERSONALITY: <one line of 6-10 comma-separated traits, then one or two sentences on how they speak and behave toward [Player] during the inflation — match the "${personality}" personality type>
 VOICE: <ONE short sentence (under 20 words) starting with "Speak like" — a concrete, modern speaking style, e.g. "Speak like a cold, calculating medical professional." Plain words, nothing archaic or poetic>
-${style}`, 700, { fmt: true }) || '');
+OBSESSION: <ONE short fascination ${charName} keeps coming back to, 2-6 words, that fits the story (e.g. "how tight a belly can get")>
+${style}`, 760, { fmt: true }) || '');
         let d = clean((raw.match(/DESCRIPTION\s*:\s*([\s\S]*?)(?=\n\s*\**PERSONALITY\s*:|$)/i) || [])[1] || '');
         let p = clean((raw.match(/PERSONALITY\s*:\s*([\s\S]*?)(?=\n\s*\**VOICE\s*:|$)/i) || [])[1] || '').replace(/\s*\n\s*/g, ' ');
         let hv = voiceFix(clean((raw.match(/VOICE\s*:\s*([^\n]+)/i) || [])[1] || ''));
+        const ob = clean((raw.match(/OBSESSION\s*:\s*([^\n]+)/i) || [])[1] || '').replace(/["*]/g, '').split(/\s+/).slice(0, 8).join(' ');
         if (d.length < 80) {
           d = clean(await llm(`You are writing a roleplay character card.
 ${cardBrief}
@@ -911,7 +930,7 @@ ${cardBrief}
 Personality: ${p}
 
 Write ONE short sentence (under 20 words) telling the writer how ${charName} speaks, starting with "Speak like". Name a concrete, modern speaking style. Plain words — no archaic or poetic style. Output only that sentence.`, 60)));
-        return { description: d, persText: p, hardInstruct: hv || `Speak like a ${TONE[personality].split(' — ')[0].split(',')[0]} person, in plain modern language.` };
+        return { description: d, persText: p, obsession: ob, hardInstruct: hv || `Speak like a ${TONE[personality].split(' — ')[0].split(',')[0]} person, in plain modern language.` };
       });
 
       // Group members: description / personality / voice in one structured call each.
@@ -926,16 +945,46 @@ ${others ? `\nOther group member(s):\n${others}\n` : ''}
 Create ${m.name} (${m.g.label.toLowerCase()}, ${m.g.pronouns}) — a distinct person with their own look and attitude. Their relationship: ${m.relation}.${m.ptype ? ` Personality type: ${m.ptype} — ${TONE[m.ptype]}.` : ''} Use EXACTLY this format:
 DESCRIPTION: <2-3 sentences: appearance, who they are, why they are here, relationship to ${charName}>
 PERSONALITY: <6-8 comma-separated traits>
-VOICE: <one sentence starting with "Speak like", a concrete modern speaking style different from ${charName}'s>`, 260, { fmt: true }));
+VOICE: <one sentence starting with "Speak like", a concrete modern speaking style different from ${charName}'s>
+OBSESSION: <one short fascination they keep coming back to, 2-6 words>`, 300, { fmt: true }));
         const t = String(raw || '');
         const grab = (k) => clean((t.match(new RegExp(`${k}\\s*:\\s*([^\\n]+)`, 'i')) || [])[1] || '');
         m.description = grab('DESCRIPTION') || `${m.name} is part of ${charName}'s circle and shares the scene.`;
         m.personality = grab('PERSONALITY') || 'curious, opinionated, distinct';
-        let voice = grab('VOICE').replace(/^["“']+|["”']+$/g, '');
-        if (voice && !/^speak like/i.test(voice)) voice = `Speak like ${voice.replace(/^[A-Z]/, c => c.toLowerCase())}`;
-        m.hardInstruct = voice || '';
+        m.hardInstruct = voiceFix(grab('VOICE')) || `Speak like a ${TONE[m.ptype || personality].split(' — ')[0].split(',')[0]} person, in plain modern language.`;
+        m.obsessions = grab('OBSESSION').replace(/["*]/g, '').split(/\s+/).slice(0, 8).join(' ');
         // Members follow "Who is being inflated": Characters / All make every member a pump target.
         m.pumpable = variantMembers.some(ms => ms.has(m.id));
+      }
+
+      // Group relationships: how every member sees every other member and [Player] (Interactions tab).
+      const groupIx = {};
+      if (extras.length) {
+        const cast = [{ key: 'base', name: charName }, ...extras.map(m => ({ key: m.id, name: m.name }))];
+        const first = (n) => n.split(' ')[0];
+        const pairs = cast.flatMap(a => [...cast.filter(b => b !== a), { key: 'player', name: '[Player]' }].map(b => `${first(a.name)} -> ${b.key === 'player' ? '[Player]' : first(b.name)}`));
+        const raw = await run(async () => llm(`You are writing how the characters in a group roleplay relate to each other.
+${cardBrief}
+
+${charName}: ${description.slice(0, 300)}
+${extras.map(m => `${m.name}: ${m.description} (to [Player]: ${m.relation})`).join('\n')}
+
+For EACH line below, say how the FIRST person sees the SECOND. Use EXACTLY this format, one line each, no extra text:
+A -> B | relationship (2-5 words) | what A calls B (a name or nickname) | how A treats B (2-4 words)
+${pairs.join('\n')}`, 60 + pairs.length * 40, { fmt: true }));
+        const keyOf = (n) => {
+          const k = String(n || '').trim().replace(/["*]/g, '').toLowerCase();
+          if (/\[?player\]?/.test(k)) return 'player';
+          return cast.find(c => c.name.toLowerCase() === k || first(c.name).toLowerCase() === k)?.key || null;
+        };
+        for (const line of String(raw || '').split('\n')) {
+          const m = line.match(/^\s*([^|>-][^|>]*?)\s*-+>\s*([^|]+?)\s*\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)$/);
+          if (!m) continue;
+          const from = keyOf(m[1]); const to = keyOf(m[2]);
+          if (!from || !to || from === 'player' || from === to) continue;
+          const v = { relation: clean(m[3]).slice(0, 80), callsThem: clean(m[4]).replace(/["“”]/g, '').slice(0, 40), treats: clean(m[5]).slice(0, 60) };
+          if (v.relation || v.callsThem || v.treats) groupIx[from] = { ...(groupIx[from] || {}), [to]: v };
+        }
       }
 
       const dialogueRaw = await run(async () => llm(`You are writing example dialogue for a roleplay character card.
@@ -986,8 +1035,8 @@ BEAT: <one short sentence: the moment it surfaces in the scene — no dialogue>`
 
       const preset = (presetsRef.current || []).find(p => p.id === pacing) || (presetsRef.current || []).find(p => p.id === 'preset-standard');
 
-      // Build one checkpoint profile for a variant (target `w`, scenario text). Returns
-      // { profile, charThemes, autoPumpOperator }.
+      // Build one variant's story plan (target `w`, scenario text) as native Beats & Events. Returns
+      // { profile (scene profile), beatSet, events, items, autoPumpOperator }.
       // sp = { ms, plot, arrivals, autoPump, startBase, startMembers, varies, name } — either one
       // welcome's own settings, or the union of every welcome for the shared set.
       const buildProfile = async (w, o, scenario, sp) => {
@@ -998,23 +1047,26 @@ BEAT: <one short sentence: the moment it surfaces in the scene — no dialogue>`
         const playerInflated = w === 'player' || w === 'both';
         const charInflated = w === 'character' || w === 'both';
         const victimText = sp.varies ? `${victimOf(w, ms)} (exactly who varies by opening — follow the scenario)` : victimOf(w, ms);
-        const themes = {};
-        for (const k of RANGE_KEYS) themes[k] = { mainTheme: preset?.ranges?.[k]?.mainTheme || FALLBACK_THEMES[k] };
-        const triggers = {}; // `${track}-${range}` → { sequential: [], random: [] }
-        const charThemes = {}; // story.characterCheckpoints (char-capacity stage directions)
         // Primary track = player capacity when the player is inflated, else the character's.
         const track = playerInflated ? 'player' : 'char';
         const autoPumpOperator = sp.autoPump; // char/NPC drives the real pump (in EVERY welcome, for a shared set)
+        // ---- Native Beats & Events (no checkpoints) ----
+        // beats: one timeline set for this story/welcome. ▬ While beats carry the per-band writing
+        // guidance; ◆ At beats carry each generated step as a story direction for the next replies,
+        // or fire an Event (choices, pump controls, arrivals, story items, minigame).
+        const body = track === 'player' ? 'player' : 'base';
+        const tag = sp.tag || '';
+        const beats = [];
+        const events = [];
+        const charVars = [];
+        const theme = (rk) => preset?.ranges?.[rk]?.mainTheme || FALLBACK_THEMES[rk];
+        const atBeat = (at, label, extra) => beats.push({ id: uid('bt'), label, body, mode: 'at', at, chance: 100, repeat: false, steer: '', steerReplies: 2, eventId: '', when: '', ...extra });
+        const steerBeat = (at, label, text, replies = 2) => text && atBeat(at, label, { steer: text, steerReplies: replies });
+        const act = (type, params) => ({ id: uid('node'), kind: 'action', type, params });
+        const msgNode = (beat) => act('ai_message', { context: beatContext(beat), llmEnhance: true });
+        const addEvent = (name, ev) => { const e = { id: uid('ev'), name: `${tag}${name}`, steer: { text: '', replies: 2 }, direction: { pick: 'off', options: [] }, ...ev }; events.push(e); return e; };
+        const treeOf = (name, nodes) => ({ inline: { id: uid('tree'), name, nodes } });
         const priorBeats = [];
-        // Insert one trigger into a band's sequential list at its Fire% (kept ascending). before=true goes
-        // ahead of same-% entries (a pump stop must land before the beat that describes it).
-        const insertSeq = (k, item, fp, before = false) => {
-          const cur = triggers[k] || { sequential: [], random: [] };
-          item.firePercent = fp;
-          const at = cur.sequential.findIndex(t => (before ? Number(t.firePercent) >= fp : Number(t.firePercent) > fp));
-          cur.sequential.splice(at < 0 ? cur.sequential.length : at, 0, item);
-          triggers[k] = cur;
-        };
 
         for (const rk of ckptRanges) {
           const [lo, hi] = RANGE_BOUNDS[rk];
@@ -1026,134 +1078,93 @@ BEAT: <one short sentence: the moment it surfaces in the scene — no dialogue>`
             : isClimax
               ? (enforceBursting ? `This is the climax: ${victimText} is at absolute capacity and right on the verge of bursting — ${operatorText} keeps going.` : `This is the climax: ${victimText} is impossibly full — ${ending ? ending.prose : 'the inflation stops at the very edge, nobody bursts'}.`)
               : '';
-          const raw = await run(async () => llm(`You are designing a capacity checkpoint for an inflation roleplay. Checkpoints fire as ${track === 'player' ? '[Player]' : charName}'s belly fills.
+          const raw = await run(async () => llm(`You are designing one stage of an inflation roleplay. It applies while ${track === 'player' ? '[Player]' : charName}'s belly is in this range.
 ${brief}
 
 Scenario: ${scenario}
 
-This checkpoint: ${lo}%-${hi}% capacity — ${RANGE_STAGE[rk]}. ${climaxNote}
-How big the belly actually is at this point (stay accurate to this — do not exaggerate early sizes): ${themes[rk]?.mainTheme || FALLBACK_THEMES[rk]}
+This stage: ${lo}%-${hi}% capacity — ${RANGE_STAGE[rk]}. ${climaxNote}
+How big the belly actually is at this point (stay accurate to this — do not exaggerate early sizes): ${theme(rk)}
 ${priorBeats.length ? `Earlier beats already used (do NOT repeat them, escalate from them):\n${priorBeats.slice(-6).map(b => `- ${b}`).join('\n')}\n` : ''}
 Write EXACTLY this format:
 THEME: <1-2 sentences of guidance for how the scene and ${track === 'player' ? "[Player]'s" : `${charName}'s`} body should be written at this fullness${w === 'both' ? ` — describe ONLY ${track === 'player' ? '[Player]' : charName}'s belly here; ${track === 'player' ? charName : '[Player]'}'s fullness is tracked separately` : ''}>
 ${Array.from({ length: nSteps }, (_, i) => `STEP ${i + 1}: <a short story BEAT, under 20 words${i > 0 ? ', escalating from the previous step' : ''}>`).join('\n')}
 
-STEP RULES — these fire later, in the middle of a live roleplay whose exact events you cannot see, so each beat must fit ANY moment of the scene:
+STEP RULES — these land later, in the middle of a live roleplay whose exact events you cannot see, so each beat must fit ANY moment of the scene:
 - Describe WHAT changes or what ${charName} reacts to (a feeling, a reaction, a decision, a shift in mood or tension) — not a scripted scene.
 - NO exact dialogue, NO quotation marks, NO stage blocking (no "moves behind", "kneels", "picks up", no attaching or adjusting equipment).
 - Never assume where anyone is standing or what was just said.
 - NEVER have anyone start, stop, pause, speed up, or adjust the pump/flow — the real device controls that.
-Good: "${charName} notices how quickly the belly is rounding and teases [Player] about it." Bad: "${charName} kneels and says \"look at you\" while adjusting the nozzle."`, 140 + nSteps * 60, { fmt: true }));
+Good: "${charName} notices how quickly the belly is rounding and teases [Player] about it." Bad: "${charName} kneels and says \\"look at you\\" while adjusting the nozzle."`, 140 + nSteps * 60, { fmt: true }));
 
           const text = String(raw || '');
           const themeM = text.match(/THEME\s*:\s*([^\n]+)/i);
           const stepTexts = [...text.matchAll(/STEP\s*\d+\s*:\s*([^\n]+)/gi)].map(m => sanitizeBeat(clean(m[1]))).filter(Boolean).slice(0, nSteps);
-          if (themeM) {
-            const th = clean(themeM[1]);
-            if (track === 'player') themes[rk] = { mainTheme: th };
-            if (charInflated) charThemes[rk] = { mainTheme: track === 'char' ? th : FALLBACK_THEMES[rk] };
+          if (!isBurst) {
+            const th = themeM ? clean(themeM[1]) : theme(rk);
+            beats.push({ id: uid('bt'), label: `${lo}-${hi}%`, body, mode: 'while', from: lo, to: hi, steer: th, when: '' });
+            if (charInflated && track === 'player') beats.push({ id: uid('bt'), label: `${charName.split(' ')[0]} ${lo}-${hi}%`, body: 'base', mode: 'while', from: lo, to: hi, steer: FALLBACK_THEMES[rk], when: '' });
           }
-          // Every band keeps at least one beat even if the model's were all rejected.
-        if (!stepTexts.length && !isBurst) stepTexts.push(`${charName} reacts in character to how full ${track === 'player' ? '[Player]' : charName} is getting — ${RANGE_STAGE[rk]}.`);
-        priorBeats.push(...stepTexts);
-
-          // Sequential triggers: first step on entry, the rest spaced by Fire% inside the band.
-          const seq = [];
-          stepTexts.forEach((st, i) => {
-            const t = { id: uid('trg'), type: 'ai_message', context: beatContext(st) };
-            // Every step waits for its own % inside the band, so normal replies happen between beats
-            // and nothing fires the instant a band is entered (e.g. right after the welcome).
-            if (!isBurst) t.firePercent = Math.min(hi, lo + Math.max(2, Math.round(((hi - lo) * (i + 0.5)) / nSteps)));
-            seq.push(t);
-          });
-          // Climax BEATS (story text). The pump controls that go with them are added after the loop,
-          // so they still apply with Create Checkpoints off.
-          if (isClimax) {
-            if (track === 'player' && !enforceBursting && autoPumpOperator) {
-              seq.push({ id: uid('trg'), type: 'ai_message', firePercent: 99, context: beatContext(ending && ending.key !== 'edge'
-                ? `The pump stops and the ending plays out now: ${ending.prose}.`
-                : `${op === 'story' ? npcName : op === 'character' ? charName : 'Whoever is running the pump'} shuts it off at the very edge — [Player] is as full as [Gender] can possibly be, and ${charName} savours the moment.`) });
-            }
-            if (charInflated) {
-              const ct = triggers[`char-${rk}`] || { sequential: [], random: [] };
-              if (!enforceBursting) ct.sequential.push({ id: uid('trg'), type: 'ai_message', firePercent: 99, context: beatContext(`The pump stops — ${charName} is impossibly full, right at the edge, and reacts in character.`) });
-              // The tracked body's burst comes from the generated burst beat below; this is the other gauge's.
-              else if (track !== 'char') ct.sequential.push({ id: uid('trg'), type: 'ai_message', firePercent: 100, context: beatContext(`${charName} reaches the absolute limit and bursts.`) });
-              triggers[`char-${rk}`] = ct;
-            }
-          }
+          if (!stepTexts.length && !isBurst) stepTexts.push(`${charName} reacts in character to how full ${track === 'player' ? '[Player]' : charName} is getting — ${RANGE_STAGE[rk]}.`);
+          priorBeats.push(...stepTexts);
           if (isBurst) {
-            // The burst lands at 100% inside 91-100: gauge-driven pumps stop at 100, so a separate 100+
-            // band might never be reached (and firing both doubled the burst).
-            insertSeq(`${track}-91-100`, { id: uid('trg'), type: 'ai_message', context: beatContext(stepTexts[0] || `${track === 'player' ? '[Player]' : charName} reaches the absolute limit and bursts. ${charName} reacts in character (${personality.toLowerCase()}).`) }, 100);
+            // The burst lands at 100 (pumps stop at the ceiling, so a 100+ band may never be reached).
+            steerBeat(100, 'Burst', stepTexts[0] || `${track === 'player' ? '[Player]' : charName} reaches the absolute limit and bursts. ${charName} reacts in character (${personality.toLowerCase()}).`, 1);
             continue;
           }
-          const key = `${track}-${rk}`;
-          const existing = triggers[key] || { sequential: [], random: [] };
-          triggers[key] = { ...existing, sequential: [...seq, ...existing.sequential] };
+          // Each step waits for its own % inside the band — normal replies happen in between.
+          stepTexts.forEach((st, i) => steerBeat(Math.min(hi, lo + Math.max(2, Math.round(((hi - lo) * (i + 0.5)) / nSteps))), `Step ${lo}-${hi}%`, st));
+          if (isClimax && track === 'player' && !enforceBursting && autoPumpOperator) {
+            steerBeat(99, 'Ending', ending && ending.key !== 'edge'
+              ? `The pump stops and the ending plays out now: ${ending.prose}.`
+              : `${op === 'story' ? npcName : op === 'character' ? charName : 'Whoever is running the pump'} shuts it off at the very edge — [Player] is as full as [Gender] can possibly be, and ${charName} savours the moment.`, 1);
+          }
+          if (isClimax && charInflated && !enforceBursting) beats.push({ id: uid('bt'), label: `${charName.split(' ')[0]} at the edge`, body: 'base', mode: 'at', at: 99, chance: 100, repeat: false, steer: `The pump stops — ${charName} is impossibly full, right at the edge, and reacts in character.`, steerReplies: 1, eventId: '', when: '' });
+          if (isClimax && charInflated && enforceBursting && track !== 'char') beats.push({ id: uid('bt'), label: `${charName.split(' ')[0]} bursts`, body: 'base', mode: 'at', at: 100, chance: 100, repeat: false, steer: `${charName} reaches the absolute limit and bursts.`, steerReplies: 1, eventId: '', when: '' });
         }
 
-        // ---- Climax pump controls (always, checkpoints or not) ----
+        // Bands without a generated stage still get the Pacing theme as a While beat.
+        for (const rk of RANGE_KEYS.filter(k => k !== '100+')) {
+          const [lo, hi] = RANGE_BOUNDS[rk];
+          if (!beats.some(b => b.mode === 'while' && b.body === body && b.from === lo)) beats.push({ id: uid('bt'), label: `${lo}-${hi}%`, body, mode: 'while', from: lo, to: hi, steer: theme(rk), when: '' });
+        }
+
+        // ---- Climax pump controls (always, story beats or not) — one Event at the edge ----
         const climaxMembers = extras.filter(m => m.pumpable && ms && ms.has(m.id));
+        const climaxNodes = [];
         if (track === 'player' && autoPumpOperator) {
-          if (enforceBursting) insertSeq('player-91-100', { id: uid('trg'), type: 'pump_on', durationMode: 'percent_until', duration: '100', awaitCompletion: true }, 99, true);
+          if (enforceBursting) climaxNodes.push(act('pump', { state: 'on', who: 'player', durationMode: 'percent_until', duration: '100', awaitCompletion: true }));
           else {
-            // Reversal ending: the character ends up on the pump once [Player]'s is shut off.
-            if (reversal) insertSeq('player-91-100', { id: uid('trg'), type: 'char_inflate_start' }, 99, true);
-            insertSeq('player-91-100', { id: uid('trg'), type: 'pump_off' }, 99, true);
+            climaxNodes.push(act('pump', { state: 'off', who: 'player' }));
+            if (reversal) climaxNodes.push(act('pump', { state: 'on', who: 'base' })); // Reversal: the character ends up on the pump
           }
         }
-        if (charInflated && !enforceBursting) insertSeq('char-91-100', { id: uid('trg'), type: 'char_inflate_stop' }, 99, true);
-        // Group members' simulated pumps have no gauge checkpoints of their own: stop them at the edge on
-        // the tracked gauge (and the character's, when that runs too), or give them their burst beat.
-        for (const m of climaxMembers) {
-          if (!enforceBursting) {
-            insertSeq(`${track}-91-100`, { id: uid('trg'), type: 'char_inflate_stop', targetMember: m.id }, 99, true);
-            if (charInflated && track === 'player') insertSeq('char-91-100', { id: uid('trg'), type: 'char_inflate_stop', targetMember: m.id }, 99, true);
-          }
+        if (charInflated && !enforceBursting) climaxNodes.push(act('pump', { state: 'off', who: 'base' }));
+        if (!enforceBursting) for (const m of climaxMembers) climaxNodes.push(act('pump', { state: 'off', who: m.id }));
+        if (climaxNodes.length) {
+          const ev = addEvent(enforceBursting ? 'Climax — push to the burst' : 'Climax — pumps stop at the edge', { actions: treeOf('Climax pumps', climaxNodes) });
+          atBeat(99, 'Climax pumps', { eventId: ev.id });
         }
         if (enforceBursting && plan && climaxMembers.length) {
-          insertSeq(`${track}-91-100`, { id: uid('trg'), type: 'ai_message', context: beatContext(`${joinNames(climaxMembers.map(m => m.name.split(' ')[0]))} ${climaxMembers.length > 1 ? 'reach their limits and burst' : 'reaches the limit and bursts'} too — everyone reacts.`) }, 100);
+          steerBeat(100, 'Group bursts', `${joinNames(climaxMembers.map(m => m.name.split(' ')[0]))} ${climaxMembers.length > 1 ? 'reach their limits and burst' : 'reaches the limit and bursts'} too — everyone reacts.`, 1);
         }
 
-        // Late group members: on entering their arrival band, a message brings them into the scene.
+        // ---- Late group members: an arrival Event (they enter, and get hooked up if they're a pump target) ----
         for (const { m, range, offset } of arrivalPlan(sp.arrivals || [])) {
-          const key = `${track}-${range}`;
-          const ex = triggers[key] || { sequential: [], random: [] };
           const [alo] = RANGE_BOUNDS[range];
-          ex.sequential = [{ id: uid('trg'), type: 'ai_message', firePercent: alo + (offset || 1), context: `Continue directly from the last message, keeping everything already established consistent. ${m.name} arrives and joins the scene now (${m.description.split(/(?<=[.!?])\s/)[0]}). Make the entrance a clear moment — ${charName} and the others react, and ${m.name.split(' ')[0]} speaks to [Player]. From now on ${m.name.split(' ')[0]} takes part.` },
-            // A pump-target member arriving with a non-player operator gets hooked up on arrival.
-            ...(sp.startMembers.has(m.id) ? [{ id: uid('trg'), type: 'char_inflate_start', targetMember: m.id }] : []),
-            ...ex.sequential];
-          triggers[key] = ex;
+          const ev = addEvent(`${m.name.split(' ')[0]} arrives`, {
+            steer: { text: `${m.name} arrives and joins the scene now (${(m.description.replace(/\*+/g, '').trim().split(/(?<=[.!?])\s/)[0] || m.relation || 'part of the group')}). Make the entrance a clear moment — ${charName} and the others react, and ${m.name.split(' ')[0]} speaks to [Player]. From now on ${m.name.split(' ')[0]} takes part.`, replies: 1 },
+            ...(sp.startMembers.has(m.id) ? { actions: treeOf(`${m.name} hooked up`, [act('set_scene_state', { who: m.id, field: 'nozzle', value: 'in' }), act('pump', { state: 'on', who: m.id })]) } : {}),
+          });
+          atBeat(alo + (offset || 1), `${m.name.split(' ')[0]} arrives`, { eventId: ev.id });
         }
 
-        // ---- Story Features: built in code, text from the LLM. Fixed bands so they never collide:
-        // 21-30 extra choice · 31-40 minigame · 51-60 branching choice (+group beat) · 61-70 twist ·
-        // 71-80 extra choice · 81-90 keyword gate · random events in 21/41/61/81 bands.
-        const treeRanges = {};
-        const charVars = [];
-        const tkey = (rk) => `${track}-${rk}`;
-        const act = (type, params) => ({ id: uid('node'), kind: 'action', type, params });
-        const msgNode = (beat) => act('ai_message', { context: beatContext(beat), llmEnhance: true });
-        const setTree = (rk, name, nodes) => { treeRanges[tkey(rk)] = { inline: { id: uid('tree'), name, nodes } }; };
-        // Insert a block into a band's sequential list at its Fire% (keeps the list ascending).
-        const addSeqBlock = (rk, block, fp) => {
-          const k = tkey(rk);
-          const cur = triggers[k] || { sequential: [], random: [] };
-          block[0].firePercent = fp;
-          const at = cur.sequential.findIndex(t => Number(t.firePercent) > fp);
-          cur.sequential.splice(at < 0 ? cur.sequential.length : at, 0, ...block);
-          triggers[k] = cur;
-        };
+        // ---- Story Features → Events at fixed points so they never collide ----
         const parseOptions = (text, withEnding) => [...String(text || '').matchAll(/OPTION\s*\d+\s*:\s*([^\n]+)/gi)].map(m => {
           const [label, beat, end] = m[1].split('|').map(x => clean(x || '').trim());
           return { label: (label || '').replace(/["“”*]/g, '').split(/\s+/).slice(0, 6).join(' '), beat: sanitizeBeat(beat), end: withEnding ? sanitizeBeat(end) : '' };
         }).filter(o => o.label && o.beat);
-        const choiceTree = (question, opts, extraPerOpt) => [{
-          id: uid('node'), kind: 'container', type: 'player_choice', params: { prompt: question },
-          children: opts.map(o => ({ id: uid('node'), kind: 'container', type: 'choice', params: { label: o.label }, children: [...extraPerOpt(o), msgNode(o.beat)] })),
-        }];
+        const choiceEvent = (name, opts) => addEvent(name, { direction: { pick: 'player', count: 1, replies: 2, options: opts.map(o => ({ id: uid('opt'), short: o.label, text: o.beat })) } });
 
         if (F('choiceBranch')) {
           const raw = await run(async () => llm(`You are designing a turning point in an inflation roleplay.
@@ -1174,17 +1185,14 @@ Make the three options clearly different (for example: beg, defy, play along). N
             { label: 'Defy them', beat: `${charName} reacts to [Player]'s defiance, in character.`, end: `${charName} makes [Player] pay for that defiance at the climax.` },
             { label: 'Play along', beat: `${charName} is surprised and pleased that [Player] plays along.`, end: `${charName} rewards [Player] for playing along as the climax hits.` },
           ];
-          setTree('51-60', 'Turning point (choice)', choiceTree(question, opts, (o) => [
-            act('set_variable', { varType: 'custom', variable: 'Stance', operation: 'set', value: o.label }),
-            act('set_variable', { varType: 'custom', variable: 'EndingBeat', operation: 'set', value: o.end || o.beat }),
-          ]));
-          charVars.push({ id: uid('cv'), name: 'Stance', value: '' }, { id: uid('cv'), name: 'EndingBeat', value: `the climax plays out in character for ${charName}` });
-          // The climax follows through on the pick (EndingBeat resolves at runtime).
-          addSeqBlock('91-100', [{ id: uid('trg'), type: 'ai_message', context: beatContext('Earlier, [Player] chose "[CharVar:Stance]" — follow through on it now: [CharVar:EndingBeat]') }], 97);
+          const ev = choiceEvent(question, opts);
+          atBeat(55, 'Turning point', { eventId: ev.id });
+          // The climax follows through on the pick ([EventPick:…] resolves to what [Player] chose).
+          steerBeat(97, 'Pay-off', `At the turning point [Player] chose "[EventPick:${ev.name}]". Follow through on it now: ${opts.map(o => `if "${o.label}" — ${o.end || o.beat}`).join('; ')}.`, 2);
         }
 
         if (F('extraChoices')) {
-          for (const [rk, moment] of [['21-30', 'early, as the first real fullness sets in'], ['71-80', 'late, when it is getting hard to bear']]) {
+          for (const [at, moment] of [[25, 'early, as the first real fullness sets in'], [75, 'late, when it is getting hard to bear']]) {
             const raw = await run(async () => llm(`You are designing a small choice moment in an inflation roleplay.
 ${brief}
 
@@ -1197,7 +1205,7 @@ OPTION 2: <label, 2-5 words> | <one sentence: how ${charName} reacts>
 No dialogue, no quotation marks.`, 220, { fmt: true }));
             const question = trimToLength(clean((String(raw).match(/QUESTION\s*:\s*([^\n]+)/i) || [])[1] || ''), 1, 14) || 'What do you do?';
             const opts = parseOptions(raw, false).slice(0, 2);
-            if (opts.length === 2) setTree(rk, `Choice at ${rk}%`, choiceTree(question, opts, () => []));
+            if (opts.length === 2) { const ev = choiceEvent(question, opts); atBeat(at, `Choice ${at}%`, { eventId: ev.id }); }
           }
         }
 
@@ -1212,14 +1220,11 @@ EVENT 3: <one short sentence>
 EVENT 4: <one short sentence>
 No dialogue. Nobody touches or adjusts the pump.`, 240, { fmt: true }));
           const evs = [...String(raw).matchAll(/EVENT\s*\d+\s*:\s*([^\n]+)/gi)].map(m => sanitizeBeat(clean(m[1]))).filter(Boolean).slice(0, 4);
-          ['21-30', '41-50', '61-70', '81-90'].forEach((rk, i) => {
-            if (!evs[i]) return;
-            const k = tkey(rk);
-            const cur = triggers[k] || { sequential: [], random: [] };
-            cur.random = [...(cur.random || []), { id: uid('blk'), chance: Number(eventChance) || 25, repeats: 1, mode: 'group',
-              triggers: [{ id: uid('trg'), type: 'ai_message', context: beatContext(`An interruption happens: ${evs[i]} Everyone reacts, then the scene carries on.`) }] }];
-            triggers[k] = cur;
-          });
+          if (evs.length) {
+            // ONE Event that picks a random interruption each time; beats roll for it along the way.
+            const ev = addEvent('Interruption', { direction: { pick: 'random', count: 1, replies: 1, options: evs.map(e => ({ id: uid('opt'), short: e.split(/\s+/).slice(0, 4).join(' '), text: `An interruption happens: ${e} Everyone reacts, then the scene carries on.` })) } });
+            [25, 45, 65, 85].forEach(at => atBeat(at, 'Maybe an interruption', { eventId: ev.id, chance: Number(eventChance) || 25 }));
+          }
         }
 
         if (F('plotTwist')) {
@@ -1231,25 +1236,26 @@ Scenario: ${scenario}
 Write ONE short sentence revealing a twist that fits these characters (a hidden motive, a betrayal, a secret ally, it was planned all along). Use EXACTLY:
 TWIST: <one sentence>`, 90, { fmt: true }));
           const twist = sanitizeBeat(clean((String(raw).match(/TWIST\s*:\s*([^\n]+)/i) || [])[1] || ''));
-          if (twist) addSeqBlock('61-70', [{ id: uid('trg'), type: 'ai_message', context: beatContext(`A twist is revealed now: ${twist}`) }], 65);
+          if (twist) { const ev = addEvent('Plot twist', { steer: { text: `A twist is revealed now: ${twist}`, replies: 2 } }); atBeat(65, 'Plot twist', { eventId: ev.id }); }
         }
 
-        if (dynamicBeat) addSeqBlock('51-60', [{ id: uid('trg'), type: 'ai_message', context: beatContext(dynamicBeat) }], 57);
+        if (dynamicBeat) steerBeat(57, 'Group tension', dynamicBeat);
 
         if (game) {
           // Win = a small mercy; lose = a consequence (a short real pump burst only when a character runs it).
-          setTree('31-40', `Minigame: ${game.name}`, [
+          const ev = addEvent(`Minigame: ${game.name}`, { actions: treeOf(`Minigame: ${game.name}`, [
             msgNode(`${charName} proposes a quick game of ${game.name}: if [Player] wins there is a small mercy, if [Player] loses there is a consequence.`),
             { id: uid('node'), kind: 'action', type: 'call_minigame', params: { miniGameId: game.id } },
             { id: uid('node'), kind: 'container', type: 'switch', params: { value: 'GameWinner' }, children: [
               { id: uid('node'), kind: 'container', type: 'case', params: { match: 'Player' }, children: [msgNode(`[Player] won the ${game.name} — ${charName} reacts in character and grants the small mercy.`)] },
               { id: uid('node'), kind: 'container', type: 'case', params: { match: 'Character' }, children: [
                 msgNode(`[Player] lost the ${game.name} — ${charName} delivers the consequence, in character.`),
-                ...(autoPumpOperator ? [act('pump_on', { duration: '8' })] : []),
+                ...(autoPumpOperator ? [act('pump', { state: 'on', who: 'player', duration: '8' })] : []),
               ] },
               { id: uid('node'), kind: 'container', type: 'case', params: { default: true }, children: [msgNode(`The ${game.name} ends in a draw — ${charName} reacts and decides what happens next.`)] },
             ] },
-          ]);
+          ]) });
+          atBeat(35, 'Minigame', { eventId: ev.id });
         }
 
         if (F('keywordGate')) {
@@ -1261,27 +1267,48 @@ DEMAND: <one sentence: what ${charName} demands [Player] say — no quotation ma
 WORDS: <2-4 single lowercase words [Player] could say to satisfy it, comma-separated>
 RELENT: <one sentence: how ${charName} reacts once [Player] says it>`, 160, { fmt: true }));
           const demand = sanitizeBeat(clean((String(raw).match(/DEMAND\s*:\s*([^\n]+)/i) || [])[1] || ''));
-          const words = String((String(raw).match(/WORDS\s*:\s*([^\n]+)/i) || [])[1] || '').toLowerCase().split(/[,;/]+/).map(w => w.replace(/[^a-z' -]/g, '').trim()).filter(w => w && w.length < 20).slice(0, 4);
+          const words = String((String(raw).match(/WORDS\s*:\s*([^\n]+)/i) || [])[1] || '').toLowerCase().split(/[,;/]+/).map(x => x.replace(/[^a-z' -]/g, '').trim()).filter(x => x && x.length < 20).slice(0, 4);
           const relent = sanitizeBeat(clean((String(raw).match(/RELENT\s*:\s*([^\n]+)/i) || [])[1] || ''));
           const finalWords = words.length ? words : ['please', 'mercy'];
-          addSeqBlock('81-90', [
+          // A wait-for-the-player gate needs the sequence runner (it holds until the words are said).
+          atBeat(82, 'Demand', { sequence: [
             { id: uid('trg'), type: 'ai_message', context: beatContext(demand || `${charName} demands that [Player] beg before anything continues.`) },
             { id: uid('trg'), type: 'toast', text: `Say one of: ${finalWords.join(', ')}`, preset: 'midnight' },
             { id: uid('trg'), type: 'await_input', words: finalWords.join(', '), speaker: 'player' },
             { id: uid('trg'), type: 'ai_message', context: beatContext(relent || `${charName} reacts to [Player] finally saying it, in character.`) },
-          ], 82);
+          ] });
         }
 
-        if (charInflated) for (const k of RANGE_KEYS) if (!charThemes[k]) charThemes[k] = { mainTheme: FALLBACK_THEMES[k] };
+        // ---- Story items: props this story would actually use (created in the library if missing) ----
+        const items = [];
+        if (plan) {
+          const raw = await run(async () => llm(`You are choosing props for an inflation roleplay scene.
+${brief}
 
-        const rsId = uid('rs');
-        // Session Start: when the character is inflated and someone other than the player runs the
-        // pump, start the character's (simulated) pump so the char-capacity checkpoints progress.
+Scenario: ${scenario}
+
+List 2-3 physical items this exact scene would plausibly use on someone during the inflation — not the pump, tube or nozzle themselves (e.g. restraints, a gag, a blindfold, a stethoscope, a measuring tape, a timer, a corset). Use EXACTLY one line each:
+ITEM: <name, 1-3 words> | <what it looks like, under 15 words> | <how it is used on someone, under 15 words> | <what happens when it comes off, under 15 words>`, 260, { fmt: true }));
+          for (const m of String(raw).matchAll(/ITEM\s*:\s*([^\n]+)/gi)) {
+            const [name, description, usage, endText] = m[1].split('|').map(x => clean(x || '').replace(/["*]/g, '').trim());
+            if (name && name.split(/\s+/).length <= 4 && description && usage) items.push({ name: name.replace(/^\w/, c => c.toUpperCase()), description, usage, endText: endText || '' });
+          }
+          // Who uses them on whom: the operator on the inflated body.
+          const byName = op === 'story' ? npcName : op === 'character' ? charName : op === 'player' ? '[Player]' : charName;
+          const onKey = track === 'player' ? 'player' : 'base';
+          items.slice(0, 3).forEach((it, i) => {
+            it.ref = uid('itemref'); // resolved to a library id at save time
+            const ev = addEvent(`Use the ${it.name.toLowerCase()}`, { devicePick: { pick: 'random', deviceIds: [it.ref], on: onKey, by: byName, replies: 3 } });
+            atBeat([30, 60, 80][i], `${it.name}`, { eventId: ev.id, chance: 70 });
+          });
+        }
+
+        const bsId = uid('bs');
+        const beatSet = { id: bsId, name: sp.name, beats: beats.sort((a, b) => (a.mode === b.mode ? (a.at ?? a.from) - (b.at ?? b.from) : a.mode === 'while' ? -1 : 1)) };
+        // Scene profile (Scene tab): rules + Session Start only — no capacity ranges.
         const ssNodes = [
-          ...(sp.startBase ? [{ id: uid('node'), kind: 'action', type: 'char_inflate_start', params: {} }] : []),
-          // Pump-target group members present from the opening start their own (simulated) pumps too.
-          ...extras.filter((m, i) => sp.startMembers.has(m.id) && (sp.arrivals || [])[i] !== 'late')
-            .map(m => ({ id: uid('node'), kind: 'action', type: 'char_inflate_start', params: { targetMember: m.id } })),
+          ...(sp.startBase ? [act('pump', { state: 'on', who: 'base' })] : []),
+          ...extras.filter((m, i) => sp.startMembers.has(m.id) && (sp.arrivals || [])[i] !== 'late').map(m => act('pump', { state: 'on', who: m.id })),
         ];
         const profile = {
           id: uid('prof'),
@@ -1292,14 +1319,13 @@ RELENT: <one sentence: how ${charName} reacts once [Player] says it>`, 160, { fm
             `Being inflated: ${victimText}. Pump operator: ${operatorText}.`,
             enforceBursting ? `The story ends with ${victimText} bursting — escalate steadily toward it.` : 'Nobody bursts — the climax is maximum fullness at the very edge.',
           ].join('\n'),
-          rangeSets: [{ id: rsId, name: 'Default', ranges: track === 'player' ? themes : {}, checkpointTriggers: triggers, treeRefs: { ranges: treeRanges } }],
-          defaultRangeSetId: rsId,
+          migratedToBeats: true,
           treeRefs: {
             introEnabled: false,
             ...(ssNodes.length ? { sessionStart: { inline: { id: uid('tree'), name: 'Session Start', nodes: ssNodes } } } : {}),
           },
         };
-        return { profile, charThemes: charInflated ? charThemes : null, autoPumpOperator, charVars };
+        return { profile, beatSet, events, items, autoPumpOperator, charVars };
       };
 
       // Checkpoint-set settings for ONE welcome.
@@ -1312,6 +1338,7 @@ RELENT: <one sentence: how ${charName} reacts once [Player] says it>`, 160, { fm
           autoPump: pl && opOn, startBase: base && opOn,
           startMembers: new Set(opOn ? [...variantMembers[v]] : []),
           varies: false,
+          tag: perWelcomeCkpts && nWelcome > 1 ? `W${v + 1}: ` : '',
           name: perWelcomeCkpts ? `Welcome ${v + 1} — ${variantPlots[v].label}, ${whoLabel(w, variantMembers[v])}, ${opLabel(o)}` : variantPlots[0].label,
         };
       };
@@ -1320,8 +1347,11 @@ RELENT: <one sentence: how ${charName} reacts once [Player] says it>`, 160, { fm
       const scenarios = [];
       const welcomes = [];
       const profiles = [];
-      const cardVars = []; // Character Variables the features read ([CharVar:Stance] etc.)
-      let charThemes = null;
+      const beatSets = [];
+      const storyEvents = [];
+      const storyItems = [];
+      const cardVars = []; // Character Variables the features read
+      const collect = (b) => { profiles.push(b.profile); beatSets.push(b.beatSet); storyEvents.push(...(b.events || [])); storyItems.push(...(b.items || [])); cardVars.push(...(b.charVars || [])); };
       let shared = null; // variant 0's scenario/profile, reused when variants share a scenario
       for (let v = 0; v < nWelcome; v++) {
         const w = variantWho[v];
@@ -1375,9 +1405,7 @@ Write ${charName}'s WELCOME MESSAGE — the first message of the roleplay, 3-5 p
 ${style}`, 700)), welcomeSpeakers(o)));
         if (perWelcomeCkpts) {
           built = await buildProfile(w, o, sc.text, spFor(v));
-          profiles.push(built.profile);
-          cardVars.push(...(built.charVars || []));
-          if (!charThemes && built.charThemes) charThemes = built.charThemes;
+          collect(built);
         }
         if (v === 0) shared = { sc, built };
         welcomes.push({
@@ -1385,7 +1413,7 @@ ${style}`, 700)), welcomeSpeakers(o)));
           // Variant links (backend applyWelcomeVariant): a randomly picked welcome brings its own
           // scenario, checkpoint profile and pump-control setting.
           ...(perVariantScenario ? { scenarioId: sc.id, allowLlmDeviceAccess: true } : {}),
-          ...(perWelcomeCkpts ? { checkpointProfileId: built.profile.id } : {}),
+          ...(perWelcomeCkpts ? { checkpointProfileId: built.profile.id, beatSetId: built.beatSet.id } : {}),
         });
       }
 
@@ -1411,9 +1439,7 @@ ${style}`, 700)), welcomeSpeakers(o)));
         };
         const scText = scenarios.length > 1 ? scenarios.map((x, i) => `Opening ${i + 1}: ${x.text}`).join('\n') : scenarios[0].text;
         const one = await buildProfile(uw, uo, scText, sp);
-        profiles.push(one.profile);
-        cardVars.push(...(one.charVars || []));
-        charThemes = one.charThemes;
+        collect(one);
       }
 
       // ---- Lore Entries: keyword-gated dictionary terms for the card's own world ----
@@ -1518,6 +1544,21 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
 
       // The character runs its own pump in every variant that inflates it → self-pumping dispositions.
       const selfPumps = variantWho.every((w, i) => w === 'player' || variantOps[i].op === 'character');
+      // Group cards: every member gets their OWN traits and inflation desires (from their personality
+      // type) — the editor shows these per member; the base member mirrors the card's own settings.
+      const memberAttributes = {};
+      if (extras.length) {
+        const dispFor = (pt, inflated, base) => ({
+          ...ATTRIBUTES[pt],
+          charInflateKnowledge: inflated ? (base && selfPumps ? 'expert' : 'informed') : 'informed',
+          charInflateDesire: inflated ? (base && selfPumps ? 'eager' : SELF_DESIRE[pt]) : 'neutral',
+          charPopDesire: inflated ? (enforceBursting ? SELF_POP_BURST[pt] : SELF_POP_SAFE[pt]) : 'terrified',
+          desireToInflateOthers: anyPlayerInflated ? INFLATE_OTHERS[pt] : 'none',
+          desireToPopOthers: anyPlayerInflated ? (enforceBursting ? POP_OTHERS_BURST[pt] : POP_OTHERS_SAFE[pt]) : 'none',
+        });
+        memberAttributes[memberId] = dispFor(personality, anyCharInflated || reversal, true);
+        for (const m of extras) memberAttributes[m.id] = dispFor(m.ptype || personality, !!m.pumpable, false);
+      }
       const card = {
         name: charName,
         shortDescription,
@@ -1525,7 +1566,8 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         description,
         personality: persText,
         hardInstruct,
-        responseContext: '',
+        obsessions: obsession || '',
+        ...(villainMode ? { ignorePlayerLimits: true } : {}),
         responseTokens: '',
         historyDepth: '',
         avatar: '',
@@ -1538,8 +1580,8 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           enabled: extras.length > 0,
           ...(extras.length ? { responseMode: 'group', voiceLocked: true } : {}),
           characters: [
-            { id: memberId, name: charName, description, personality: persText, gender: g.value, portrait: '', hardInstruct, isPumpable: anyCharInflated || reversal },
-            ...extras.map(m => ({ id: m.id, name: m.name, description: m.description, personality: m.personality, gender: m.g.value, portrait: '', hardInstruct: m.hardInstruct, isPumpable: !!m.pumpable })),
+            { id: memberId, name: charName, description, personality: persText, gender: g.value, portrait: '', hardInstruct, obsessions: obsession || '', isPumpable: anyCharInflated || reversal },
+            ...extras.map(m => ({ id: m.id, name: m.name, description: m.description, personality: m.personality, gender: m.g.value, portrait: '', hardInstruct: m.hardInstruct, obsessions: m.obsessions || '', isPumpable: !!m.pumpable })),
           ],
         },
         isPumpable: anyCharInflated || reversal, // a Reversal ending puts the character on the pump at the end
@@ -1580,13 +1622,18 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           storyProgressionMaxOptions: 3,
           dictionaryGroupIds: ['dict-builtin-inflation-tools', ...(loreGroupId ? [loreGroupId] : [])],
           attributes,
-          checkpointsEnabled: true,
-          checkpointProfiles: profiles,
+          ...(extras.length ? { memberAttributes } : {}),
+          checkpointsEnabled: true, // "Enable story scripts" (scene, event triggers, beats)
+          checkpointsMigrated: true, // built natively as Beats & Events — nothing to convert
+          checkpointProfiles: profiles, // scene profiles: rules + Session Start
           defaultCheckpointProfileId: profiles[0].id,
-          ...(charThemes ? { characterCheckpoints: charThemes } : {}),
+          beatSets,
+          defaultBeatSetId: beatSets[0].id,
+          events: storyEvents,
+          autoTrack: true,
         }],
         activeStoryId: storyId,
-        generatedBy: { tool: 'character-creator', options: { gender: g.value, personality, inflated: variantWho.map((w, i) => victimOf(w, variantMembers[i])), operatorsMix: variantOps.map(o => (o.op === 'mix' ? o.names : null)), operator: variantOps.map(o => o.op), types: typeVals, location: loc.value, plots: variantPlots.map(p => p.value), groupMembers: extras.map(m => `${m.name} (${m.relation})`), guidance: guidanceText, checkpoints: createCheckpoints ? checkpointLevel : 'off', enforceBursting, storyChars: variantOps.filter(o => o.npcName).map(o => o.npcName), playerPronouns: personaPronouns, welcomeCount: nWelcome, randomizeTargets: randomTargets, randomizeOperators: randomOps, newScenarioEach: perVariantScenario } },
+        generatedBy: { tool: 'character-creator', options: { gender: g.value, personality, inflated: variantWho.map((w, i) => victimOf(w, variantMembers[i])), operatorsMix: variantOps.map(o => (o.op === 'mix' ? o.names : null)), operator: variantOps.map(o => o.op), types: typeVals, location: loc.value, plots: variantPlots.map(p => p.value), groupMembers: extras.map(m => `${m.name} (${m.relation})`), guidance: guidanceText, beats: createCheckpoints ? checkpointLevel : 'off', enforceBursting, storyChars: variantOps.filter(o => o.npcName).map(o => o.npcName), playerPronouns: personaPronouns, welcomeCount: nWelcome, randomizeTargets: randomTargets, randomizeOperators: randomOps, newScenarioEach: perVariantScenario } },
       };
 
       // ---- Scene setup from the choices: pump device + operator per pumped body, readable gauge,
@@ -1605,13 +1652,30 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         const st0 = card.stories[0];
         st0.startingSceneState = sss;
         st0.gaugeVisible = /clinic|hospital|lab|medical|facility|doctor|research/i.test(`${loc.value} ${loc.label}`);
-        const ix = {};
-        for (const m of extras) if (m.relation) ix[m.id] = { player: { relation: m.relation } };
+        // Interactions: the generated group relationships, plus each member's set relation to [Player].
+        const ix = JSON.parse(JSON.stringify(groupIx));
+        for (const m of extras) if (m.relation) ix[m.id] = { ...(ix[m.id] || {}), player: { ...((ix[m.id] || {}).player || {}), relation: m.relation } };
         if (Object.keys(ix).length) card.interactions = ix;
-        // Beats & Events output (default): convert the generated checkpoints into beat sets.
-        if (outputBeats) {
-          const patch = convertStoryCheckpointsToBeats(st0);
-          if (patch) { const { _newSetCount, ...rest } = patch; Object.assign(st0, rest); }
+        // Story items: reuse library items with the same name, create the rest, then point the
+        // item Events at the real ids and make them available to this story.
+        if (storyItems.length) {
+          try {
+            const lib = (await apiFetch(`${API_BASE}/api/story-devices`))?.devices || [];
+            const next = [...lib];
+            const refToId = {};
+            for (const it of storyItems) {
+              let d = next.find(x => (x.name || '').toLowerCase() === it.name.toLowerCase());
+              if (!d) { d = { id: uid('dev'), name: it.name, description: it.description, usage: it.usage, endText: it.endText, roundNotes: '' }; next.push(d); }
+              refToId[it.ref] = d.id;
+            }
+            if (next.length !== lib.length) await apiFetch(`${API_BASE}/api/story-devices`, { method: 'PUT', body: JSON.stringify({ devices: next }) });
+            for (const ev of st0.events) if (ev.devicePick?.deviceIds) ev.devicePick.deviceIds = ev.devicePick.deviceIds.map(r => refToId[r] || r);
+            st0.storyDeviceIds = [...new Set(Object.values(refToId))];
+          } catch (e) {
+            console.warn('[CharacterCreator] story items could not be saved:', e);
+            st0.events = st0.events.filter(ev => !ev.devicePick);
+            for (const bs of st0.beatSets) bs.beats = bs.beats.filter(b => !b.eventId || st0.events.some(ev => ev.id === b.eventId));
+          }
         }
       }
 
@@ -1671,7 +1735,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
     <div className="settings-tab character-creator">
       <p className="section-hint" style={{ marginTop: 0 }}>
         Pick the story setup and press Generate — the LLM writes the description, personality, scenario, welcome message(s), example dialogue
-        and (optionally) escalating capacity checkpoints, and every card setting is filled to match. Text uses <code>[Player]</code> so it works with any persona
+        and (optionally) a story timeline — Beats, Events and story items — and every card setting is filled to match. Text uses <code>[Player]</code> so it works with any persona
         {createPersona
           ? <> (the player is written as the new persona's gender — {(GENDERS.find(x => x.value === personaGender) || GENDERS[0]).pronouns})</>
           : activePersona ? <> (the player is written as <strong>{activePersona.displayName}</strong>'s gender — {activePersona.pronouns || 'they/them'})</> : null}.
@@ -1826,7 +1890,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           )}
           <p className="section-hint" style={{ marginTop: 6 }}>
             {createCheckpoints
-              ? { minimal: '4 key ranges, 1 step each.', balanced: '6 ranges, 2 steps each.', thorough: 'Every range, 3 steps each.' }[checkpointLevel]
+              ? `${{ minimal: '4 stages, 1 beat each', balanced: '6 stages, 2 beats each', thorough: 'Every stage, 3 beats each' }[checkpointLevel]} — plus 2-3 story items (created in the library if new) used along the way, and the climax pump controls as an Event.`
               : 'Off: the card gets the Standard Pacing themes only (no generated steps).'}
           </p>
         </div>
@@ -1857,7 +1921,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
               );
             })}
           </div>
-          <p className="section-hint" style={{ marginTop: 6 }}>Independent of Create Checkpoints: features are added to the card's checkpoint profile (choices, gates, trees) even when no capacity steps are generated. Stakes and Group Dynamics go into the story text; Lore Entries become a dictionary group linked to the card.</p>
+          <p className="section-hint" style={{ marginTop: 6 }}>Independent of Create Story Beats: each feature becomes an Event on the card's timeline (choices, interruptions, twist, minigame, a demand that waits for [Player]) even when no stage beats are generated. Stakes and Group Dynamics go into the story text; Lore Entries become a dictionary group linked to the card.</p>
           {features.randomEvents && (
             <select value={eventChance} disabled={disabled} onChange={(e) => setEventChance(Number(e.target.value))} style={{ marginTop: 4 }}>
               <option value={15}>Random events: rare (15% per band)</option>
@@ -1882,9 +1946,18 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         <p className="section-hint" style={{ marginTop: 4 }}>Followed by every generation step, and anything it states outright (name, gender, personality, plot, location, inflation type, who's inflated or pumping) overrides the dropdowns above.</p>
         {String(guidance || '').trim() && (
           <p className="section-hint" style={{ marginTop: 4, color: 'var(--warning-color, #e0a030)' }}>
-            ⚠ Guidance can slow generation down a lot: it adds a "Reading guidance" step first and makes every prompt in the run longer — noticeable on slower local models and on big runs (several welcomes, Thorough checkpoints, many Story Features).
+            ⚠ Guidance can slow generation down a lot: it adds a "Reading guidance" step first and makes every prompt in the run longer — noticeable on slower local models and on big runs (several welcomes, Thorough story beats, many Story Features).
           </p>
         )}
+      </div>
+
+      <div className="form-group" style={{ marginTop: 10, maxWidth: 520 }}>
+        {check(villainMode, setVillainMode, 'Ignore Hard Limits (Villain Mode)', { title: true })}
+        <p className="section-hint" style={{ marginTop: 6 }}>
+          {villainMode
+            ? "The story is written without your persona's Hard Limits, and the card is set to ignore the player's limits in play."
+            : "Off: your persona's Hard Limits bound everything the creator writes, and the card respects them in play."}
+        </p>
       </div>
 
       <div className="form-group" style={{ marginTop: 10, maxWidth: 360 }}>

@@ -15,6 +15,7 @@ function StatusBadges({
   useAutoCapacity,
   onToggleAutoCapacity,
   hidePainEmotion,
+  showPainMini,
   multichar,
   volumeText,
 }) {
@@ -85,7 +86,7 @@ function StatusBadges({
           <span className="gauge-value-mini">{Math.round((Number(capacity) || 0) * 10) / 10}%</span>
         </div>
         {volumeText && <span className="gauge-volume-mini" title="Mock volume (capacity × Volume at 100%)">{volumeText}</span>}
-        {hidePainEmotion && <span className="gauge-pain-mini" title={`Pain ${selectedPainLevel || 0}/10`}>pain {selectedPainLevel || 0}/10</span>}
+        {showPainMini && <span className="gauge-pain-mini" title={`Pain ${selectedPainLevel || 0}/10`}>pain {selectedPainLevel || 0}/10</span>}
         {showCapacitySlider && onCapacityChange && (
           <div className="capacity-slider-popup" onClick={(e) => e.stopPropagation()}>
             <div className="capacity-sliders-row">

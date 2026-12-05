@@ -2006,3 +2006,17 @@
 .lore-sources { margin: 6px 0 4px; border: 1px solid rgba(0,0,0,0.15); border-radius: 6px; padding: 6px 10px; background: rgba(255,255,255,0.35); }
 .lore-sources summary { cursor: pointer; font-weight: 600; }
 .link-btn { background: none !important; border: none !important; padding: 0 !important; min-height: 0 !important; color: #2a5bd7 !important; text-decoration: underline; cursor: pointer; font: inherit; }
+
+/* Starting Scene State — one card per person, labeled fields (2 columns on phones). */
+.ss-people { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.ss-person { border: 1px solid rgba(127,127,127,0.35); border-radius: 8px; padding: 8px 10px 10px; background: rgba(127,127,127,0.06); }
+.ss-person-name { font-weight: 700; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 10px; }
+.ss-field { display: flex !important; flex-direction: column; gap: 3px; margin: 0 !important; min-width: 0; font-weight: normal !important; }
+.ss-field > span { font-size: 0.78rem; font-weight: 600; opacity: 0.8; }
+.ss-field input, .ss-field select { width: 100% !important; min-width: 0; box-sizing: border-box; font-size: 0.95rem; padding: 7px 8px; }
+.ss-wide { grid-column: span 2; }
+@media (max-width: 600px) {
+  .ss-grid { grid-template-columns: 1fr 1fr; }
+  .ss-wide { grid-column: 1 / -1; }
+}

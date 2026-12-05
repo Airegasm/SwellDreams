@@ -52,7 +52,6 @@ const PERSONA_ATTRIBUTE_KEYS = ['dominant', 'submissive', 'sadistic', 'masochist
 
 const PUMP_MODES = [
   { value: 'on', label: 'ON' },
-  { value: 'pulse', label: 'PULSE' },
   { value: 'cycle', label: 'CYCLE' },
   { value: 'timed', label: 'TIMED' }
 ];
@@ -60,9 +59,9 @@ const PUMP_MODES = [
 // Action categories for the picker (UI only — every action still saves as its original type).
 export const ACTION_CATEGORIES = [
   { key: 'msg', label: '💬 Messages', types: ['impersonate', 'ai_message', 'ai_message_member', 'system_message', 'toast'] },
-  { key: 'pump', label: '🎈 Pumps & devices', types: ['pump', 'pump_connected', 'custom_device', 'set_pump_mode', 'device_on', 'device_off', 'start_cycle', 'stop_cycle', 'pulse_pump', 'char_pumps_follow_story', 'toggle_device_control'] },
+  { key: 'pump', label: '🎈 Pumps & devices', types: ['pump', 'pump_connected', 'custom_device', 'set_pump_mode', 'device_on', 'device_off', 'start_cycle', 'stop_cycle', 'manual_pump', 'char_pumps_follow_story', 'toggle_device_control'] },
   { key: 'cap', label: '📈 Capacity & limits', types: ['set_capacity', 'set_burst', 'toggle_pumpable', 'set_pre_req'] },
-  { key: 'who', label: '🎭 Characters & scene', types: ['set_scene_state', 'set_disposition', 'attribute', 'set_gauge_visible', 'set_response_context'] },
+  { key: 'who', label: '🎭 Characters & scene', types: ['set_scene_state', 'set_disposition', 'attribute', 'set_gauge_visible'] },
   { key: 'story', label: '📖 Story & switches', types: ['release_button', 'story_pump', 'fire_event', 'story_device', 'set_beat_set', 'set_instructor_profile', 'set_skin', 'toggle_auto_reply', 'toggle_library_entry', 'toggle_dictionary', 'toggle_button'] },
   { key: 'var', label: '🔢 Variables', types: ['flow_var', 'random_number'] },
   { key: 'media', label: '🖼 Media', types: ['show_image', 'play_video', 'play_audio'] },
@@ -91,7 +90,7 @@ function getTriggerTypes(isPumpable, isManualPump) {
     { value: 'story_device', label: '🧰 Story Item (put on / take off)' },
     { value: 'set_scene_state', label: 'Scene State (emotion/outfit/restraint/nozzle)' },
     { value: 'custom_device', label: 'Custom Device Control' },
-    { value: 'set_response_context', label: 'Set Response Context' },
+    { value: 'set_response_context', label: 'Set Response Context (retired)', hidden: true },
     { value: 'set_gauge_visible', label: 'Readable Gauge in Scene (ON/OFF)' },
     { value: 'release_button', label: 'Release Button (pump runs until the player presses it)' },
     { value: 'story_pump', label: 'Story Pump (disable / enable in the story)' },
@@ -124,7 +123,8 @@ function getTriggerTypes(isPumpable, isManualPump) {
     { value: 'device_off', label: 'Turn Device Off', hidden: true },
     { value: 'start_cycle', label: 'Device Cycle (start / stop)' },
     { value: 'stop_cycle', label: 'Stop Device Cycle', hidden: true },
-    { value: 'pulse_pump', label: 'Pulse Pump' },
+    { value: 'pulse_pump', label: 'Pulse Pump (retired)', hidden: true },
+    { value: 'manual_pump', label: 'Manual pump (bulb squeezes / bike strokes)' },
     { value: 'toggle_button', label: 'Toggle Button (enable/disable)' },
     { value: 'delay', label: 'Delay (seconds)' },
   );
@@ -444,6 +444,18 @@ function TriggerRow({ trigger: rawTrigger, onChange, onRemove, hideRemove, dragP
           </>
         );
       }
+      case 'manual_pump':
+        return (
+          <>
+            <select value={trigger.device === 'bike' ? 'bike' : 'bulb'} onChange={(e) => update('device', e.target.value)} className="who-select">
+              <option value="bulb">Hand bulb (50cc / squeeze)</option>
+              <option value="bike">Bike pump (200cc / stroke)</option>
+            </select>
+            <input type="text" value={trigger.count ?? '1'} onChange={(e) => update('count', e.target.value)} style={{ width: '60px' }} title="How many squeezes / strokes (accepts a variable)" />
+            {word('times into')}{renderWho('who', { multi: true, pumpableOnly: true, title: 'Whose belly' })}
+            <span className="section-hint" style={{ fontSize: 11 }}>cc → % of their Volume at 100%; the player's real pump runs for exactly that much</span>
+          </>
+        );
       case 'pump_connected':
         return (
           <>

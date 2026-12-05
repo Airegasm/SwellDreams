@@ -4559,6 +4559,8 @@
 .mem-btn { min-height: 0 !important; background: none; border: none; cursor: pointer; font-size: 0.9rem; padding: 0 4px; color: inherit; }
 .mem-row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
 .mem-row input { flex: 1; min-width: 120px; }
+.mem-panel input[type="text"], .mem-panel textarea { background: #15171d; color: #e8e8e8; border: 1px solid #3a3d45; border-radius: 5px; padding: 6px 8px; font-size: 0.92rem; box-sizing: border-box; }
+.mem-panel textarea { width: 100%; resize: vertical; }
 .mem-entries { max-height: 220px; overflow-y: auto; }
 .mem-entry { display: flex; justify-content: space-between; gap: 6px; font-size: 0.82rem; padding: 4px 0; border-bottom: 1px solid rgba(127,127,127,0.15); }
 .mem-entry em { opacity: 0.7; font-style: normal; font-weight: 600; }
@@ -4575,3 +4577,7 @@
 .msg-reasoning { margin: 0 0 6px; font-size: 0.82rem; opacity: 0.8; }
 .msg-reasoning summary { cursor: pointer; user-select: none; font-style: italic; }
 .msg-reasoning-body { white-space: pre-wrap; margin-top: 4px; padding: 6px 8px; border-left: 2px solid rgba(127,127,127,0.5); background: rgba(127,127,127,0.08); border-radius: 4px; max-height: 300px; overflow-y: auto; }
+
+/* Mobile ⚙ menu: the gear sits at the LEFT of the mobile header, so open the menu rightward
+   (right:0 pushed it off the left edge of the screen). */
+.mch-gear-wrap .clear-menu { right: auto; left: 0; max-width: calc(100vw - 24px); }

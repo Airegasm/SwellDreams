@@ -22,7 +22,7 @@ const FACTORY_PUMP_LIMITS = {
   llmMaxCycleRepetitions: 10,
   llmMaxPulseRepetitions: 20,
   llmMaxTimedDuration: 60,
-  latchPumpUntilOff: false,
+  latchPumpUntilOff: true,
 };
 
 function DeviceTab() {
@@ -1479,14 +1479,13 @@ function DeviceTab() {
         const pump = pumps.find(p => p.id === limitsPumpId);
         if (!pump) return null;
         const lim = pump.limits || {};
-        const latched = lim.latchPumpUntilOff === true;
+        const latched = lim.latchPumpUntilOff !== false; // default on: a story [pump on] runs until [pump off]
         const setLim = (patch) => setPumps(prev => prev.map(p => (p.id === pump.id ? { ...p, limits: { ...(p.limits || {}), ...patch } } : p)));
         const resetFactory = () => setPumps(prev => prev.map(p => (p.id === pump.id ? { ...p, limits: { ...FACTORY_PUMP_LIMITS } } : p)));
         const ROWS = [
           { key: 'llmMaxOnDuration', label: 'Max ON duration', unit: 'sec' },
           { key: 'llmMaxCycleOnDuration', label: 'Max cycle ON', unit: 'sec' },
           { key: 'llmMaxCycleRepetitions', label: 'Max cycle repetitions', unit: 'reps' },
-          { key: 'llmMaxPulseRepetitions', label: 'Max pulse repetitions', unit: 'reps' },
           { key: 'llmMaxTimedDuration', label: 'Max timed duration', unit: 'sec' },
         ];
         return (

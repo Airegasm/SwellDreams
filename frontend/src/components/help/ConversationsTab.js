@@ -922,146 +922,21 @@ function ConversationsTab() {
         )}
       </div>
 
-      {/* Capacity Checkpoints */}
+      {/* Capacity Checkpoints — retired */}
       <div className="help-section">
         <h3 className="section-header" onClick={() => toggle('capacityCheckpoints')}>
-          Capacity Checkpoints
+          Capacity Checkpoints (retired)
           <span className="expand-icon">{expanded.capacityCheckpoints ? '−' : '+'}</span>
         </h3>
         {expanded.capacityCheckpoints && (
           <div className="section-content">
             <p>
-              Capacity Checkpoints are <strong>author instructions injected into the AI prompt at different
-              capacity ranges</strong>. They guide the character's behavior as the session progresses through
-              different intensity levels, ensuring the AI's tone and actions evolve naturally with capacity.
+              Checkpoints were replaced by <strong>Beats &amp; Events</strong>: a timeline per person where
+              ▬ While beats steer the story inside a capacity range and ◆ At beats fire once at a point (a
+              direction, actions or an Event). Old cards are converted automatically on startup and whenever
+              they're saved or imported — the original is backed up in <code>data/backup/pre-beats/</code>.
+              Instructor cards keep their checkpoints. See <strong>Help → Story Tools</strong>.
             </p>
-
-            <h4 className="subsection-header">How They Work</h4>
-            <p>
-              Each checkpoint is tied to a capacity range (e.g., 1-10%, 21-30%). When the player's
-              capacity falls within a range that has a checkpoint, that text is included in the AI's
-              system prompt as a <code>CHARACTER CHECKPOINT</code> instruction. The AI uses it to shape
-              its next response.
-            </p>
-
-            <h4 className="subsection-header">Capacity Ranges</h4>
-            <table className="help-table">
-              <thead>
-                <tr>
-                  <th>Range</th>
-                  <th>Purpose</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>0% — Pre-Inflation</strong></td>
-                  <td>Special range: requirements that must be met <em>before</em> inflation begins. The AI is told not to activate the pump until these conditions are satisfied.</td>
-                </tr>
-                <tr>
-                  <td><strong>1-10%</strong></td>
-                  <td>Early stage guidance</td>
-                </tr>
-                <tr>
-                  <td><strong>11-20%</strong></td>
-                  <td>Low capacity guidance</td>
-                </tr>
-                <tr>
-                  <td><strong>21-30%</strong></td>
-                  <td>Building intensity</td>
-                </tr>
-                <tr>
-                  <td><strong>31-40%</strong></td>
-                  <td>Mid-low range</td>
-                </tr>
-                <tr>
-                  <td><strong>41-50%</strong></td>
-                  <td>Midpoint guidance</td>
-                </tr>
-                <tr>
-                  <td><strong>51-60%</strong></td>
-                  <td>Past halfway</td>
-                </tr>
-                <tr>
-                  <td><strong>61-70%</strong></td>
-                  <td>High intensity</td>
-                </tr>
-                <tr>
-                  <td><strong>71-80%</strong></td>
-                  <td>Critical range</td>
-                </tr>
-                <tr>
-                  <td><strong>81-90%</strong></td>
-                  <td>Near limit</td>
-                </tr>
-                <tr>
-                  <td><strong>91-100%</strong></td>
-                  <td>Maximum / endgame</td>
-                </tr>
-              </tbody>
-            </table>
-
-            <h4 className="subsection-header">Player vs Character Checkpoints</h4>
-            <p>
-              For pumpable characters, the Checkpoints tab splits into two sub-tabs:
-            </p>
-            <ul className="help-list">
-              <li><strong>Player Capacity:</strong> How the character reacts to the player's inflation level</li>
-              <li><strong>Character Capacity:</strong> How the character reacts to their own inflation level</li>
-            </ul>
-            <p>
-              Personas also have checkpoints (in the Persona Editor → Checkpoints tab):
-            </p>
-            <ul className="help-list">
-              <li><strong>My Inflation:</strong> How the persona reacts to being inflated (guides impersonate)</li>
-              <li><strong>Character's Inflation:</strong> How the persona reacts to the AI character being inflated</li>
-            </ul>
-
-            <h4 className="subsection-header">Checkpoint Triggers</h4>
-            <p>
-              Each checkpoint range can have an ordered list of <strong>triggers</strong> that fire once
-              when capacity first enters that range. Triggers execute sequentially and support 25+ action
-              types including Player Impersonate, AI Message, Pump ON/OFF, Set Capacity/Pain/Emotion,
-              Toggle Device Control, Change Attributes, and more.
-            </p>
-
-            <h4 className="subsection-header">Configuring Checkpoints</h4>
-            <ol className="help-list numbered">
-              <li>Open the <strong>Character Editor</strong></li>
-              <li>Select the story you want to configure</li>
-              <li>Go to the <strong>Checkpoints</strong> tab</li>
-              <li>For pumpable characters, switch between <strong>Player Capacity</strong> and <strong>Character Capacity</strong> sub-tabs</li>
-              <li>Click the eyeball icon to reveal/hide checkpoint text (blurred by default)</li>
-              <li>Fill in guidance text for the ranges you want — blank ranges are ignored</li>
-              <li>Add triggers under each range using the + button</li>
-              <li>Save the character</li>
-            </ol>
-
-            <h4 className="subsection-header">Example</h4>
-            <div className="code-example">
-              <strong>Dr. Iris Chen checkpoints:</strong><br/>
-              0%: "Pre-inflation baseline readings. Calibrate instruments. Explain the protocol."<br/>
-              1-10%: "Note initial responses. 'Minimal distension. Subject responsive.'"<br/>
-              41-50%: "Genuinely fascinated by the data. 'Remarkable accommodation.'"<br/>
-              91-100%: "Pure scientific euphoria. 'Unprecedented! We must document everything!'"
-            </div>
-
-            <div className="info-box">
-              <strong>Per-Story Setting:</strong> Checkpoints are configured per-story, so the same
-              character can have different progression guidance for different scenarios.
-            </div>
-
-            <h4 className="subsection-header">Checkpoint Profiles</h4>
-            <p>
-              Save checkpoint sets as reusable <strong>profiles</strong> that can be loaded into any character
-              or persona. Use the profile bar above the checkpoint list to Load, Save As New, Update, or Delete
-              profiles. Both the Character editor and Persona editor share the same profile library.
-            </p>
-
-            <div className="tip-box">
-              <strong>Tip:</strong> You don't need to fill in every range. Only fill the ones where you
-              want the AI to shift its behavior. The 0% pre-inflation checkpoint is especially useful
-              for characters that should establish a scene before anything physical begins.
-            </div>
           </div>
         )}
       </div>

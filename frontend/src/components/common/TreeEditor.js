@@ -168,7 +168,7 @@ const ADD_GROUPS = [
       { kind: 'action', type: 'wait', label: 'Wait (spacer)' },
       { kind: 'action', type: 'next_button', label: 'Next Button (>> gate)' },
       { kind: 'action', type: 'cancel_current', label: 'Cancel Current (abort others)' },
-      { kind: 'action', type: 'event_toggle', label: 'Event Trigger Toggle (on/off)' },
+      { kind: 'action', type: 'event_toggle', label: 'Reaction Toggle (on/off)' },
     ]
   },
 ];
@@ -288,7 +288,7 @@ function summarize(node) {
     if (t === 'next_button') return 'Next Button — hold for >>';
     if (t === 'cancel_current') return 'Cancel Current — abort other running triggers';
     if (t === 'checkpoint_control') return `Checkpoints ${p.mode === 'on' ? 'ON' : 'OFF'}: ${!p.target || p.target === 'all' ? 'All groups' : p.target === 'events' ? 'Event Triggers' : `Range ${p.target}%`}`;
-    if (t === 'event_toggle') return `Event Trigger ${p.mode === 'on' ? 'ON' : 'OFF'}: ${!p.target || p.target === 'all' ? 'All' : p.target}`;
+    if (t === 'event_toggle') return `Reaction ${p.mode === 'on' ? 'ON' : 'OFF'}: ${!p.target || p.target === 'all' ? 'All' : p.target}`;
     if (t === 'fire_tree') return `Fire Tree: ${p.treeId || '(unset)'}`;
     if (t === 'fire_flow') return `Fire Flow (retired): ${p.flowId || '(unset)'} — flows were removed; delete this block`;
     if (t === 'call_minigame') return `Call MiniGame${p.miniGameId ? '' : ' (unset)'}${Object.values(p.exitGotos || {}).filter(Boolean).length ? ` · ${Object.values(p.exitGotos).filter(Boolean).length} goto(s)` : ''}`;
@@ -735,7 +735,7 @@ function NodeBody({ node, onChange, rowProps }) {
           </label>
           <select value={node.params?.target || 'all'} onChange={(e) => setParams({ target: e.target.value })}>
             <option value="all">All (every range group + events)</option>
-            <option value="events">Event Triggers group</option>
+            <option value="events">Reactions</option>
             {CKPT_CONTROL_RANGES.map(k => <option key={k} value={k}>Range {k}%</option>)}
           </select>
         </div>
@@ -761,7 +761,7 @@ function NodeBody({ node, onChange, rowProps }) {
           </label>
           {names.length > 0 ? (
             <select value={node.params?.target || 'all'} onChange={(e) => setParams({ target: e.target.value })}>
-              <option value="all">All event triggers</option>
+              <option value="all">All reactions</option>
               {names.map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           ) : (

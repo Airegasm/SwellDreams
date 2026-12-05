@@ -1179,7 +1179,7 @@ const FACTORY_PUMP_LIMITS = {
   llmMaxCycleRepetitions: 10,
   llmMaxPulseRepetitions: 20,
   llmMaxTimedDuration: 60,
-  latchPumpUntilOff: false,
+  latchPumpUntilOff: true, // a story [pump on] keeps running until [pump off]
 };
 function loadPumps() { return loadData(DATA_FILES.pumps) || []; }
 function savePumps(pumps) { saveData(DATA_FILES.pumps, pumps); }
@@ -1395,8 +1395,57 @@ ON = their inflation clearly starts or keeps going now. OFF = it clearly stops. 
 // the real one (simulated when none is configured) and is only switched ON when AI device control
 // is allowed. Off switch: globalCharacterControls.detectPlayerPumpActions = false.
 // ============================================
+// ---- Manual pumping in the story (hand bulb / bike pump) ----
+// Counts how many squeezes / strokes each MANUAL pump got in a passage — a stated number, or an
+// estimate from the pace when it's only described — and runs them through manual_pump (the cc →
+// % math; the player's real pump runs for exactly that share). bodies = [{ key, name, device }].
+const MANUAL_PUMP_CUE = /\b(squeez\w*|pump\w*|strok\w*|bulb|bike|handle|plunger|push(es|ed|ing)? (it )?down)\b/i;
+async function applyManualPumpingFrom(text, bodies, character, settings, source) {
+  try {
+    if (!bodies.length || !MANUAL_PUMP_CUE.test(String(text || ''))) return;
+    await waitForLlmIdle();
+    const prompt = `Roleplay passage:
+"""${String(text).replace(/\[[^\]\n]*\]/g, '').slice(-1800)}"""
+
+How many times was each person's MANUAL pump worked IN THIS PASSAGE? (hand bulb = squeezes, bike pump = strokes of the handle.) Use the number if one is stated. If the pumping is only described, estimate from the pace — hand bulb: slow 3, steady 6, fast or frantic 10; bike pump: slow 1, steady 2, fast 4. Write 0 if their pump is not worked in this passage (only mentioned, planned, or asked about = 0).
+${bodies.map(b => `- ${b.name}: ${b.device === 'bike' ? 'bike pump' : 'hand bulb'}`).join('\n')}
+
+Answer with one line per person, nothing else:
+${bodies.map(b => `${b.name}: <number>`).join('\n')}`;
+    const r = await llmService.generate({ prompt, settings: { ...settings.llm, maxTokens: 10 * bodies.length + 20, temperature: 0.1, stopSequences: [], streaming: false } });
+    const out = String(r?.text || '');
+    for (const b of bodies) {
+      const first = String(b.name).split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = out.match(new RegExp(`${first}[^:\\n]*:\\s*\\**\\s*(\\d+)`, 'i'));
+      const n = m ? Math.min(b.device === 'bike' ? 40 : 160, parseInt(m[1], 10) || 0) : 0;
+      if (!n) continue;
+      console.log(`[ManualPumpStory] ${b.name}: ${b.device} x${n} (${source})`);
+      await executeTrigger({ type: 'manual_pump', who: b.key, device: b.device, count: n }, source, character, settings);
+    }
+  } catch (e) { console.warn('[ManualPumpStory] failed:', e?.message || e); }
+}
+// Bodies whose pump is a bulb/bike, filtered by who works it: 'player' (the player works it) or 'chars'.
+function manualPumpBodies(character, settings, worker) {
+  ensureSceneState();
+  const pName = String((settings?.activePersonaId && loadPersona(settings.activePersonaId)?.displayName) || sessionState.playerName || '').toLowerCase();
+  const isPlayerOp = (op, key) => !op || op === 'auto' ? key === 'player' : (op === '[Player]' || (pName && String(op).toLowerCase() === pName) || (key === 'player' && op === 'self'));
+  const out = [];
+  for (const key of unifiedPeople(character)) {
+    const dev = sceneField(key, 'pumpDevice');
+    if (dev !== 'bulb' && dev !== 'bike') continue;
+    if (key !== 'player' && !bodyIsPumpable(key, character)) continue;
+    const byPlayer = isPlayerOp(sceneField(key, 'pumpOperator'), key);
+    if ((worker === 'player') === byPlayer) out.push({ key, name: personNameFor(key, character, settings), device: dev });
+  }
+  return out;
+}
+
 const PLAYER_PUMP_CUE = /\b(pump\w*|compressor|valve|switch\w*|dial|knob|button|nozzle|hose|tube|inflat\w*|air)\b/i;
 async function detectPlayerPumpActions(character, text, settings) {
+  // Manual pumps the player works (their own bulb/bike, or a character's they're assigned to).
+  if (settings?.globalCharacterControls?.detectPlayerPumpActions !== false) {
+    await applyManualPumpingFrom(text, manualPumpBodies(character, settings, 'player'), character, settings, 'player-message');
+  }
   try {
     if (!character || !text || settings?.globalCharacterControls?.detectPlayerPumpActions === false) return;
     if (!PLAYER_PUMP_CUE.test(text) || sessionState.storyPumpDisabled) return;
@@ -1605,7 +1654,7 @@ function runSimulatedPump(action, seconds, reason) {
   simPumpTimer = setInterval(() => {
     try {
       if (Date.now() >= simPumpUntil) {
-        if (sessionState.pumpLocked) simPumpUntil = Date.now() + 5000; // Release Button lock: runs until pressed
+        if (sessionState.pumpLocked || sessionState.playerIsInflating) simPumpUntil = Date.now() + 5000; // Release Button lock / story latch: runs until switched off
         else { stopSimulatedPump(); console.log('[SimPump] OFF (duration reached)'); return; }
       }
       if (typeof isGaugeFrozen === 'function' && isGaugeFrozen()) return;
@@ -4691,7 +4740,12 @@ async function runUnifiedTrigger(t, source, character, settings) {
     if (!legacy?.type) { console.warn(`[Trigger/${source}] ${t.type}: not available for ${personNameFor(key, character, settings)} — skipped`); continue; }
     await executeTrigger({ id: t.id, ...legacy }, source, character, settings);
   }
-  // "by": the story shows that person doing it (the pump itself already switched).
+  // "by": remember who works each pump (Pump Setup ledger) and have the story show them doing it.
+  if (t.type === 'pump' && actor.name && t.state !== 'off') {
+    ensureSceneState();
+    for (const k of keys) sessionState.sceneState[k] = { ...(sessionState.sceneState[k] || {}), pumpOperator: actor.key === k ? 'self' : actor.name };
+    broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
+  }
   if (t.type === 'pump' && actor.name) {
     const whose = keys.map(k => (k === actor.key ? 'their own' : `${personNameFor(k, character, settings)}'s`)).join(' and ');
     addSteer(`${actor.name} switches ${whose} pump ${t.state === 'off' ? 'off' : 'on'} right now — show ${actor.name} doing it in this reply.`, 1, `trigger:${source}:pump-by`);
@@ -5020,6 +5074,37 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
+      case 'manual_pump': {
+        // Manual pump (hand bulb / bike) worked N times on someone: each bulb squeeze = 50cc, each bike
+        // stroke = 200cc, as a % of that person's Volume at 100% (8000cc when unset). The player is
+        // filled by running the REAL pump exactly long enough to add that % (calibrated "+%" mode);
+        // a character's capacity rises by it directly.
+        const mpDevice = trigger.device === 'bike' ? 'bike' : 'bulb';
+        const mpCount = Math.max(1, Math.min(200, Math.round(Number(eventEngine.evaluateExpression(eventEngine.substituteVariables(String(trigger.count ?? 1)))) || 1)));
+        const mpCc = mpCount * (mpDevice === 'bike' ? 200 : 50);
+        const mpKeys = resolveWhoKeys(trigger.who || 'player', character);
+        for (const k of mpKeys) {
+          const mm = character?.multiChar?.characters || [];
+          const vol = k === 'player' ? playerMaxVolume() : charMaxVolumeOf({ key: k, card: character, member: k === 'base' ? mm[0] : mm.find(m => m.id === k) });
+          const pct = Math.round((mpCc / (vol > 0 ? vol : 8000)) * 1000) / 10;
+          if (k === 'player') {
+            const pump = getPrimaryPumpDevice(loadData(DATA_FILES.devices) || []);
+            if (pump && pump.calibrationTime > 0) {
+              await executeTrigger({ type: 'pump_on', durationMode: 'percent', duration: String(pct), awaitCompletion: !!trigger.awaitCompletion }, source, character, settings);
+            } else {
+              sessionState.capacity = Math.round(Math.min(100, (sessionState.capacity || 0) + pct) * 10) / 10; // no calibrated pump: move the gauge directly
+              if (sessionState.capacity > 0) sessionState.preInflationGateMet = true;
+              broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: sessionState.preInflationGateMet });
+            }
+          } else {
+            await executeTrigger({ type: 'char_capacity', operation: 'inc', value: String(pct), targetMember: k === 'base' ? '' : k }, source, character, settings);
+          }
+          sessionState.lastManualPump = { who: k, device: mpDevice, count: mpCount, cc: mpCc, pct };
+          console.log(`[Trigger/${source}] manual_pump: ${mpDevice} x${mpCount} = ${mpCc}cc on ${k} → +${pct}% (volume ${vol || 'unset→8000'}cc)`);
+        }
+        break;
+      }
+
       case 'pump_on': {
         // Optional timer (trigger.duration, seconds): runs for that long then auto-offs (capped by the
         // primary-pump / global / range limit switches). Blank/0 = latch-style on (ended by pump_off).
@@ -5259,7 +5344,7 @@ async function executeTrigger(trigger, source, character, settings) {
         // Set Scene State: one field (emotion / outfit / restraint) for the player, the base
         // character or a group member. Value accepts macros; empty = clear (restraint/outfit) or
         // neutral (emotion). Feeds [Emotion]/[CharEmotion:x]/[Outfit]/... and the SCENE STATE prompt block.
-        const ssField = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100'].includes(trigger.field) ? trigger.field : 'emotion';
+        const ssField = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId'].includes(trigger.field) ? trigger.field : 'emotion';
         const ssVal = String(substituteAllVariables(String(trigger.value ?? ''), { isPromptText: true }) || '').trim();
         ensureSceneState();
         let ssKey;
@@ -5437,7 +5522,7 @@ async function executeTrigger(trigger, source, character, settings) {
           // safety watchdog is disabled). Route it through the tracked timed mechanism so it always
           // auto-offs at the effective limit (per-device first, then global) and emergency stop clears it.
           if (trigger.mode === 'on') await timedPumpOn(id, pump, maxOn);
-          else if (trigger.mode === 'pulse') await deviceService.pulsePump(id, dur, pump);
+          else if (trigger.mode === 'pulse') await deviceService.turnOn(id, pump); // pulse retired → plain ON
           else if (trigger.mode === 'cycle') await deviceService.startCycle(id, { duration: dur, interval: dur, cycles: 3 }, pump);
           else if (trigger.mode === 'timed') await timedPumpOn(id, pump, dur);
           broadcast('ai_device_control', { device: 'pump', action: trigger.mode, deviceName: pump.label || pump.name || 'Pump' });
@@ -5722,11 +5807,8 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
       case 'pulse_pump': {
-        const r = resolveTriggerDevice(trigger.device);
-        if (r) {
-          await deviceService.pulsePump(r.id, Number(trigger.pulses) || 3, r.device);
-          exemptForcedRun(r.id, (Number(trigger.pulses) || 3) * 3 + 10); // pulses are forced — cover the burst
-        }
+        // Pulse is retired: an old saved Pulse Pump action runs the pump for about as long as its pulses did.
+        await executeTrigger({ type: 'pump_on', duration: String(Math.max(1, Math.min(10, Number(trigger.pulses) || 3))) }, source, character, settings);
         break;
       }
 
@@ -5771,9 +5853,36 @@ async function executeTrigger(trigger, source, character, settings) {
  * @param {number} calibrationTime - seconds to reach 100%
  * @param {number} burstPercent - capacity at which character pops (default 100)
  */
+// Real pump per character: a body's ledger entry may name a physical PUMP device (Scene & pump
+// setup → "Real pump"). It switches on/off with that body's (simulated) pump, and that device's own
+// calibration sets the fill rate. Never the player's primary pump. Emergency stop / the capacity
+// watchdog already switch every PUMP device off (forceAllPumpsOff).
+function charHardwarePump(key) {
+  const ref = sessionState.sceneState?.[key]?.hardwareDeviceId;
+  if (!ref) return null;
+  const d = (loadData(DATA_FILES.devices) || []).find(x => [x.id, x.deviceId, x.ip, resolveControlId(x)].filter(Boolean).includes(ref));
+  return d && !d.isPrimaryPump ? d : null;
+}
+function hardwareCalTime(key, fallback) {
+  const d = charHardwarePump(key);
+  return d && Number(d.calibrationTime) > 0 ? Number(d.calibrationTime) : fallback;
+}
+function mirrorCharPumpHardware(key, on) {
+  const d = charHardwarePump(key);
+  sessionState._hwPumpOn = sessionState._hwPumpOn || {};
+  if (!d || !!sessionState._hwPumpOn[key] === on) return;
+  sessionState._hwPumpOn[key] = on;
+  const id = resolveControlId(d);
+  Promise.resolve(on ? deviceService.turnOn(id, d) : deviceService.turnOff(id, d))
+    .then(() => console.log(`[CharHardware] ${d.label || d.name || id} ${on ? 'ON' : 'OFF'} (${key})`))
+    .catch(e => console.error(`[CharHardware] ${on ? 'on' : 'off'} failed:`, e?.message || e));
+}
+
 function startCharacterInflation(calibrationTime, burstPercent = 100) {
   // Stop any existing inflation first
-  stopCharacterInflation();
+  stopCharacterInflation(true);
+  calibrationTime = hardwareCalTime('base', calibrationTime);
+  mirrorCharPumpHardware('base', true);
 
   charInflationStartTime = Date.now();
   sessionState.characterInflationBaseCapacity = sessionState.characterCapacity;
@@ -5830,7 +5939,8 @@ function startCharacterInflation(calibrationTime, burstPercent = 100) {
 /**
  * Stop simulated inflation for the active character
  */
-function stopCharacterInflation() {
+function stopCharacterInflation(restarting = false) {
+  if (!restarting) mirrorCharPumpHardware('base', false);
   if (charInflationAutoStopTimer) {
     clearTimeout(charInflationAutoStopTimer);
     charInflationAutoStopTimer = null;
@@ -5852,7 +5962,9 @@ function stopCharacterInflation() {
 const memberInflationTimers = new Map(); // memberId -> { timer, startTime, lastTick, startCap, calTime, burstPercent, name }
 
 function startMemberInflation(memberId, memberName, calibrationTime, burstPercent = 100) {
-  stopMemberInflation(memberId);
+  stopMemberInflation(memberId, true);
+  calibrationTime = hardwareCalTime(memberId, calibrationTime);
+  mirrorCharPumpHardware(memberId, true);
   if (!sessionState.memberCapacities) sessionState.memberCapacities = {};
   const startCap = sessionState.memberCapacities[memberId] ?? 0;
   const st = { startTime: Date.now(), lastTick: Date.now(), startCap, calTime: calibrationTime, burstPercent, name: memberName || memberId };
@@ -5878,7 +5990,8 @@ function startMemberInflation(memberId, memberName, calibrationTime, burstPercen
   memberInflationTimers.set(memberId, st);
 }
 
-function stopMemberInflation(memberId) {
+function stopMemberInflation(memberId, restarting = false) {
+  if (!restarting) mirrorCharPumpHardware(memberId, false);
   const st = memberInflationTimers.get(memberId);
   if (!st) return;
   clearInterval(st.timer);
@@ -6214,6 +6327,7 @@ function applyCharStartingCapacities(character, story) {
   sessionState.activeSteers = [];
   sessionState.lastPick = null;
   sessionState.eventPicks = {};
+  sessionState.randomItems = {};
   sessionState.activeDevices = [];
   sessionState.beatFired = {};
   sessionState.activeBeatSetId = null;
@@ -6326,13 +6440,14 @@ function charMaxVolumeOf(t) {
   return Math.max(0, parseInt(v, 10) || 0);
 }
 function charVolumeOf(t) { return Math.round(charCapacityOf(t) * charMaxVolumeOf(t) / 100); }
+// The player's 100% is ONE fixed volume (Settings → Global, default 8000cc): calibration is the
+// seconds the real pump takes to reach 100%, so cc ↔ % ↔ pump seconds stay consistent (manual
+// pump squeezes/strokes are timed from it). Past 100% is over-inflation.
 function playerMaxVolume() {
   try {
-    const ov = parseInt(sessionState.sceneState?.player?.volumeAt100, 10);
-    if (ov > 0) return ov; // session override (Set Scene State)
-    const id = loadData(DATA_FILES.settings)?.activePersonaId;
-    return id ? Math.max(0, parseInt(loadPersona(id)?.volumeAt100, 10) || 0) : 0;
-  } catch (e) { return 0; }
+    const v = parseInt((loadData(DATA_FILES.settings) || {}).globalCharacterControls?.playerVolumeAt100, 10);
+    return v > 0 ? v : 8000;
+  } catch (e) { return 8000; }
 }
 const fmtCc = (n) => `${Number(n).toLocaleString('en-US')} cc`;
 
@@ -6468,9 +6583,13 @@ function tickSteers() {
     if (doneT.length) broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
   }
   if (!Array.isArray(sessionState.activeSteers) || !sessionState.activeSteers.length) return;
+  // Only directions the model has actually SEEN count down (buildSteerBlock marks them shown). This
+  // used to decrement everything before the prompt was built — a 1-reply direction added since the
+  // last reply (reactions, arrivals, endings, "the cuffs come off") was deleted unseen, and an
+  // N-reply one only showed N-1 times.
+  sessionState.activeSteers.forEach(st => { if (st.shown) { st.remaining -= 1; st.used = (st.used || 0) + 1; st.shown = false; } });
   const ending = sessionState.activeSteers.filter(st => !(st.remaining > 0) && st.endText);
   sessionState.activeSteers = sessionState.activeSteers.filter(st => st.remaining > 0);
-  sessionState.activeSteers.forEach(st => { st.remaining -= 1; st.used = (st.used || 0) + 1; });
   for (const st of ending) addSteer(st.endText, 1, `${st.source}:end`);
   broadcast('steers_update', { steers: sessionState.activeSteers });
 }
@@ -6482,7 +6601,7 @@ function storyDevicesFor(story) {
   return lib.filter(d => ids.has(d.id));
 }
 // Put a device in use for N replies: on = 'player' | 'base' | memberId; by = who uses it (name / '').
-function useStoryDevice(device, on, by, replies, source, endText, roundNotes) {
+function useStoryDevice(device, on, by, replies, source, endText, roundNotes, opts = {}) {
   if (!device) return;
   if (!Array.isArray(sessionState.activeDevices)) sessionState.activeDevices = [];
   // One device per target at a time — a new pick replaces the previous one on that person.
@@ -6492,9 +6611,10 @@ function useStoryDevice(device, on, by, replies, source, endText, roundNotes) {
   sessionState.activeDevices.push({ deviceId: device.id, name: device.name, description: device.description || '', usage: device.usage || '',
     on, by: by ? String(substituteAllVariables(String(by), { isPromptText: true }) || by) : '', remaining: n, total: n, used: 0, announced: false, source: source || '',
     endText: String(endText || device.endText || '').trim(),
-    roundNotes: roundNoteList(roundNoteList(roundNotes).length ? roundNotes : device.roundNotes) });
+    roundNotes: roundNoteList(roundNoteList(roundNotes).length ? roundNotes : device.roundNotes),
+    ...(opts.soft ? { soft: true, softSince: Date.now() } : {}) });
   broadcast('active_devices_update', { devices: sessionState.activeDevices });
-  broadcast('trigger_toast', { text: `${device.name} — in use`, preset: 'midnight' });
+  if (!opts.soft) broadcast('trigger_toast', { text: `${device.name} — in use`, preset: 'midnight' }); // a soft offer toasts once the story uses it
   console.log(`[StoryDevices] ${device.name} in use on ${on}${by ? ` by ${by}` : ''} ${n ? `for ${n} replies` : 'until removed'}`);
 }
 
@@ -6684,16 +6804,36 @@ function buildSteerBlock(character) {
     if (d.on === 'player') { const pid = st.activePersonaId; onName = (pid && loadPersona(pid)?.displayName) || 'the player'; }
     else if (d.on === 'base') onName = character?.name || 'the character';
     else onName = (character?.multiChar?.characters || []).find(m => m.id === d.on)?.name || 'a character';
-    const fresh = !d.announced;
+    // Random story item ("when it fits"): offered softly for up to two replies; it only counts as in
+    // play once a reply actually names it — if the story never picks it up, it's quietly dropped.
+    if (d.soft && !d.announced) {
+      const lastChar = [...(sessionState.chatHistory || [])].reverse().find(m => m && m.sender === 'character' && !m.streaming && m.content);
+      const word = (String(d.name).toLowerCase().split(/\s+/).filter(w => w.length > 3).pop() || String(d.name).toLowerCase()).replace(/s$/, '');
+      const named = !!(lastChar && (lastChar.timestamp || 0) > (d.softSince || 0) && lastChar.content.toLowerCase().includes(word));
+      if (!named) {
+        if ((d.softShown || 0) >= 2) { d.dropped = true; continue; }
+        d.softShown = (d.softShown || 0) + 1;
+        lines.push(`- OPTIONAL, when it fits naturally (this reply or the next): ${d.by || 'someone in the scene'} brings out a ${d.name}${d.description ? ` (${d.description})` : ''} and uses it on ${onName}${d.usage ? ` — ${d.usage}` : ''}. Work it into what is already happening; don't force it or change the subject for it.`);
+        continue;
+      }
+    }
+    if (d.soft && !d.announced) broadcast('trigger_toast', { text: `${d.name} — in use`, preset: 'midnight' }); // the story just brought it in
+    const fresh = !d.announced && !d.soft;
     d.announced = true; // from the next reply on, rounds count
     const left = d.total ? Math.max(0, d.total - (d.used || 0) - 1) : null;
     lines.push(fresh
       ? `- NEW: ${d.by || 'Someone'} now puts a ${d.name} on ${onName}${d.description ? ` — ${d.description}` : ''}.${d.usage ? ` How it's used: ${d.usage}.` : ''} Describe it being applied in this reply.`
       : `- STILL IN USE (round ${d.used + 1}${left === null ? ', until it is removed' : left ? `, ${left} more after this` : ', last round'}): the ${d.name} on ${onName}${d.usage ? ` (${d.usage})` : ''}. It is still there — reflect it in this reply (how it feels, sounds or restricts), and let its effect build; don't forget or remove it.${roundNoteAt(d.roundNotes, (d.used || 1) - 1) ? ` This round: ${roundNoteAt(d.roundNotes, (d.used || 1) - 1)}` : ''}`);
   }
+  if ((sessionState.activeDevices || []).some(d => d.dropped)) {
+    for (const d of sessionState.activeDevices.filter(x => x.dropped)) console.log(`[StoryItems] '${d.name}' never came up — dropped`);
+    sessionState.activeDevices = sessionState.activeDevices.filter(x => !x.dropped);
+    broadcast('active_devices_update', { devices: sessionState.activeDevices });
+  }
   for (const st of (sessionState.activeSteers || [])) {
     if (!(st.remaining > 0)) continue;
-    const note = roundNoteAt(st.roundNotes, (st.used || 1) - 1);
+    st.shown = true; // counts down at the next tick (tickSteers)
+    const note = roundNoteAt(st.roundNotes, st.used || 0);
     lines.push(`- ${st.text}${note ? ` This round: ${note}` : ''}`);
   }
   // Timed scene-state changes with round-by-round guidance.
@@ -6805,7 +6945,8 @@ async function runAutoTracker(card, story, msg) {
   const stateLines = people.map(p => {
     const dev = (sessionState.activeDevices || []).find(d => d.on === p.key && (!d.total || (d.used || 0) < d.total));
     const nz = sceneField(p.key, 'nozzle');
-    return `- ${p.name}: outfit=${sceneField(p.key, 'outfit') || 'unknown'}; restraint=${sceneField(p.key, 'restraint') || 'none'}; nozzle=${nz === 'in' ? 'in' : nz === 'out' ? 'out' : 'unknown'}; emotion=${sceneField(p.key, 'emotion')}; device=${dev ? dev.name : 'none'}`;
+    const pd = pumpDeviceInfo(sceneField(p.key, 'pumpDevice'));
+    return `- ${p.name}: outfit=${sceneField(p.key, 'outfit') || 'unknown'}; restraint=${sceneField(p.key, 'restraint') || 'none'}; nozzle=${nz === 'in' ? 'in' : nz === 'out' ? 'out' : 'unknown'}; pump=${pd ? pd.label : 'unknown'}; pumped_by=${sceneField(p.key, 'pumpOperator') || 'unknown'}; emotion=${sceneField(p.key, 'emotion')}; device=${dev ? dev.name : 'none'}`;
   }).join('\n');
   const reply = String(msg.content || '').replace(/\[[^\]\n]*\]/g, '').slice(0, 3000);
   const systemPrompt = 'You track the physical scene state of a roleplay. Report ONLY changes that the latest reply clearly states happened. Never guess. Output only the lines in the required format.';
@@ -6820,7 +6961,7 @@ ${reply}
 """
 
 For each clear change write one line: Name | field | value
-fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), emotion (one allowed word), device_on (a story device name), device_off (a story device name)
+fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), pump (the pump hooked up to THIS person: hand bulb, bicycle pump, electric pump, enema bag, or fluid pump), pumped_by (who works THIS person's pump: a name, or "self"), emotion (one allowed word), device_on (a story device now being used ON this person's body — list it under the person it is used on, never the one holding it), device_off (a story device name)
 If nothing changed, write exactly: NONE
 Lines:`;
   const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 140, temperature: 0.2, trimIncompleteSentences: false, streaming: false };
@@ -6854,6 +6995,21 @@ Lines:`;
       if (!v || v === sceneField(who.key, 'nozzle')) continue;
       sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), nozzle: v };
       changes.push(`${who.name}: nozzle ${v === 'in' ? 'inserted' : 'out'}`);
+    } else if (field === 'pump') {
+      const t = val.toLowerCase();
+      const cur = sceneField(who.key, 'pumpDevice');
+      const v = /bulb|squeeze/.test(t) ? 'bulb' : /bike|bicycle|floor|stirrup|handle/.test(t) ? 'bike' : /enema|bag|gravity/.test(t) ? 'enema_bag'
+        : /fluid|liquid|water/.test(t) ? 'fluid_pump' : /electric|motor|compressor|machine/.test(t) ? (/^electric/.test(cur || '') ? cur : 'electric_fixed') : null;
+      if (!v || v === cur) continue;
+      sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), pumpDevice: v };
+      changes.push(`${who.name}: on the ${PUMP_DEVICES[v]?.label || v}`);
+    } else if (field === 'pumped_by') {
+      const t = val.replace(/["*]/g, '').trim();
+      const isSelf = /^(self|herself|himself|themselves|themself|own|them\s*self)$/i.test(t) || byName(t)?.key === who.key;
+      const op = isSelf ? 'self' : (byName(t)?.name || (t.length <= 40 && /^[\p{L}][\p{L}' .-]*$/u.test(t) ? t : ''));
+      if (!op || /^(unknown|none|nobody|no one)$/i.test(op) || op === sceneField(who.key, 'pumpOperator')) continue;
+      sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), pumpOperator: op };
+      changes.push(`${who.name}: pumped by ${op === 'self' ? 'themself' : op}`);
     } else if (field === 'emotion') {
       const v = val.toLowerCase().split(/[\s,]/)[0];
       if (!TRACK_EMOTIONS.includes(v) || v === sceneField(who.key, 'emotion')) continue;
@@ -6868,6 +7024,9 @@ Lines:`;
       const said = String(msg.content || '').toLowerCase();
       if (!(words.length ? words : [dev.name.toLowerCase()]).some(w => said.includes(w.replace(/s$/, '')))) continue;
       const inUse = (sessionState.activeDevices || []).some(d => d.on === who.key && d.deviceId === dev.id);
+      // Already in play on anyone (e.g. a random item the story just brought in) → don't add a second copy
+      // on whoever happened to be holding it.
+      if (field === 'device_on' && (sessionState.activeDevices || []).some(d => d.deviceId === dev.id)) continue;
       if (field === 'device_on' && !inUse) {
         useStoryDevice(dev, who.key, '', 0, 'auto-track'); // until the story takes it off
         const ad = sessionState.activeDevices.find(d => d.on === who.key && d.deviceId === dev.id);
@@ -6895,8 +7054,11 @@ setInterval(async () => {
     if (llmState.isGenerating || Date.now() - (last.timestamp || 0) < 1500) return; // let the reply settle first
     _lastTrackedId = last.id;
     const { card, story } = loadActiveCardAndStory();
-    if (!card || !story?.autoTrack) return;
+    if (!card) return;
     _trackBusy = true;
+    // Manual pumps worked by characters in this reply (bulb squeezes / bike strokes) → real effect.
+    { const st = loadData(DATA_FILES.settings) || {}; const mb = manualPumpBodies(card, st, 'chars'); if (mb.length) await applyManualPumpingFrom(last.content, mb, card, st, 'char-reply'); }
+    if (!story?.autoTrack) return;
     await runAutoTracker(card, story, last);
   } catch (e) {
     console.error('[AutoTrack] failed:', e?.message || e);
@@ -7777,6 +7939,7 @@ function clearSessionContextForSwitch() {
   sessionState.activeSteers = [];
   sessionState.lastPick = null;
   sessionState.eventPicks = {};
+  sessionState.randomItems = {};
   sessionState.activeDevices = [];
   sessionState.beatFired = {};
   sessionState.activeBeatSetId = null;
@@ -7871,6 +8034,14 @@ function broadcastCharacterDelta(changed, deleted = []) {
 }
 
 function broadcast(type, data) {
+  // The player's pump mode follows the pump ledger (their pump device in the scene state).
+  if (type === 'scene_state_update') {
+    const dev = data?.sceneState?.player?.pumpDevice || '';
+    if (dev !== sessionState._lastPlayerPumpDevice) {
+      sessionState._lastPlayerPumpDevice = dev;
+      setImmediate(() => { try { const { card } = loadActiveCardAndStory(); if (card) applyActivePumpType(card); } catch (e) { /* ignore */ } });
+    }
+  }
   // Pain follows capacity on EVERY capacity change (sim pump, triggers, timed runs, manual pump) —
   // it used to update only when the browser reported capacity, so server-driven fills left pain at 0.
   if (type === 'capacity_update' && typeof data?.capacity === 'number') {
@@ -8274,6 +8445,7 @@ function maxCumulativePumpSeconds() {
 // Force every configured pump OFF, regardless of believed state. Non-throwing.
 function forceAllPumpsOff(reason) {
   sessionState.playerIsInflating = false; // any forced-off (capacity ceiling, emergency, watchdog) ends the latch
+  sessionState._hwPumpOn = {}; // character-linked real pumps are switched off below with the rest
   const devices = loadData(DATA_FILES.devices) || [];
   const pumps = devices.filter(d => d.deviceType === 'PUMP' || d.isPrimaryPump);
   for (const pump of pumps) {
@@ -8394,7 +8566,7 @@ function getCharacterLimits(character) {
     llmMaxPulseRepetitions: pick('llmMaxPulseRepetitions'),
     llmMaxTimedDuration: pick('llmMaxTimedDuration'),
     // When true, a model [pump on] latches on until [pump off] — overriding time-based auto-off.
-    latchPumpUntilOff: pumpLimits.latchPumpUntilOff === true,
+    latchPumpUntilOff: pumpLimits.latchPumpUntilOff !== false, // default: stays on until [pump off]
     // Per-story "AI Pump Control" tickbox (audit H1 — the UI has shown this switch for months
     // while the backend never read it). Explicit false = this card BLOCKS model-driven device
     // control even when the global switch is on; undefined inherits (legacy cards keep working).
@@ -8423,6 +8595,14 @@ function buildDeviceControlInstruction(template, maxSeconds, charLimits, capacit
   if (sessionState.storyPumpDisabled) return ''; // narrative pump disabled — no tag instructions
   const fam = String(template || '').toLowerCase();
   const who = playerName || 'the player';
+  // Manual pump on the player (hand bulb / bike pump): no tags — each squeeze / stroke the story
+  // describes is counted and applied for real after the reply.
+  const pDev = sessionState.sceneState?.player?.pumpDevice;
+  if (pDev === 'bulb' || pDev === 'bike') {
+    const pOp = pumpOperatorFor('player');
+    const worker = pOp && pOp !== 'self' ? `${pOp} works it (${pOp} holds it; it is NOT connected to ${pOp})` : `${who} works it themselves`;
+    return `\nPUMP ON ${who.toUpperCase()}: a ${pDev === 'bike' ? 'bicycle floor pump (each stroke of the handle forces in about 200cc)' : 'hand bulb (each squeeze forces in about 50cc)'} whose tube goes into ${who}; ${worker}. Do NOT write any [pump …] tags. Whenever someone works it, say how many ${pDev === 'bike' ? 'strokes' : 'squeezes'} (or how fast) — that exact amount is really pumped into ${who} after your reply. Only describe pumping that actually happens in this reply.\n`;
+  }
   // Gemma / ChatML-family models obey explicit rule-lists very literally; the rest do
   // best with a terse imperative. Core format is identical either way.
   const lead = (fam.startsWith('gemma') || fam === 'chatml')
@@ -8464,7 +8644,7 @@ She runs a hand over ${who}'s inflated belly, taut and full, the pump sitting qu
   let s = `\nDEVICE CONTROL — ${lead} The pump is physically connected to ${who}. You drive it through hidden tags.
 1) Write your narrative reply.
 2) The tag tracks ONLY air-flow into ${who}'s body. IF this reply starts, continues, or increases air filling ${who}, the VERY LAST LINE must be ONLY [pump on] — nothing after it. IF it stops, write [pump off]. Pumping anyone other than ${who}, or no change in ${who}'s air-flow, gets NO tag.
-Without the tag the pump does NOT move, so emit it in the SAME reply you narrate ${who} being filled. The pump auto-stops after ${maxSeconds}s — re-emit [pump on] every reply you want it to keep running; [pump off] stops it.
+Without the tag the pump does NOT move, so emit it in the SAME reply you narrate ${who} being filled. ${charLimits?.latchPumpUntilOff !== false ? `Once on, the pump KEEPS RUNNING until a reply ends with [pump off] — it never stops by itself, so write [pump off] the moment someone in the story switches it off (repeating [pump on] while it runs is harmless).` : `The pump auto-stops after ${maxSeconds}s — re-emit [pump on] every reply you want it to keep running; [pump off] stops it.`}
 Tags: [pump on] / [pump off]
 ${examples}`;
 
@@ -8472,7 +8652,7 @@ ${examples}`;
     const scaledMaxOn = charLimits.llmMaxOnDuration ?? 5;
     const scaledMaxTimed = charLimits.llmMaxTimedDuration ?? 10;
     const scaledMaxCycleOn = charLimits.llmMaxCycleOnDuration ?? 2;
-    s += `\nLimits: max ON ${scaledMaxOn}s, max pulse ${charLimits.llmMaxPulseRepetitions ?? 5}x, max timed ${scaledMaxTimed}s, max cycle ON ${scaledMaxCycleOn}s x${charLimits.llmMaxCycleRepetitions ?? 2}`;
+    s += `\nLimits: max ON ${scaledMaxOn}s, max timed ${scaledMaxTimed}s, max cycle ON ${scaledMaxCycleOn}s x${charLimits.llmMaxCycleRepetitions ?? 2}`;
   }
   return s + '\n';
 }
@@ -10457,13 +10637,17 @@ async function handleWsMessage(ws, type, data) {
 
     case 'scene_state_set': {
       // Live edit from the chat (⚙ → Pump setup): one scene-state field for 'player' | 'base' | memberId.
-      const fld = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100'].includes(data.field) ? data.field : null;
+      const fld = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId'].includes(data.field) ? data.field : null;
       const key = String(data.target || '');
       if (!fld || !key) break;
       ensureSceneState();
       const val = String(data.value ?? '').trim();
+      // Re-linking a character's real pump mid-run: switch the old device off, the new one on.
+      const running = fld === 'hardwareDeviceId' && key !== 'player' && (key === 'base' ? !!charInflationTimer : memberInflationTimers.has(key));
+      if (running) mirrorCharPumpHardware(key, false);
       if (key === 'player' && fld === 'emotion') sessionState.emotion = val || 'neutral';
       else sessionState.sceneState[key] = { ...(sessionState.sceneState[key] || {}), [fld]: val };
+      if (running) mirrorCharPumpHardware(key, true);
       broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
       break;
     }
@@ -11036,6 +11220,8 @@ function handleEditMessage(data) {
 // guidance, or standing in for it when the input is empty.
 // Keys: 'player' (persona) | 'char' (single card / group base) | a group member id.
 function getResponseContext(key, character, persona) {
+  return ''; // Response Generation Context is retired (Hard Instruct covers voice; guidance is typed). Old data is ignored.
+  // eslint-disable-next-line no-unreachable
   const overrides = sessionState.responseContexts || {};
   if (overrides[key] !== undefined) return String(overrides[key] || '').trim();
   const authored = key === 'player' ? persona?.responseContext
@@ -11859,7 +12045,10 @@ async function generateGroupVoiceLocked({ character, baseContext, llmSettings, p
 // that came back as "Jess: Jess (Copy): *...*"). Only removes prefixes matching a KNOWN name.
 function stripSpeakerPrefixes(text, names) {
   if (!text) return text;
-  const escaped = (names || []).filter(Boolean).map(n => String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // Full names AND first names — a part labeled "Coach:" for "Coach Sadie" used to slip through and
+  // get a second label ("Coach: Coach: …").
+  const all = [...new Set((names || []).filter(Boolean).flatMap(n => [String(n), String(n).split(' ')[0]]))].sort((a, b) => b.length - a.length);
+  const escaped = all.map(n => String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (!escaped.length) return text.trimStart();
   const re = new RegExp('^(?:\\s*(?:' + escaped.join('|') + ')\\s*:\\s*)+', 'i');
   return text.replace(re, '').trimStart();
@@ -12012,10 +12201,12 @@ function dedupeReplySentences(text) {
     if (!text || typeof text !== 'string') return text;
     const st = loadData(DATA_FILES.settings) || {};
     if (st.globalCharacterControls?.dedupeReplies === false) return text;
+    // Doubled speaker labels at a line start ("Coach: Coach: …" / "Priya: Priya: …") → one.
+    text = text.replace(/^([ \t]*)([A-Z][\w'’.-]*(?:[ ][A-Z][\w'’.-]*){0,2}):[ \t]*\2:[ \t]*/gm, '$1$2: ');
     const seen = []; // content-word sets of narration sentences kept so far
     let dropped = 0;
     const out = text.replace(/\*([^*\n]+)\*/g, (span, inner) => {
-      const sentences = inner.match(/[^.!?…]+[.!?…]+["”']?\s*|[^.!?…]+$/g) || [inner];
+      const sentences = inner.split(/(?<=[.!?…]["”']?)\s+/).filter(x => x !== ''); // keeps every character (incl. leading "…")
       const kept = sentences.filter(sen => {
         if (/\[/.test(sen)) return true;
         const w = contentWords(sen);
@@ -12028,10 +12219,10 @@ function dedupeReplySentences(text) {
         if (dup) { dropped++; return false; }
         seen.push(w); return true;
       });
-      const joined = kept.join('').trim();
+      const joined = kept.join(' ').trim();
       return joined ? `*${joined}*` : '';
     });
-    if (!dropped) return text;
+    if (!dropped) return text; // (label fix above already applied to text)
     console.log(`[Dedupe] dropped ${dropped} restated sentence(s)`);
     return out.replace(/ {2,}/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^[ \t]+|[ \t]+$/gm, '').trim();
   } catch (e) { return text; }
@@ -12145,6 +12336,8 @@ async function handleIndividualResponses(data, activeCharacter, settings, active
   autosaveSession();
   await eventEngine.handleEvent('player_speaks', { content })
     .catch(e => console.error('[Individual] player_speaks failed:', e?.message || e));
+  // player_speaks Reactions (same as the blended path — they were never dispatched in Individual mode).
+  await runEventTrees('player_speaks', { content }).catch(e => console.error('[Individual] player_speaks reactions failed:', e?.message || e));
   // Resolve a player-keyword Await Input checkpoint gate, same as the blended path.
   await tryResolveAwaitInput(content, 'player').catch(e => console.error('[Individual] awaitInput failed:', e?.message || e));
   // Card-level pump behaviors fire once per player turn, matching the blended path (these are driven by
@@ -12156,6 +12349,16 @@ async function handleIndividualResponses(data, activeCharacter, settings, active
   // stale/empty roll (the blended path's rollAttributes is skipped for individual turns).
   try { const ir = rollAttributes(activeCharacter); if (ir?.rolls?.length) broadcast('attribute_rolls', { rolls: ir.rolls, source: 'individual' }); }
   catch (e) { console.error('[Individual] rollAttributes failed:', e?.message || e); }
+  // Individual turns skip runReplyScopes (intro/checkpoint ordering), but the per-turn story basics
+  // must still run once per player turn: steers count down, memory recall, random story items,
+  // dictionary timers, and While beats' per-reply actions. (They were silently skipped before.)
+  try {
+    tickSteers();
+    await prepareMemoryRecall(activeCharacter);
+    await rollRandomStoryItems(activeCharacter);
+    reminderEngine.tickTurn();
+    if (!sessionState.introActive && checkpointsEnabledFor(activeCharacter)) await runWhileBeats(activeCharacter, settings, buildTreeIndex(activeCharacter));
+  } catch (e) { console.error('[Individual] turn basics failed:', e?.message || e); }
 
   // Force the member-name generation primer when there's no player text anchoring the turn:
   // EVERY auto reply, and manual (forceReply) replies with a blank input box. With player text
@@ -14214,8 +14417,10 @@ function buildPumpReadyDirective(character, activePersona) {
     const d = pumpDeviceInfo(pumpDeviceKeyFor(b.key));
     if (!d) return '';
     const op = pumpOperatorFor(b.key);
-    const opTxt = op ? ` Operated by ${op === 'self' ? `${b.name} themselves` : op}.` : '';
-    let line = `- ${b.name}: ${d.label}${d.desc && d.desc !== d.label ? ` (${d.desc})` : ''}.${opTxt}`;
+    // Spell out the plumbing: whose body the tube goes INTO vs who merely works it — small models
+    // otherwise move the pump onto whoever is holding it ("the bulb connected to the tube in HER ass").
+    const opTxt = op ? (op === 'self' ? ` ${b.name} works it themselves.` : ` Worked by ${op} — ${op} only holds/operates it; it is NOT connected to ${op}.`) : '';
+    let line = `- ${b.name}'s pump: ${d.label}${d.desc && d.desc !== d.label ? ` (${d.desc})` : ''} — its tube goes into ${b.name}.${opTxt}`;
     if (d.operate) line += `\n    Operate it by: ${d.operate}.`;
     if (d.never) line += ` Never describe it with: ${d.never}.`;
     return line;
@@ -14580,11 +14785,13 @@ async function fireEventBinding(b, character, settings, treeIndex, delivery) {
   if (sessionState.sessionStartActive || sessionState.pendingIntroStart || sessionState.introActive || sessionState.preFillActive) return;
   if (!eventBindingEnabled(b)) return;
   if (!checkpointGroupEnabled('events', null, character)) return; // Events group toggled off (card default or Checkpoint Control) — single choke point for push/idle/every-reply/random dispatch
+  // Reaction → story Event (Beats & Events) and/or its own script.
   const tree = resolveRefTree(b.ref, treeIndex);
-  if (!tree) return;
+  if (!tree && !b.eventId) return;
   sessionState.eventCooldown[b.id] = eventEngine.messageCount || 0;
-  tlRecord('event', { event: b.event, tree: tree.name || b.ref?.treeId || 'inline' });
-  await runTreeScope(tree, `event:${b.id}`, character, settings, { delivery: delivery || 'standalone', treeIndex });
+  tlRecord('event', { event: b.event, tree: tree?.name || b.ref?.treeId || (b.eventId ? `event:${b.eventId}` : 'inline') });
+  if (b.eventId) await fireEvent(b.eventId, character, settings, `reaction:${b.event}`);
+  if (tree) await runTreeScope(tree, `event:${b.id}`, character, settings, { delivery: delivery || 'standalone', treeIndex });
 }
 
 // Push-style dispatch for discrete events (device_on/off, player/char_state_change). Resolves the
@@ -14660,7 +14867,7 @@ function hasEligibleEveryReplyEvent(character) {
   const bindings = (resolveScopeRefs(character).events || []).filter(b => b && b.event === 'every_reply');
   if (!bindings.length) return false;
   const treeIndex = buildTreeIndex(character);
-  return bindings.some(b => eventBindingEnabled(b) && eventBindingCooldownOk(b) && resolveRefTree(b.ref, treeIndex));
+  return bindings.some(b => eventBindingEnabled(b) && eventBindingCooldownOk(b) && (resolveRefTree(b.ref, treeIndex) || b.eventId));
 }
 
 // every_reply event bindings — the Always-On replacement. Fire each one's tree IN-REPLY every
@@ -14747,6 +14954,49 @@ async function runActiveRangeTrees(character, settings, treeIndex, opts = {}) {
 // reset, then runs each producer in order so they COMPOSE into the same array: legacy random
 // blocks, then the Capacity-Range tree scope, then the Always-On tree scope. The 5 gen-loop
 // call sites await this, then flush any verbatim via deliverPendingVerbatimReply.
+// Random story items: an Event whose Story item has "Random" ticked rolls each reply (20%) and, on a
+// hit, checks the latest messages for an item that would come up naturally ("nothing fits" skips the
+// roll). Not "Recurring" = at most once per session; recurring = again later, never while that person
+// already has an item on, with a few replies between tries.
+const RANDOM_ITEM_CHANCE = 20;
+const RANDOM_ITEM_GAP = 4;
+async function rollRandomStoryItems(character) {
+  try {
+    if (sessionState.introActive || sessionState.preFillActive || sessionState.sessionStartActive) return;
+    const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
+    const evs = (story?.events || []).filter(e => e?.devicePick?.random && e.devicePick.pick && e.devicePick.pick !== 'off');
+    if (!evs.length) return;
+    const hist = sessionState.chatHistory || [];
+    const replyNo = hist.filter(m => m && m.sender === 'character').length;
+    const memo = sessionState.randomItems || (sessionState.randomItems = {});
+    for (const ev of evs) {
+      const dp = ev.devicePick;
+      const st = memo[ev.id] || {};
+      if (st.fired && !dp.recurring) continue;
+      if (st.lastAt != null && replyNo - st.lastAt < RANDOM_ITEM_GAP) continue;
+      const on = dp.on || 'player';
+      if ((sessionState.activeDevices || []).some(d => d.on === on)) continue;
+      if (Math.random() * 100 >= RANDOM_ITEM_CHANCE) continue;
+      let pool = storyDevicesFor(story);
+      if (Array.isArray(dp.deviceIds) && dp.deviceIds.length) pool = pool.filter(d => dp.deviceIds.includes(d.id));
+      if (!pool.length) continue;
+      memo[ev.id] = { ...st, lastAt: replyNo };
+      const last = [...hist].reverse().find(m => m && m.content && m.sender !== 'system');
+      const opts = [...pool.map(d => ({ short: d.name, text: `${d.description || ''}${d.usage ? ` (used: ${d.usage})` : ''}` })),
+        { short: 'Nothing fits', text: 'none of these would come up naturally right now' }];
+      const by = dp.by ? String(substituteAllVariables(String(dp.by), { isPromptText: true }) || dp.by) : '';
+      const idx = dp.pick === 'player' ? null
+        : (await pickByChar(by || character?.name, opts, 1, last ? `${last.characterName || last.sender}: ${String(last.content).slice(-600)}` : ''))[0];
+      if (dp.pick === 'player') { await fireEvent(ev, character, null, 'random-item'); memo[ev.id] = { fired: true, lastAt: replyNo }; break; }
+      if (idx == null || idx >= pool.length) { console.log(`[StoryItems] random '${ev.name}': nothing fits right now`); continue; }
+      useStoryDevice(pool[idx], on, by, dp.replies ?? 3, `random:${ev.id}`, dp.endText || '', dp.roundNotes || '', { soft: true });
+      if (ev.steer?.text) addSteer(substituteAllVariables(ev.steer.text, { isPromptText: true }), ev.steer.replies || 2, `event:${ev.id}:steer`);
+      memo[ev.id] = { fired: true, lastAt: replyNo };
+      console.log(`[StoryItems] random '${ev.name}': ${pool[idx].name} offered (fits the moment)`);
+      break; // at most one new item per reply
+    }
+  } catch (e) { console.warn('[StoryItems] random roll failed:', e?.message || e); }
+}
 async function runReplyScopes(character) {
   sessionState.activeCheckpointInjections = [];
   sessionState.pendingReplyWraps = null; // stale in-reply wraps must never frame a later reply
@@ -14758,6 +15008,7 @@ async function runReplyScopes(character) {
   await reassertLatchedPump(); // keep a latched pump ON every reply until [pump off]
   tickSteers(); // story-direction steers: expire used-up ones, count this reply
   await prepareMemoryRecall(character); // long-term memory: chapters + recalled moments for this reply
+  await rollRandomStoryItems(character); // events with a Random story item: maybe offer one that fits
   reminderEngine.tickTurn(); // dictionary/library timed effects (sticky / cooldown / delay) count replies
   const treeIndex = buildTreeIndex(character); // one library read per turn; threaded into every scope/fire_tree hop
   // Gated intro (Part 4): while active it OWNS the turn — run only the intro tree and block every
@@ -15950,6 +16201,15 @@ function getInstructorActiveProfile(character) {
 // profile, falling back to the card default. electric => auto/E-STOP, bulb/bike => manual/PUMP.
 function applyActivePumpType(character) {
   let pumpType = character?.defaultPumpType || 'electric';
+  if (!isInstructor(character)) {
+    // The player's pump comes from the pump ledger (Scene & pump setup / story / actions). An old
+    // card's Default Pump Type bulb/bike seeds it once if the ledger doesn't say otherwise.
+    ensureSceneState();
+    const cur = sessionState.sceneState.player?.pumpDevice;
+    if (!cur && (pumpType === 'bulb' || pumpType === 'bike')) sessionState.sceneState.player = { ...(sessionState.sceneState.player || {}), pumpDevice: pumpType };
+    const dev = sessionState.sceneState.player?.pumpDevice;
+    pumpType = dev === 'bulb' || dev === 'bike' ? dev : 'electric';
+  }
   if (isInstructor(character)) {
     const activeStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
     const profiles = Array.isArray(activeStory?.checkpointProfiles) ? activeStory.checkpointProfiles : [];
@@ -15958,9 +16218,10 @@ function applyActivePumpType(character) {
     if (prof?.pumpType) pumpType = prof.pumpType;
   }
   if (!['electric', 'bulb', 'bike'].includes(pumpType)) pumpType = 'electric';
+  const changed = sessionState.pumpType !== pumpType;
   sessionState.pumpType = pumpType;
   sessionState.pumpInit = pumpType === 'electric' ? 'auto' : 'manual';
-  broadcast('pump_mode_update', { pumpType: sessionState.pumpType, pumpInit: sessionState.pumpInit });
+  if (changed || !sessionState._pumpModeSent) { sessionState._pumpModeSent = true; broadcast('pump_mode_update', { pumpType: sessionState.pumpType, pumpInit: sessionState.pumpInit }); }
 }
 
 // A manual pump press (bulb/bike): bump the count, add the per-pump capacity %, and record
@@ -15969,6 +16230,20 @@ async function handleManualPump() {
   if (sessionState.introActive || sessionState.preFillActive || sessionState.awaitingGoRelease) { console.log('[ManualPump] Blocked — gated intro / awaiting GO! (no pumping)'); return; }
   const type = sessionState.pumpType;
   if (type !== 'bulb' && type !== 'bike') return;
+  // Non-instructor cards: one press = one squeeze / stroke through the cc math (real pump, timed).
+  {
+    const { card } = loadActiveCardAndStory();
+    if (card && !isInstructor(card)) {
+      if (type === 'bulb') sessionState.bulbCurrent = (sessionState.bulbCurrent || 0) + 1; else sessionState.bikeCurrent = (sessionState.bikeCurrent || 0) + 1;
+      await executeTrigger({ type: 'manual_pump', who: 'player', device: type, count: 1 }, 'pump-button', card, loadData(DATA_FILES.settings) || {});
+      const lm = sessionState.lastManualPump || {};
+      sessionState.repliesSinceManualPump = 0;
+      sessionState.pendingPumpContext = sessionState.pendingPumpContext || [];
+      sessionState.pendingPumpContext.push(`Player worked the ${type === 'bike' ? 'bike pump' : 'hand bulb'} once (${lm.cc || ''}cc).`);
+      broadcast('pump_vars_update', { bulbCurrent: sessionState.bulbCurrent, bikeCurrent: sessionState.bikeCurrent });
+      return;
+    }
+  }
   const sv = (loadData(DATA_FILES.settings) || {}).systemVariables || {};
   const max = type === 'bulb' ? Number(sv.BulbMax) : Number(sv.BikeMax);
   const perPump = max > 0 ? 100 / max : 0;
@@ -21544,7 +21819,8 @@ app.get('/api/memory', (req, res) => {
   const d = memoryStore.load(k.a, k.b);
   const st = loadData(DATA_FILES.settings) || {};
   res.json({ scope: k.campaign ? { type: 'campaign', name: k.campaign.name } : { type: 'character' }, sessions: d.sessions || 0, currentSession: sessionState.memorySession || null,
-    chapters: d.chapters, entryCount: d.entries.length, embedded: d.entries.filter(e => e.vec).length, embedUrl: st.memory?.embedUrl || '', embedModel: st.memory?.embedModel || '' });
+    chapters: d.chapters, entryCount: d.entries.length, embedded: d.entries.filter(e => e.vec).length, embedUrl: st.memory?.embedUrl || '', embedModel: st.memory?.embedModel || '',
+    enabled: (() => { try { return memoryEnabledFor(loadActiveCardAndStory().card); } catch (e) { return true; } })() });
 });
 app.get('/api/memory/search', async (req, res) => {
   const k = memKeyOrFail(res); if (!k) return;

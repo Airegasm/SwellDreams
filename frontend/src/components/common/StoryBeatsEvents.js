@@ -231,7 +231,7 @@ function StoryBeatsEvents({ story, updateStory, bodies, cardName = 'card', rowPr
                   <div className="sbe-inline" style={{ flexWrap: 'wrap' }}>
                     <select value={dp.pick || 'off'} onChange={(e) => setDp({ pick: e.target.value })}>
                       <option value="off">Off</option>
-                      <option value="random">🎲 Random</option>
+                      <option value="random">🎲 Any item</option>
                       <option value="char">🧠 The character decides</option>
                       <option value="player">👆 The player decides</option>
                     </select>
@@ -239,11 +239,25 @@ function StoryBeatsEvents({ story, updateStory, bodies, cardName = 'card', rowPr
                       on <select value={dp.on || 'player'} onChange={(e) => setDp({ on: e.target.value })}>
                         {bodies.map(b => <option key={b.key} value={b.key}>{b.name}</option>)}
                       </select>
-                      by <input type="text" value={dp.by || ''} onChange={(e) => setDp({ by: e.target.value })} placeholder="who (name)" style={{ width: 110 }} />
+                      by <select value={dp.by || ''} onChange={(e) => setDp({ by: e.target.value })} title="Who uses it on them — the story shows that person doing it">
+                        <option value="">Story decides</option>
+                        {bodies.map(b => <option key={b.key} value={b.key === 'player' ? '[Player]' : b.name}>{b.name}</option>)}
+                        {dp.by && dp.by !== '[Player]' && !bodies.some(b => b.name === dp.by) && <option value={dp.by}>{dp.by}</option>}
+                      </select>
                       for <input type="number" min="0" max="50" value={dp.replies ?? 3} onChange={(e) => setDp({ replies: Math.max(0, parseInt(e.target.value, 10) || 0) })}
                         title="0 = until removed" /> rounds <span className="section-hint">(0 = until removed)</span>
                     </>)}
                   </div>
+                  {dp.pick && dp.pick !== 'off' && (
+                    <div className="sbe-inline" style={{ flexWrap: 'wrap', gap: 14 }}>
+                      <label className="inline-check" title="Happens on its own now and then — only when one of the items fits what was just said; the story works it in over the next reply or two">
+                        <input type="checkbox" checked={!!dp.random} onChange={(e) => setDp({ random: e.target.checked, ...(e.target.checked ? {} : { recurring: false }) })} /> Random
+                      </label>
+                      <label className="inline-check" style={{ opacity: dp.random ? 1 : 0.45 }} title="Can happen again later in the session (after the item comes off), not just once">
+                        <input type="checkbox" disabled={!dp.random} checked={!!dp.random && !!dp.recurring} onChange={(e) => setDp({ recurring: e.target.checked })} /> Recurring
+                      </label>
+                    </div>
+                  )}
                   {dp.pick && dp.pick !== 'off' && (<>
                     <input type="text" value={dp.endText || ''} onChange={(e) => setDp({ endText: e.target.value })} placeholder="When it comes off… (optional — overrides the device's own)" style={{ marginTop: 4 }} />
                     <textarea rows={2} value={dp.roundNotes || ''} onChange={(e) => setDp({ roundNotes: e.target.value })} placeholder="Round by round (optional — overrides the device's own)" style={{ marginTop: 4 }} />

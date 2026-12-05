@@ -40,7 +40,7 @@ const newBinding = () => ({
   ref: { inline: { id: `tree-${rid()}`, name: 'Event Script', nodes: [] } },
 });
 
-function EventTriggersSection({ events = [], onChange, rowProps = {}, source = 'from card' }) {
+function EventTriggersSection({ events = [], onChange, rowProps = {}, source = 'from card', storyEvents = [] }) {
   const { api } = useApp();
   const [devices, setDevices] = useState([]);
   useEffect(() => { api.getDevices().then(d => setDevices(Array.isArray(d) ? d : [])).catch(() => {}); }, [api]);
@@ -131,17 +131,17 @@ function EventTriggersSection({ events = [], onChange, rowProps = {}, source = '
   return (
     <div className="event-triggers-section">
       {list.length === 0 && (
-        <p className="section-hint">No event triggers. Add one to fire a Trigger Tree when a device toggles, a state crosses a threshold, the session goes idle, or at random each reply.</p>
+        <p className="section-hint">No reactions. Add one to fire a story Event (or run a script) when something happens: the player says a keyword, a device toggles, a state crosses a threshold, the session goes idle, or at random each reply.</p>
       )}
       {list.map(b => (
         <div key={b.id} className="event-trigger-binding" style={{ border: '1px solid var(--border-color, #444)', borderRadius: 6, padding: 8, marginBottom: 10 }}>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
-            <label className="tree-check" title="Enabled — untick to keep this trigger dormant (an Event Trigger Toggle block can flip it in-session by name)">
+            <label className="tree-check" title="Enabled — untick to keep this trigger dormant (a Reaction Toggle block can flip it in-session by name)">
               <input type="checkbox" checked={b.enabled !== false} onChange={(e) => update(b.id, { enabled: e.target.checked })} />
             </label>
             <input type="text" value={b.name || ''} placeholder="name (optional)" style={{ width: 110 }}
               onChange={(e) => update(b.id, { name: e.target.value })}
-              title="Optional name — Event Trigger Toggle blocks target triggers by this name" />
+              title="Optional name — Reaction Toggle blocks target reactions by this name" />
             <select value={b.event} onChange={(e) => update(b.id, { event: e.target.value, filter: {} })} title="Event that fires this tree">
               {EVENT_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
@@ -153,16 +153,25 @@ function EventTriggersSection({ events = [], onChange, rowProps = {}, source = '
                   onChange={(e) => updateFilter(b.id, { cooldown: Number(e.target.value) })} /> msgs
               </label>
             )}
-            <label className="tree-check" title="Priority — when this and other event triggers conflict (match the same turn), this one fires FIRST and suppresses the others. One-shot: after it fires once it steps aside permanently, letting the conflicting trigger(s) take over.">
+            <label className="tree-check" title="Priority — when this and other reactions conflict (match the same turn), this one fires FIRST and suppresses the others. One-shot: after it fires once it steps aside permanently, letting the conflicting trigger(s) take over.">
               <input type="checkbox" checked={!!b.priority} onChange={(e) => update(b.id, { priority: e.target.checked })} /> priority
             </label>
-            <button type="button" className="btn btn-sm btn-danger" style={{ marginLeft: 'auto' }} onClick={() => remove(b.id)} title="Delete this event trigger">🗑️</button>
+            <button type="button" className="btn btn-sm btn-danger" style={{ marginLeft: 'auto' }} onClick={() => remove(b.id)} title="Delete this reaction">🗑️</button>
           </div>
+          {storyEvents.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
+              <span className="section-hint">Fire story event:</span>
+              <select value={b.eventId || ''} onChange={(e) => update(b.id, { eventId: e.target.value })} title="A story Event (Beats & Events tab) fired when this reaction happens — and/or run the script below">
+                <option value="">(none — script only)</option>
+                {storyEvents.map(ev => <option key={ev.id} value={ev.id}>⚡ {ev.name || ev.id}</option>)}
+              </select>
+            </div>
+          )}
           <ScopeTreeSection defaultOnce={b.event === 'every_reply' || b.event === 'random'} label="" hint="" refValue={b.ref} onChange={(r) => update(b.id, { ref: r })}
             defaultName="Event Script" source={source} rowProps={rowProps} />
         </div>
       ))}
-      <button type="button" className="btn btn-sm btn-primary" onClick={add}>+ Add Event Trigger</button>
+      <button type="button" className="btn btn-sm btn-primary" onClick={add}>+ Add Reaction</button>
     </div>
   );
 }

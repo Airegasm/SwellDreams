@@ -39,6 +39,9 @@ function MemoryPanel({ onClose }) {
           <button type="button" className="pump-setup-close" onClick={onClose} aria-label="Close">✕</button>
         </div>
         {mem?.error && <p className="pump-setup-hint">{mem.error}</p>}
+        {mem && !mem.error && mem.enabled === false && (
+          <p className="pump-setup-hint" style={{ color: 'var(--warning-color, #e0a030)' }}>Memory is <strong>off</strong> for this card — nothing new is remembered or recalled. Turn it on in the character editor (Main tab → “Remember past sessions”), or play it inside a Campaign.</p>
+        )}
         {mem && !mem.error && (
           <>
             <p className="pump-setup-hint">Session {mem.currentSession || '—'} · {mem.chapters.length} chapter(s) · {mem.entryCount} remembered moment(s){mem.embedded ? ` · ${mem.embedded} with embeddings` : ''}. The latest chapters ride every reply; a few relevant moments are recalled each turn.</p>

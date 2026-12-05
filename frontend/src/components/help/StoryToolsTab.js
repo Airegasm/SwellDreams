@@ -7,9 +7,10 @@ const SECTIONS = [
     <>
       <p>Each character story has four places to build it, all in the character editor:</p>
       <ul className="help-list">
-        <li><strong>Scene</strong> — how the session opens (Session Start, the gated Intro) and Event Triggers that run regardless of capacity (device on/off, idle, random, every reply).</li>
+        <li><strong>Scene</strong> — how the session opens (Session Start, the gated Intro), the scene rules, and <strong>Reactions</strong>: when something happens (the player says a keyword, a device toggles, a state crosses a line, idle, random, every reply) → fire a story Event and/or run a script.</li>
         <li><strong>Beats &amp; Events</strong> — what happens as bellies fill. Beats say <em>when</em>; Events say <em>what</em>; Story Devices are props used along the way.</li>
-        <li><strong>Session Defaults</strong> (Main tab) — starting capacities, scene state (outfits, restraints, nozzle, pump device &amp; operator), readable gauge, auto-tracking.</li>
+        <li><strong>Session Defaults</strong> (Main tab) — starting capacities, the Starting Scene State (per person: emotion, nozzle, outfit, restraint, pump device, who works it, and optionally a real spare pump), readable gauge, auto-tracking.</li>
+        <li><strong>Directions</strong> — everything that steers how the card writes, in one list: Author's Note (only edited here), scene rules, word swaps, and a summary of the rest.</li>
         <li><strong>Custom Buttons</strong> — steps you can trigger yourself from the chat.</li>
       </ul>
     </>
@@ -32,7 +33,7 @@ const SECTIONS = [
       <ul className="help-list">
         <li><strong>Steer</strong> — a story direction for N replies, with optional round-by-round notes and a “when it ends” line.</li>
         <li><strong>Direction Pick</strong> — a few options; picked at random, by a character (the AI chooses in their voice — can pick several), or by you in the choice bar. Options can have “only if” conditions and fire a follow-up event — e.g. Mia picks, then Jo reacts to what Mia chose.</li>
-        <li><strong>Use a story device</strong> — pick one of the story's devices for N rounds (0 = until removed).</li>
+        <li><strong>Use a story device</strong> — pick one of the story's devices for N rounds (0 = until removed). Tick <strong>Random</strong> to have it happen on its own now and then — only when an item fits what was just said, worked into the next reply or two — and <strong>Recurring</strong> to let it come back later.</li>
         <li><strong>Actions</strong> — any steps. Fire an event from a beat, the “⚡ Fire Event” action, a button or a choice; “⚡ Fire now” tests it live.</li>
       </ul>
     </>
@@ -45,6 +46,28 @@ const SECTIONS = [
       <p>Emotion, outfit (incl. nude), restraint, nozzle, pump device and who operates it — per person, sent to the AI every reply. Set the start in Session Defaults, change it live in chat (⚙ → Scene &amp; pump setup), with the <strong>Set Scene State</strong> action (optionally for N rounds, then it reverts), or let the <strong>auto-tracker</strong> follow the story.</p>
       <p>With no <strong>readable gauge</strong> in the scene, characters never quote a capacity % or volume — only how the belly looks and feels. Turn it on when a dial or marked bag is visible.</p>
     </>
+  ) },
+  { key: 'pumps', title: 'Pumps: who is on what, worked by whom', body: (
+    <>
+      <p>Every person has their own pump in the scene state — the device on them and who works it. Chat → ⚙ → <strong>Scene &amp; pump setup</strong> starts with a 🎈 <strong>Pumps</strong> list. It stays current on its own: a Pump action with a <em>by</em> records the operator, and the story updates it (“she hooks Kendra up to the bike pump”). Your own pump mode follows the pump on you.</p>
+      <ul className="help-list">
+        <li><strong>Electric pumps</strong> — when a character switches one on in the story it keeps running until they switch it off (the capacity / burst ceiling, the Release button and emergency stop still apply).</li>
+        <li><strong>Hand bulb / bike pump</strong> — a squeeze is 50cc, a stroke 200cc. On you, your real pump runs for exactly that share of your volume; on a character, their capacity rises by it. Your PUMP button is one squeeze / stroke.</li>
+        <li><strong>From the story</strong> — when you write that you work a pump, or a character works one in a reply, the squeezes / strokes are counted (or estimated from the pace) and applied. With a manual pump on you the AI writes no pump tags — the counting drives it.</li>
+        <li><strong>Your buttons</strong> — every pump you work gets a button in your action panel automatically (P on mobile).</li>
+        <li><strong>Your volume</strong> — your 100% is one fixed volume (Settings → Global → AI Pump Control, default 8000cc) so cc lines up with your pump calibration; past 100% is over-inflation.</li>
+        <li><strong>Real pump per character</strong> — a spare physical pump can be linked to a character (Scene &amp; pump setup or the Starting Scene State): it switches on and off with their pump and its calibration sets their fill rate.</li>
+      </ul>
+    </>
+  ) },
+  { key: 'creator', title: 'Character Creator', body: (
+    <>
+      <p>Generates a complete card: description, personality, voice line (Hard Instruct), obsession, scenario, welcome(s), example dialogue — and the story itself as <strong>Beats &amp; Events</strong>: stage beats through each capacity band, story items it creates in the library if they're new, choices, interruptions, a twist, member arrivals and the climax pump controls. Group cards get each member's own traits, inflation desires, voice and obsession, plus how every member sees every other member and the player (Interactions).</p>
+      <p>Guidance you type is followed throughout, and names / relationships / genders you give for members are used as given. <strong>Ignore Hard Limits (Villain Mode)</strong> writes without your persona's Hard Limits and sets the card to ignore them in play.</p>
+    </>
+  ) },
+  { key: 'retired', title: 'Retired', body: (
+    <p>Classic checkpoints (converted to beats automatically; instructor cards keep theirs), Trigger Sets (folded into whatever used them), Pulse pump, Response Generation Context (use Hard Instruct for voice), the Pump Type dropdowns (the pump on you decides) and Flows.</p>
   ) },
   { key: 'macros', title: 'Macros & conditional text', body: (
     <>

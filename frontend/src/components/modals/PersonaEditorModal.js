@@ -539,15 +539,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                   />
                 </div>
 
-                <div className="form-group">
-                  <label>Response Generation Context</label>
-                  <textarea
-                    value={formData.responseContext || ''}
-                    onChange={(e) => setFormData({ ...formData, responseContext: e.target.value })}
-                    placeholder="Steers your guided responses / player-message swipes: treated as if it were the first sentence typed in the chat input. The Set Response Context trigger action can override or clear it mid-session."
-                    rows={2}
-                  />
-                </div>
 
                 <div className="form-group">
                   <label>Knowledge of Inflation</label>
@@ -575,12 +566,7 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                   <div className="form-hint">How fast [Pain] climbs with capacity.</div>
                 </div>
 
-                <div className="form-group">
-                  <label>Volume at 100% (cc)</label>
-                  <input type="number" min="0" step="100" value={formData.volumeAt100 || ''} placeholder="e.g. 8500"
-                    onChange={(e) => setFormData({ ...formData, volumeAt100: Math.max(0, parseInt(e.target.value, 10) || 0) })} />
-                  <div className="form-hint">Mock volume: [Volume] = capacity × this. Only mentioned to the model when a readable gauge is in the scene. Blank = off.</div>
-                </div>
+                <p className="section-hint">The player's volume at 100% is set once for everyone in Settings → Global → AI Pump Control (default 8000cc), so it always matches your pump calibration.</p>
 
                 {(formData.inflationKnowledge || 'unaware') === 'unaware' && (
                   <p className="section-hint">Knowledge is <strong>Unaware</strong>, so inflation desires are hidden — you can't want what you don't know exists.</p>
