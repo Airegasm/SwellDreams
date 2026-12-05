@@ -44,7 +44,7 @@ function ClampedMeta({ text }) {
 }
 
 function CharacterTab() {
-  const { characters, setCharacters, settings, api, startNewSession } = useApp();
+  const { characters, setCharacters, settings, api, startNewSession, personas } = useApp();
   const { showError, showSuccess } = useError();
   const navigate = useNavigate();
   const location = useLocation();
@@ -639,6 +639,32 @@ function CharacterTab() {
                     <span className="default-char-notice">System character — view only. Copy to edit.</span>
                   )}
                 </div>
+                {/* Linked persona: picked with this character; "auto-load" switches to it on select. */}
+                {(() => {
+                  const links = settings?.characterPersonaLinks || {};
+                  const link = links[character.id] || {};
+                  const setLink = (patch) => {
+                    const next = { ...link, ...patch };
+                    const all = { ...links };
+                    if (!next.personaId) delete all[character.id]; else all[character.id] = { personaId: next.personaId, auto: next.auto !== false };
+                    api.updateSettings({ characterPersonaLinks: all }).catch(() => {});
+                  };
+                  return (
+                    <div className="flow-line char-persona-link" onClick={(e) => e.stopPropagation()}>
+                      <span className="flow-line-label">Persona:</span>
+                      <select value={link.personaId || ''} onChange={(e) => setLink({ personaId: e.target.value, auto: link.personaId ? link.auto : true })}
+                        title="A persona that goes with this character">
+                        <option value="">— whoever is selected —</option>
+                        {(personas || []).map(p => <option key={p.id} value={p.id}>{p.displayName || p.name || p.id}</option>)}
+                      </select>
+                      {link.personaId && (
+                        <label className="inline-check" title="Selecting this character also switches to this persona">
+                          <input type="checkbox" checked={link.auto !== false} onChange={(e) => setLink({ auto: e.target.checked })} /> auto-load
+                        </label>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           ))

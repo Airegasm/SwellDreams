@@ -90,7 +90,8 @@ const LAST_NAMES = ['Voss', 'Hale', 'Marlow', 'Draven', 'Okafor', 'Lindqvist', '
 const STORY_FEATURES = [
   { key: 'choiceBranch', label: 'Branching Choice', hint: 'A Player Choice at 51–60% — the pick changes how the climax plays out.' },
   { key: 'extraChoices', label: 'Extra Player Choices', hint: 'Two smaller choices (21–30%, 71–80%) the scene reacts to.' },
-  { key: 'randomEvents', label: 'Random Events', hint: 'Chance-based interruptions in four bands (knock at the door, a call, someone walks in…).' },
+  { key: 'randomEvents', label: 'Random Interruptions', hint: 'A Reaction that may interrupt any reply (knock at the door, a call, someone walks in…) — the chance per reply is the Random Event Chance.' },
+  { key: 'keywordReactions', label: 'Keyword Reactions', hint: "Reactions to what [Player] says — 2-3 word sets that fit the story (begging, defiance…) get an in-character response." },
   { key: 'plotTwist', label: 'Plot Twist', hint: 'A mid-story reveal around 65%.' },
   { key: 'stakes', label: 'Stakes & Endings', hint: 'Something is at stake, and (without Enforce Bursting) a random ending type.' },
   { key: 'minigame', label: 'Minigame Beat', hint: 'A game at 31–40% (dice, coin, rock-paper-scissors or wheel) — losing has consequences.' },
@@ -835,7 +836,8 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
     const featureSteps = (tag) => [
       ...(F('choiceBranch') ? [`${tag}Branching choice`] : []),
       ...(F('extraChoices') ? [`${tag}Extra choice 1`, `${tag}Extra choice 2`] : []),
-      ...(F('randomEvents') ? [`${tag}Random events`] : []),
+      ...(F('randomEvents') ? [`${tag}Random interruptions`] : []),
+      ...(F('keywordReactions') ? [`${tag}Keyword reactions`] : []),
       ...(F('plotTwist') ? [`${tag}Plot twist`] : []),
       ...(F('keywordGate') ? [`${tag}Keyword gate`] : []),
       ...(plan ? [`${tag}Story items`] : []),
@@ -1059,6 +1061,7 @@ BEAT: <one short sentence: the moment it surfaces in the scene — no dialogue>`
         const tag = sp.tag || '';
         const beats = [];
         const events = [];
+        const reactions = []; // Scene-tab Reactions (profile.treeRefs.events) → fire the Events above
         const charVars = [];
         const theme = (rk) => preset?.ranges?.[rk]?.mainTheme || FALLBACK_THEMES[rk];
         const atBeat = (at, label, extra) => beats.push({ id: uid('bt'), label, body, mode: 'at', at, chance: 100, repeat: false, steer: '', steerReplies: 2, eventId: '', when: '', ...extra });
@@ -1222,9 +1225,35 @@ EVENT 4: <one short sentence>
 No dialogue. Nobody touches or adjusts the pump.`, 240, { fmt: true }));
           const evs = [...String(raw).matchAll(/EVENT\s*\d+\s*:\s*([^\n]+)/gi)].map(m => sanitizeBeat(clean(m[1]))).filter(Boolean).slice(0, 4);
           if (evs.length) {
-            // ONE Event that picks a random interruption each time; beats roll for it along the way.
+            // ONE Event that picks a random interruption; a "random each reply" Reaction fires it.
             const ev = addEvent('Interruption', { direction: { pick: 'random', count: 1, replies: 1, options: evs.map(e => ({ id: uid('opt'), short: e.split(/\s+/).slice(0, 4).join(' '), text: `An interruption happens: ${e} Everyone reacts, then the scene carries on.` })) } });
-            [25, 45, 65, 85].forEach(at => atBeat(at, 'Maybe an interruption', { eventId: ev.id, chance: Number(eventChance) || 25 }));
+            reactions.push({ id: uid('rx'), name: `${tag}Interruptions`, event: 'random', enabled: true, filter: { probability: Math.max(1, Math.min(50, Math.round((Number(eventChance) || 25) / 3))) }, eventId: ev.id });
+          }
+        }
+
+        if (F('keywordReactions')) {
+          const raw = await run(async () => llm(`You are adding reactions to what the player says in an inflation roleplay.
+${brief}
+
+Scenario: ${scenario}
+
+Invent 3 kinds of thing [Player] might say during this scene (for example begging, defiance, asking for more) and how ${charName} responds in character. Use EXACTLY one line each:
+REACT: <3-6 single lowercase trigger words [Player] might use, comma-separated> | <one sentence: how ${charName} responds — no dialogue, no quotation marks>`, 300, { fmt: true }));
+          // REACT: words | response — or, when the model ignores the format, a comma-separated word
+          // list line followed by the response line.
+          let pairs = [...String(raw).matchAll(/REACT\s*:\s*([^\n]+)/gi)].map(m => m[1].split('|').map(x => clean(x || '').trim()));
+          if (!pairs.filter(p => p[1]).length) {
+            const lines = String(raw).split('\n').map(l => l.replace(/^[\s#>*_-]+|[*_]+$/g, '').trim()).filter(Boolean);
+            const isList = (l) => { const it = l.split(',').map(x => x.trim()).filter(Boolean); return it.length >= 3 && it.every(x => x.split(/\s+/).length <= 3 && !/[.!?]$/.test(x)); };
+            pairs = [];
+            lines.forEach((l, i) => { if (isList(l) && lines[i + 1] && !isList(lines[i + 1])) pairs.push([l, lines[i + 1].replace(/\*/g, '')]); });
+          }
+          for (const [kw, resp] of pairs) {
+            const words = String(kw || '').toLowerCase().split(/[,;/]+/).map(w => w.replace(/[^a-z' -]/g, '').trim()).filter(w => w && w.length < 20).slice(0, 6);
+            const beat = sanitizeBeat(resp);
+            if (!words.length || !beat) continue;
+            const ev = addEvent(`When [Player] says “${words[0]}”`, { steer: { text: `[Player] just said something like "${words[0]}" — ${beat}`, replies: 1 } });
+            reactions.push({ id: uid('rx'), name: `${tag}Says ${words[0]}`, event: 'player_speaks', enabled: true, filter: { keywords: words.join(', '), matchWholeWords: true, cooldown: 4 }, eventId: ev.id });
           }
         }
 
@@ -1324,6 +1353,7 @@ ITEM: <name, 1-3 words> | <what it looks like, under 15 words> | <how it is used
           treeRefs: {
             introEnabled: false,
             ...(ssNodes.length ? { sessionStart: { inline: { id: uid('tree'), name: 'Session Start', nodes: ssNodes } } } : {}),
+            ...(reactions.length ? { events: reactions } : {}),
           },
         };
         return { profile, beatSet, events, items, autoPumpOperator, charVars };
@@ -1729,8 +1759,14 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           const savedPersona = updating && lastRun.personaId
             ? { ...(await api.updatePersona(lastRun.personaId, personaDraft) || {}), id: lastRun.personaId }
             : await api.createPersona(personaDraft);
-          if (savedPersona?.id) { lastRun.personaId = savedPersona.id; await api.updateSettings({ activePersonaId: savedPersona.id }); }
-          personaMsg = ` + persona "${personaDraft.displayName}" (now active)`;
+          if (savedPersona?.id) {
+            lastRun.personaId = savedPersona.id;
+            // Link the new persona to the new card (auto-loads whenever the card is selected).
+            const links = { ...(settings?.characterPersonaLinks || {}) };
+            if (lastRun.savedId) links[lastRun.savedId] = { personaId: savedPersona.id, auto: true };
+            await api.updateSettings({ activePersonaId: savedPersona.id, characterPersonaLinks: links });
+          }
+          personaMsg = ` + persona "${personaDraft.displayName}" (now active, linked to the card)`;
         } catch (e) {
           console.warn('[CharacterCreator] persona creation failed:', e);
           personaMsg = ' (persona could not be created)';

@@ -12357,7 +12357,11 @@ async function handleIndividualResponses(data, activeCharacter, settings, active
     await prepareMemoryRecall(activeCharacter);
     await rollRandomStoryItems(activeCharacter);
     reminderEngine.tickTurn();
-    if (!sessionState.introActive && checkpointsEnabledFor(activeCharacter)) await runWhileBeats(activeCharacter, settings, buildTreeIndex(activeCharacter));
+    if (!sessionState.introActive && checkpointsEnabledFor(activeCharacter)) {
+      const ti = buildTreeIndex(activeCharacter);
+      await runWhileBeats(activeCharacter, settings, ti);
+      await runRandomEventTrees(activeCharacter, settings, ti); // "random each reply" Reactions
+    }
   } catch (e) { console.error('[Individual] turn basics failed:', e?.message || e); }
 
   // Force the member-name generation primer when there's no player text anchoring the turn:
@@ -18349,6 +18353,18 @@ app.post('/api/settings', async (req, res) => {
     settings.haToken = encrypt(req.body.haToken);
   } else if (!req.body.haToken) {
     settings.haToken = oldSettings.haToken;
+  }
+
+  // Linked persona: switching to a character whose persona link has "auto-load" on also switches
+  // the persona (unless this same request picks one explicitly). Links live in settings so they
+  // also work for built-in cards.
+  if (req.body.activeCharacterId !== undefined && req.body.activeCharacterId !== oldSettings.activeCharacterId && req.body.activePersonaId === undefined) {
+    const link = (settings.characterPersonaLinks || {})[req.body.activeCharacterId];
+    if (link?.auto && link.personaId && link.personaId !== settings.activePersonaId && loadPersona(link.personaId)) {
+      settings.activePersonaId = link.personaId;
+      req.body.activePersonaId = link.personaId; // downstream persona-change handling sees it
+      console.log(`[Settings] Linked persona auto-loaded for ${req.body.activeCharacterId}: ${link.personaId}`);
+    }
   }
 
   saveData(DATA_FILES.settings, settings);
