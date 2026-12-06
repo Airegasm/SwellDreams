@@ -1,40 +1,37 @@
 import React, { useState } from 'react';
 import './HelpTabs.css';
 
-// Help → Story Tools: the scene/story systems that replaced Flows and classic checkpoints.
+// Help → Story Tools: Story Rules (the one automation system) and the scene/story tools around it.
 const SECTIONS = [
   { key: 'overview', title: 'How a story is put together', body: (
     <>
-      <p>Each character story has four places to build it, all in the character editor:</p>
+      <p>All in the character editor:</p>
       <ul className="help-list">
-        <li><strong>Scene</strong> — how the session opens (Session Start, the gated Intro), the scene rules, and <strong>Reactions</strong>: when something happens (the player says a keyword, a device toggles, a state crosses a line, idle, random, every reply) → fire a story Event and/or run a script.</li>
-        <li><strong>Beats &amp; Events</strong> — what happens as bellies fill. Beats say <em>when</em>; Events say <em>what</em>; Story Devices are props used along the way.</li>
-        <li><strong>Session Defaults</strong> (Main tab) — starting capacities, the Starting Scene State (per person: emotion, nozzle, outfit, restraint, pump device, who works it, and optionally a real spare pump), readable gauge, auto-tracking.</li>
-        <li><strong>Directions</strong> — everything that steers how the card writes, in one list: Author's Note (only edited here), scene rules, word swaps, and a summary of the rest.</li>
-        <li><strong>Custom Buttons</strong> — steps you can trigger yourself from the chat.</li>
+        <li><strong>Story Rules</strong> — everything that <em>happens</em>: capacity points and ranges, what's said, random moments, buttons you press, the session start. One system for all of it.</li>
+        <li><strong>Scene</strong> — how each session starts: per person their starting capacity, emotion, outfit, restraint, nozzle, pump, fluid, who works it and an optional real spare pump; plus the readable gauge, auto-tracking and memory.</li>
+        <li><strong>Directions</strong> — everything that steers how the card writes: Author's Note, scene rules (always on), word swaps and a summary of the rest.</li>
+        <li><strong>Rule Library</strong> (main menu) — shared rules any card can use.</li>
       </ul>
     </>
   ) },
-  { key: 'beats', title: 'Beats — the capacity timeline', body: (
+  { key: 'rules', title: 'Story Rules — When, Only if, Do', body: (
     <>
-      <p>One lane per person (player, character, each group member). Click a lane to add a beat at that %.</p>
+      <p>A rule is: <strong>When</strong> something happens → <strong>Only if</strong> something holds → <strong>Do</strong> these steps.</p>
       <ul className="help-list">
-        <li><strong>◆ At</strong> — fires once when that person's capacity reaches the point: a steer for a few replies, actions, and/or an Event. Optional chance, an “only if” condition, and re-arming.</li>
-        <li><strong>▬ While</strong> — steers the story the whole time capacity is inside the range, and can run actions every reply.</li>
-        <li><strong>Beat Sets</strong> — alternate timelines; a welcome version or the “Set Beat Set” action switches them.</li>
-        <li><strong>Preview</strong> — drag to a % to see what's steering and what would have fired.</li>
-        <li><strong>Old checkpoints</strong> — converted to beats automatically (on startup and whenever a card is saved or imported); the original card is backed up in <code>data/backup/pre-beats/</code>.</li>
-        <li><strong>Who / By</strong> — every action that touches a person (Pump, Capacity, Burst limit, Desire, Attribute, Pump connected, Story Item, Scene State) uses the same two dropdowns: <em>who</em> it happens to (Player, any character, Everyone, All characters, Random person, Selected member, or a CharVar) and, where it makes sense, <em>by</em> whom — the next reply then shows that person doing it (“Kendra switches Chelsea's pump on”).</li>
+        <li><strong>When</strong> — someone's capacity reaches a point (filling or emptying) · capacity is within a range · the session starts · the player says a keyword · a character says one · random, each reply · every few replies · a button is pressed (it shows in your action menu) · run by another rule · a condition becomes true · a story item is put on or taken off. Capacity rules show on the timeline above the list — drag them to move them.</li>
+        <li><strong>Only if</strong> — once per session, a few times, or every time · a chance % · a cooldown in replies · a condition (<code>Capacity &gt;= 50</code>, <code>CharVar:defiance &gt; 2</code>, <code>CharEmotion:Mia = "scared"</code>) · only for certain greetings.</li>
+        <li><strong>Do</strong> — steps, in order. <em>Direct the story</em> (a direction for N replies), <em>Message</em> (a character, a group member, the player, the narrator or a toast — written by the AI or exactly as typed), <em>Ask the player</em>, <em>Wait</em>, <em>Run a rule</em>, <em>Pump</em>, <em>Capacity</em>, <em>Scene</em>, <em>Story item</em>, <em>Traits &amp; desires</em>, <em>Device</em>, <em>Media</em>, <em>Variable</em>, <em>Turn on / off</em>, <em>Card setting</em>.</li>
+        <li><strong>Branching</strong> — <em>If / else</em>, <em>Random</em> (one of several, weighted, or a chance), <em>Repeat</em> (N times or while a condition holds) and <em>Stop</em>. Every option of a question has its own steps; nest as deep as you like, or put shared steps in a rule of their own and <em>Run</em> it.</li>
+        <li><strong>Range rules</strong> — a “capacity is within” rule's <em>Direct the story</em> steps steer every reply while capacity is in range; its other steps run once each time the range is entered.</li>
+        <li><strong>Several at once</strong> — any number of rules can be waiting at the same time (for capacity, replies, seconds, », words). Questions to you queue and appear one at a time.</li>
       </ul>
     </>
   ) },
-  { key: 'events', title: 'Events — reusable “what happens”', body: (
+  { key: 'ask', title: 'Ask the player & Wait', body: (
     <>
       <ul className="help-list">
-        <li><strong>Steer</strong> — a story direction for N replies, with optional round-by-round notes and a “when it ends” line.</li>
-        <li><strong>Direction Pick</strong> — a few options; picked at random, by a character (the AI chooses in their voice — can pick several), or by you in the choice bar. Options can have “only if” conditions and fire a follow-up event — e.g. Mia picks, then Jo reacts to what Mia chose.</li>
-        <li><strong>Use a story device</strong> — pick one of the story's devices for N rounds (0 = until removed). Tick <strong>Random</strong> to have it happen on its own now and then — only when an item fits what was just said, worked into the next reply or two — and <strong>Recurring</strong> to let it come back later.</li>
-        <li><strong>Actions</strong> — any steps. Fire an event from a beat, the “⚡ Fire Event” action, a button or a choice; “⚡ Fire now” tests it live.</li>
+        <li><strong>Ask</strong> — pick an option · pick several · say a word (with buttons that say it for you) · enter values (saved as variables or <code>[PlayerInput:1]</code>) · pick a person (<code>[SelectedChar]</code>) · play a game (won / lost paths) · AI suggests options. Options can be decided by you, by a character's AI in their own voice, or at random. <em>Mandatory</em> removes Dismiss — the story waits; otherwise Dismiss runs the “If dismissed” steps (or ends the rule).</li>
+        <li><strong>Wait</strong> — N replies · N seconds · until someone's capacity reaches a point · until you press » · until you say something · until a condition holds. Only that rule waits — everything else keeps running.</li>
       </ul>
     </>
   ) },
@@ -62,12 +59,12 @@ const SECTIONS = [
   ) },
   { key: 'creator', title: 'Character Creator', body: (
     <>
-      <p>Generates a complete card: description, personality, voice line (Hard Instruct), obsession, scenario, welcome(s), example dialogue — and the story itself as <strong>Beats &amp; Events</strong>: stage beats through each capacity band, story items it creates in the library if they're new, choices, interruptions, a twist, member arrivals and the climax pump controls. Group cards get each member's own traits, inflation desires, voice and obsession, plus how every member sees every other member and the player (Interactions).</p>
-      <p>Guidance you type is followed throughout, and names / relationships / genders you give for members are used as given. <strong>Ignore Hard Limits (Villain Mode)</strong> writes without your persona's Hard Limits and sets the card to ignore them in play.</p>
+      <p>Generates a complete card: description, personality, voice line (Hard Instruct), obsession, scenario, welcome(s), example dialogue — and the story itself as <strong>Story Rules</strong>: stage directions for each capacity range, moments at capacity points, choices, story items, keyword reactions, random interruptions, group members arriving, and the climax pump controls. Pick exactly who gets inflated with <em>Choose who…</em> (any mix of you, the character and members).</p>
+      <p>Guidance you type is followed throughout, and names / relationships / genders you give for members are used as given (relatives share a surname). <strong>Ignore Hard Limits (Villain Mode)</strong> writes without your persona's Hard Limits.</p>
     </>
   ) },
   { key: 'retired', title: 'Retired', body: (
-    <p>Classic checkpoints (converted to beats automatically; instructor cards keep theirs), Trigger Sets (folded into whatever used them), Pulse pump, Response Generation Context (use Hard Instruct for voice), the Pump Type dropdowns (the pump on you decides) and Flows.</p>
+    <p>Beats &amp; Events, Reactions, Session Start / Intro scripts, Custom Buttons (card and persona), Checkpoints, Trigger trees and Common Triggers, Trigger Sets, Flows, the Keyword Gate, Pulse pump and Response Generation Context — all replaced by <strong>Story Rules</strong> and the <strong>Rule Library</strong>.</p>
   ) },
   { key: 'macros', title: 'Macros & conditional text', body: (
     <>
@@ -75,8 +72,8 @@ const SECTIONS = [
       <p>Useful macros: <code>[CharCapacity:Mia]</code>, <code>[CharPain:Mia]</code>, <code>[CharEmotion:Mia]</code>, <code>[Outfit]</code>, <code>[Restraint]</code>, <code>[Nozzle]</code>, <code>[Volume]</code>, <code>[PumpOn]</code>, <code>[GaugeVisible]</code>, <code>[DeviceInUse]</code>, <code>[LastPick]</code>. The full list is under System Variables in the character editor.</p>
     </>
   ) },
-  { key: 'triggers', title: 'Triggers & Common Triggers', body: (
-    <p>Every script uses the same step editor: <strong>+ Step</strong> picks an action from categories; <strong>+ More</strong> adds If/Random/Choice/Loop/Go To/Wait. Each step shows <em>1× once</em> or <em>↻ every time</em>. ⭐ saves a step to <strong>Common Triggers</strong> (Triggers page) so you can insert a copy anywhere via + More.</p>
+  { key: 'library', title: 'Rule Library', body: (
+    <p>Main menu → <strong>Rule Library</strong>: shared rules in the same editor. In a card's Story Rules, <em>From the library</em> lists them — switch one on to use it live (a fix in the library updates every card using it), or <em>Copy</em> it in to change it just for that card. <em>Run a rule</em> steps can run library rules too.</p>
   ) },
   { key: 'memory', title: 'Memory & Campaigns', body: (
     <>

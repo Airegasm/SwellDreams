@@ -1082,6 +1082,7 @@ async function generateStream(options) {
     const baseUrl = getLlamaCppBaseUrl(mergedSettings.llmUrl);
     let requestBody;
     let endpoint;
+    let slotLease = null;
 
     if (useLlamaCppChat(mergedSettings)) {
       // Jinja mode: stream via /v1/chat/completions
@@ -1141,12 +1142,21 @@ async function generateStream(options) {
       requestBody = buildLlamaCppRequest(fullPrompt, { ...mergedSettings, promptTemplate: template, nKeep: nKeepStream });
       requestBody.stream = true;
       endpoint = `${baseUrl}/completion`;
+      slotLease = await acquireLlamaSlot(baseUrl, fullPrompt, mergedSettings);
+      if (slotLease) requestBody.id_slot = slotLease.id;
     }
 
     console.log(`[LLM] Making streaming llama.cpp request to ${endpoint} (template: ${mergedSettings.promptTemplate || 'none'})`);
     console.log(`[LLM] Stop tokens: ${JSON.stringify(requestBody.stop || [])}`);
 
-    let generatedText = await makeStreamingRequest(endpoint, requestBody, emitToken);
+    let generatedText;
+    try {
+      generatedText = await makeStreamingRequest(endpoint, requestBody, emitToken);
+      if (slotLease) slotLease.release(false);
+    } catch (e) {
+      if (slotLease) slotLease.release(true);
+      throw e;
+    }
 
     if (mergedSettings.trimIncompleteSentences && generatedText) {
       generatedText = trimIncompleteSentences(generatedText);
@@ -2196,14 +2206,15 @@ function inferSystemRoleSupport(chatTemplate) {
 /**
  * Fetch llama.cpp server capabilities from /props (cached per base URL)
  */
-async function getLlamaCppCaps(baseUrl) {
-  if (llamaCppCapsCache && llamaCppCapsCacheUrl === baseUrl && (Date.now() - llamaCppCapsCacheTime) < LLAMACPP_CAPS_TTL_MS) {
+async function getLlamaCppCaps(baseUrl, maxAgeMs = LLAMACPP_CAPS_TTL_MS) {
+  if (llamaCppCapsCache && llamaCppCapsCacheUrl === baseUrl && (Date.now() - llamaCppCapsCacheTime) < maxAgeMs) {
     return llamaCppCapsCache;
   }
   try {
     const propsResult = await makeRequest(`${baseUrl}/props`, 'GET');
     if (propsResult) {
       const tmpl = propsResult.chat_template || propsResult.chatTemplate || '';
+      const prevCaps = llamaCppCapsCache;
       llamaCppCapsCache = {
         // Prefer the server-reported cap; fall back to template-family inference
         // (not a blanket false) when chat_template_caps is absent.
@@ -2212,10 +2223,13 @@ async function getLlamaCppCaps(baseUrl) {
         chatTemplate: tmpl,
         modelAlias: propsResult.model_alias || '',
         nCtx: propsResult.default_generation_settings?.n_ctx ?? propsResult.n_ctx ?? 0,
+        totalSlots: Number(propsResult.total_slots) || 0,
       };
+      const capsChanged = !prevCaps || llamaCppCapsCacheUrl !== baseUrl || prevCaps.modelAlias !== llamaCppCapsCache.modelAlias
+        || prevCaps.chatTemplate !== llamaCppCapsCache.chatTemplate || prevCaps.totalSlots !== llamaCppCapsCache.totalSlots;
       llamaCppCapsCacheUrl = baseUrl;
       llamaCppCapsCacheTime = Date.now();
-      console.log(`[LLM] Cached llama.cpp caps: supportsSystemRole=${llamaCppCapsCache.supportsSystemRole}, template=${llamaCppCapsCache.chatTemplate}`);
+      if (capsChanged) console.log(`[LLM] Cached llama.cpp caps: model=${llamaCppCapsCache.modelAlias}, slots=${llamaCppCapsCache.totalSlots}, supportsSystemRole=${llamaCppCapsCache.supportsSystemRole}, template=${llamaCppCapsCache.chatTemplate}`);
       return llamaCppCapsCache;
     }
   } catch (e) {
@@ -2224,6 +2238,84 @@ async function getLlamaCppCaps(baseUrl) {
   // Unknown template — assume system role works (the common case) rather than
   // forcing the system prompt into a user turn for every model.
   return { supportsSystemRole: inferSystemRoleSupport(''), chatTemplate: '', modelAlias: '' };
+}
+
+/**
+ * llama.cpp slot router. Each server slot keeps its own prompt cache, and with no slot preference
+ * the server falls back to LRU — so a 500-token side task lands on the main chat's slot and the
+ * next chat turn re-reads its whole ~4k prompt. We pin instead ("id_slot"): a request goes back to
+ * the idle slot whose last prompt shares the longest prefix with it; a prompt with no family yet
+ * takes an empty/stale slot, else the least-recently-used one — never the slot holding the longest
+ * live prompt (the main chat). Returns null (server decides) when the server has <2 slots, every
+ * slot is busy, /props is unreachable, or settings.slotPinning === false.
+ */
+const llamaSlotTables = new Map(); // baseUrl -> { model, slots: [{ prompt, lastUsed, busy }] }
+const LLAMA_SLOT_STALE_MS = 15 * 60 * 1000;
+const LLAMA_SLOT_MIN_SHARED_CHARS = 400;
+const LLAMA_SLOT_CAPS_MAX_AGE_MS = 5000; // short: a pinned id on a reloaded server with fewer slots would wait forever
+
+function commonPrefixLength(a, b) {
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return i;
+}
+
+async function acquireLlamaSlot(baseUrl, fullPrompt, settings) {
+  try {
+    if (settings && settings.slotPinning === false) return null;
+    const caps = await getLlamaCppCaps(baseUrl, LLAMA_SLOT_CAPS_MAX_AGE_MS);
+    const total = caps.totalSlots || 0;
+    if (total < 2 || !fullPrompt) return null;
+
+    let table = llamaSlotTables.get(baseUrl);
+    if (!table || table.model !== caps.modelAlias || table.slots.length !== total) {
+      // New server / model swap / slot-count change: its caches are gone, so is our picture of them.
+      table = { model: caps.modelAlias, slots: Array.from({ length: total }, () => ({ prompt: '', lastUsed: 0, busy: 0 })) };
+      llamaSlotTables.set(baseUrl, table);
+    }
+    const now = Date.now();
+    const live = (s) => s.prompt && (now - s.lastUsed) < LLAMA_SLOT_STALE_MS;
+    const idle = table.slots.map((s, id) => ({ s, id })).filter(x => x.s.busy === 0);
+    if (!idle.length) return null;
+
+    let pick = null, how = 'family', shared = 0;
+    for (const x of idle) {
+      if (!live(x.s)) continue;
+      const c = commonPrefixLength(x.s.prompt, fullPrompt);
+      if (c >= LLAMA_SLOT_MIN_SHARED_CHARS && c > shared) { shared = c; pick = x; }
+    }
+    if (!pick) {
+      how = 'empty';
+      pick = idle.filter(x => !live(x.s)).sort((a, b) => a.s.lastUsed - b.s.lastUsed)[0] || null;
+    }
+    if (!pick) {
+      how = 'lru';
+      let longest = null;
+      for (const s of table.slots) if (live(s) && (!longest || s.prompt.length > longest.prompt.length)) longest = s;
+      const evictable = idle.filter(x => x.s !== longest);
+      pick = (evictable.length ? evictable : idle).sort((a, b) => a.s.lastUsed - b.s.lastUsed)[0];
+    }
+
+    const slot = pick.s;
+    slot.prompt = fullPrompt;
+    slot.lastUsed = now;
+    slot.busy++;
+    console.log(`[LLM] Slot ${pick.id}/${total} (${how}${how === 'family' ? `, ${shared} of ${fullPrompt.length} chars shared` : ''})`);
+    let released = false;
+    return {
+      id: pick.id,
+      release(failed) {
+        if (released) return;
+        released = true;
+        slot.busy = Math.max(0, slot.busy - 1);
+        // A failed request may mean the server was reloaded under us — re-read /props next time.
+        if (failed) llamaCppCapsCacheTime = 0;
+      },
+    };
+  } catch (e) {
+    return null; // routing is an optimisation; it must never break generation
+  }
 }
 
 /**
@@ -2327,7 +2419,16 @@ async function generateLlamaCpp(options) {
   log.info(`Making llama.cpp text request to ${endpoint} (template: ${template || 'none'})`);
   console.log(`[LLM] Stop tokens: ${JSON.stringify(requestBody.stop || [])}`);
 
-  const response = await makeRequest(endpoint, requestBody);
+  const slotLease = await acquireLlamaSlot(baseUrl, fullPrompt, settings);
+  if (slotLease) requestBody.id_slot = slotLease.id;
+  let response;
+  try {
+    response = await makeRequest(endpoint, requestBody);
+    if (slotLease) slotLease.release(false);
+  } catch (e) {
+    if (slotLease) slotLease.release(true);
+    throw e;
+  }
 
   // llama.cpp returns { content: "generated text", stop: true, ... }
   let text = '';

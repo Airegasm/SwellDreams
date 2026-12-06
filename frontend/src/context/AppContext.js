@@ -139,6 +139,7 @@ export function AppProvider({ children }) {
     ws.current.onopen = () => {
       console.log('[WS] Connected');
       setConnected(true);
+      try { ws.current.send(JSON.stringify({ type: 'rule_buttons_request', data: {} })); } catch (e) { /* not ready */ }
       // Flush any messages buffered while disconnected/reconnecting
       if (outboundQueueRef.current.length > 0) {
         console.log(`[WS] Flushing ${outboundQueueRef.current.length} buffered message(s)`);
@@ -390,6 +391,9 @@ export function AppProvider({ children }) {
 
       case 'context_usage':
         setSessionState(prev => ({ ...prev, contextUsage: data || null }));
+        break;
+      case 'rule_buttons':
+        setSessionState(prev => ({ ...prev, ruleButtons: Array.isArray(data?.buttons) ? data.buttons : [] }));
         break;
       case 'release_button':
         setSessionState(prev => ({ ...prev, releaseButton: data?.button || null, pumpLocked: !!data?.button?.lockPump }));

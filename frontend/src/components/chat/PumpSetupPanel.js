@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { PUMP_DEVICE_OPTIONS, PUMP_FLUID_OPTIONS, FLUID_PUMP_DEVICES, OutfitDatalist } from '../common/TriggerRow';
+import { PUMP_DEVICE_OPTIONS, PUMP_FLUID_OPTIONS, FLUID_PUMP_DEVICES, OutfitDatalist } from '../../utils/pumpOptions';
 
 // Live Pump Setup (⚙ menu): which device is on each body and who operates it — changes apply to
 // the very next reply. The card/story only provides the starting values; this is the real state.
@@ -101,6 +101,13 @@ function PumpSetupPanel({ onClose }) {
                 {people.filter(n => n !== b.name).map(n => <option key={n} value={n}>{n}</option>)}
                 {op && !people.includes(op) && op !== 'self' && op !== 'auto' && <option value="__other__">{op}</option>}
               </select>
+              {bodies.filter(x => x.pumpable).length > 1 && (
+                <button type="button" className={`pump-setup-nozzle ${cur.pumpTogether === 'yes' ? 'in' : ''}`}
+                  onClick={() => setField(b.key, 'pumpTogether', cur.pumpTogether === 'yes' ? '' : 'yes')}
+                  title="Pumps marked this way switch on and off as one: when any of them starts or stops, the rest follow. Needs at least two people marked.">
+                  {cur.pumpTogether === 'yes' ? '● Runs with the others' : '○ Runs on its own'}
+                </button>
+              )}
               {b.key !== 'player' && sparePumps.length > 0 && (
                 <select value={cur.hardwareDeviceId || ''} onChange={(e) => setField(b.key, 'hardwareDeviceId', e.target.value)}
                   title="A real pump that switches on and off with this character's pump (its own calibration sets their fill rate)">

@@ -185,7 +185,7 @@ function HamburgerMenu({ onNewSession, onSaveSession, onLoadSession, onHelpOpen 
           className={({ isActive }) => `hamburger-menu-item ${isActive ? 'active' : ''}`}
           onClick={(e) => handleNavClick(e, '/triggers')}
         >
-          Triggers
+          Rule Library
         </NavLink>
 
         <NavLink

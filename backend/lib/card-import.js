@@ -5,10 +5,11 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { enrichImportedCharacter } = require('./card-enrich');
 
 module.exports = function initCardImport(ctx) {
   const { app, cardUpload, cleanupUpload, characterConverter, saveCharacterAsync, saveData, loadData,
-          DATA_FILES, isPerCharStorageActive, broadcastCharacterDelta, writeCharMediaFile, uuidv4 } = ctx;
+          DATA_FILES, isPerCharStorageActive, broadcastCharacterDelta, writeCharMediaFile, uuidv4, llmService } = ctx;
 
   app.post('/api/import/character-card', cardUpload.single('file'), async (req, res) => {
     try {
@@ -206,6 +207,8 @@ module.exports = function initCardImport(ctx) {
         if (avatarData) {
           convertedCharacter.avatar = avatarData;
         }
+        // Fill the fields a plain card doesn't have (gender, traits, inflation, pain, cc, outfit…) by reading it.
+        await enrichImportedCharacter(convertedCharacter, { llmService, settings: loadData(DATA_FILES.settings) || {} });
       }
 
       // Add timestamps

@@ -463,7 +463,7 @@ function ConversationsTab() {
             <ul className="help-list">
               <li><strong>Basic</strong> - Core character information (name, description, personality, messages)</li>
               <li><strong>Custom Reminders</strong> - Lorebook-style instructions (constant or keyword-triggered)</li>
-              <li><strong>Custom Buttons</strong> - Quick-action buttons for the chat interface</li>
+              <li><strong>Story Rules</strong> - Everything that happens in the story: capacity points, what's said, buttons, the session start</li>
               <li><strong>Session Defaults</strong> - Starting values for capacity, pain, emotion, and auto-capacity speed</li>
             </ul>
 
@@ -931,11 +931,9 @@ function ConversationsTab() {
         {expanded.capacityCheckpoints && (
           <div className="section-content">
             <p>
-              Checkpoints were replaced by <strong>Beats &amp; Events</strong>: a timeline per person where
-              ▬ While beats steer the story inside a capacity range and ◆ At beats fire once at a point (a
-              direction, actions or an Event). Old cards are converted automatically on startup and whenever
-              they're saved or imported — the original is backed up in <code>data/backup/pre-beats/</code>.
-              Instructor cards keep their checkpoints. See <strong>Help → Story Tools</strong>.
+              Checkpoints (and the Beats &amp; Events that followed them) were replaced by <strong>Story Rules</strong>:
+              “capacity reaches” and “capacity is within” rules on a per-person timeline, plus every other kind of
+              trigger in the same editor. See <strong>Help → Story Tools</strong>.
             </p>
           </div>
         )}
@@ -1240,75 +1238,24 @@ function ConversationsTab() {
         )}
       </div>
 
-      {/* Character Buttons */}
+      {/* Buttons */}
       <div className="help-section">
         <h3 className="section-header" onClick={() => toggle('buttons')}>
-          Character Buttons
+          Buttons
           <span className="expand-icon">{expanded.buttons ? '−' : '+'}</span>
         </h3>
         {expanded.buttons && (
           <div className="section-content">
             <p>
-              Character Buttons appear above the chat input and provide quick actions you can
-              trigger during conversations. Each button can execute multiple actions in sequence.
+              Buttons are Story Rules with <strong>When → Button pressed</strong>. They appear in your action
+              menu in the chat, with an optional “show only when” condition, and run the rule's steps — anything a
+              rule can do (ask you, wait, pump, change the scene…). Pumps you work get their own buttons automatically.
+              See <strong>Help → Story Tools</strong>.
             </p>
-
-            <h4 className="subsection-header">Creating Buttons</h4>
-            <ol className="help-list numbered">
-              <li>Open the character editor</li>
-              <li>Go to the <strong>Custom Buttons</strong> tab</li>
-              <li>Click <strong>+ Add Button</strong></li>
-              <li>Give it a name (displayed on the button)</li>
-              <li>Add one or more actions</li>
-              <li>Save the button, then save the character</li>
-            </ol>
-
-            <h4 className="subsection-header">Button Action Types</h4>
-            <table className="help-table">
-              <thead>
-                <tr>
-                  <th>Action Type</th>
-                  <th>What It Does</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>Send Message</strong></td>
-                  <td>Generates an AI message using your instruction text. Use <code>[Player]</code> for persona name.</td>
-                </tr>
-                <tr>
-                  <td><strong>Turn On Device</strong></td>
-                  <td>Turns on a smart device by IP address.</td>
-                </tr>
-                <tr>
-                  <td><strong>Cycle Device</strong></td>
-                  <td>Runs a device cycle (on/off pattern) with duration and interval settings.</td>
-                </tr>
-                <tr>
-                  <td><strong>Link to Flow</strong></td>
-                  <td>Triggers a Button Press FlowAction in a flow. Select the flow and which FlowAction to trigger.</td>
-                </tr>
-              </tbody>
-            </table>
-
-            <h4 className="subsection-header">Button Features</h4>
-            <ul className="help-list">
-              <li><strong>Enable/Disable Toggle</strong> - Disabled buttons are hidden in chat</li>
-              <li><strong>Button ID</strong> - Auto-assigned number, used for flow linking</li>
-              <li><strong>Action Order</strong> - Actions execute top-to-bottom, use arrows to reorder</li>
-              <li><strong>Flow Control</strong> - Toggle Button action in flows can enable/disable buttons dynamically</li>
-            </ul>
-
-            <div className="tip-box">
-              <strong>Pro Tip:</strong> Link buttons to flows for complex multi-step sequences.
-              The button triggers the flow, and the flow can do anything - send messages,
-              control devices, show choices, and more.
-            </div>
           </div>
         )}
       </div>
 
-      {/* Constant Reminders */}
       <div className="help-section">
         <h3 className="section-header" onClick={() => toggle('constantReminders')}>
           Custom Reminders (Lorebook System)

@@ -246,6 +246,10 @@ function Chat() {
 
   const activeCharacter = characters.find(c => c.id === settings?.activeCharacterId);
   const activePersona = personas.find(p => p.id === settings?.activePersonaId);
+  // Button labels come straight from the card (never through the server) — resolve the name macros here.
+  const labelVars = (t) => String(t || '')
+    .replace(/\[Player\]|\{\{user\}\}/gi, activePersona?.displayName || 'Player')
+    .replace(/\[Char\]|\{\{char\}\}/gi, activeCharacter?.name || 'Character');
   // Player cc: a session override (Scene & pump setup / Scene State trigger) wins over the persona's.
   // The player's 100% is one fixed volume (Settings → Global, default 8000cc) so cc matches the pump calibration.
   const playerMaxCc = parseInt(settings?.globalCharacterControls?.playerVolumeAt100, 10) || 8000;
@@ -1203,16 +1207,7 @@ function Chat() {
     sendWsMessage('delete_message', { id: msgId });
   };
 
-  // Constant reminder handlers
-  const handleAddReminder = () => {
-    setEditingReminder(null);
-    setShowReminderModal(true);
-  };
 
-  const handleEditReminder = (reminder) => {
-    setEditingReminder(reminder);
-    setShowReminderModal(true);
-  };
 
   const handleSaveReminder = async (reminderData) => {
     if (!activeCharacter) return;
@@ -1247,78 +1242,8 @@ function Chat() {
     }
   };
 
-  const handleDeleteReminder = async (reminderId) => {
-    if (!activeCharacter) return;
-    if (!window.confirm('Delete this reminder?')) return;
 
-    try {
-      const reminders = activeCharacter.constantReminders || [];
-      const updatedReminders = reminders.filter(r => r.id !== reminderId);
 
-      await api.updateCharacter(activeCharacter.id, {
-        constantReminders: updatedReminders
-      });
-    } catch (error) {
-      console.error('Failed to delete reminder:', error);
-      showError('Failed to delete reminder. Please try again.');
-    }
-  };
-
-  const handleToggleReminder = async (reminderId, enabled) => {
-    if (!activeCharacter) return;
-
-    try {
-      const reminders = activeCharacter.constantReminders || [];
-      const updatedReminders = reminders.map(r =>
-        r.id === reminderId ? { ...r, enabled } : r
-      );
-
-      // Optimistically update local state
-      setCharacters(prev => prev.map(c =>
-        c.id === activeCharacter.id
-          ? { ...c, constantReminders: updatedReminders }
-          : c
-      ));
-
-      await api.updateCharacter(activeCharacter.id, {
-        constantReminders: updatedReminders
-      });
-    } catch (error) {
-      console.error('Failed to toggle reminder:', error);
-      // Revert on error
-      setCharacters(prev => prev.map(c =>
-        c.id === activeCharacter.id
-          ? { ...c, constantReminders: activeCharacter.constantReminders }
-          : c
-      ));
-    }
-  };
-
-  const handleToggleGlobalReminder = async (reminderId, enabled) => {
-    try {
-      const reminders = settings.globalReminders || [];
-      const updatedReminders = reminders.map(r =>
-        r.id === reminderId ? { ...r, enabled } : r
-      );
-
-      // Optimistically update local state
-      setSettings(prev => ({
-        ...prev,
-        globalReminders: updatedReminders
-      }));
-
-      await api.updateSettings({
-        globalReminders: updatedReminders
-      });
-    } catch (error) {
-      console.error('Failed to toggle global reminder:', error);
-      // Revert on error
-      setSettings(prev => ({
-        ...prev,
-        globalReminders: settings.globalReminders
-      }));
-    }
-  };
 
   // Emergency stop handler
   const handleEmergencyStop = async () => {
@@ -1330,26 +1255,6 @@ function Chat() {
       console.warn('HTTP E-STOP fallback failed:', error.message);
     }
     setTimeout(() => setStopping(false), 1000);
-  };
-
-  // Event execution handler
-  const handleExecuteButton = (button) => {
-    if (!button || !button.actions) return;
-    sendWsMessage('execute_button', {
-      buttonId: button.buttonId || button.id,
-      characterId: activeCharacter.id,
-      actions: button.actions
-    });
-  };
-
-  // Persona button execution handler
-  const handleExecutePersonaButton = (button) => {
-    if (!button || !button.actions) return;
-    sendWsMessage('execute_button', {
-      buttonId: button.buttonId || button.id,
-      personaId: activePersona?.id,
-      actions: button.actions
-    });
   };
 
   // Quick text handlers
@@ -1364,10 +1269,6 @@ function Chat() {
     setShowQuickAddModal(false);
   };
 
-  const handleQuickTextClick = (text) => {
-    setInputValue(prev => prev + text);
-    setShowQuickMenu(false);
-  };
 
   const handleDeleteQuickText = (id) => {
     setQuickTexts(prev => prev.filter(qt => qt.id !== id));
@@ -1463,11 +1364,6 @@ function Chat() {
     }
   };
 
-  // Cycle device (turn on, wait 5s, turn off)
-  const handleCycleDevice = async (device) => {
-    await handleManualDeviceOn(device);
-    setTimeout(() => handleManualDeviceOff(device), 5000);
-  };
 
   return (
     <div className="chat-page">
@@ -1657,23 +1553,26 @@ function Chat() {
                 ? mmL.map((m, i) => ({ key: i === 0 ? 'base' : m.id, name: i === 0 ? (activeCharacter.name || m.name) : m.name, pumpable: i === 0 ? !!(activeCharacter.isPumpable || m.isPumpable) : !!m.isPumpable }))
                 : (activeCharacter?.name ? [{ key: 'base', name: activeCharacter.name, pumpable: !!activeCharacter.isPumpable }] : []);
               const nid = (x) => `auto-${x}-${Math.random().toString(36).slice(2, 7)}`;
+              // Buttons carry Story Rules steps (run by the rules engine via 'run_steps').
               const manualBtn = (who, device, label) => {
                 const bike = device === 'bike';
                 const into = who === 'player' ? '[Gender] own belly' : `${label}'s belly`;
-                return { id: `ledger-${who}-${device}`, name: `${bike ? '🚲 Bike' : '🫧 Bulb'} → ${who === 'player' ? 'me' : label}`, actions: [{ type: 'run_tree', config: { treeRef: { inline: { id: nid('tree'), name: 'Manual pump', nodes: [{
-                  id: nid('in'), kind: 'container', type: 'player_input', params: { rows: [{ id: nid('r'), label: bike ? 'Strokes (200cc each)' : 'Squeezes (50cc each)', type: 'num', min: 1, max: bike ? 40 : 160, def: bike ? 3 : 10 }] },
-                  children: [
-                    { id: nid('mp'), kind: 'action', type: 'manual_pump', params: { who, device, count: '[PlayerInput:1]', awaitCompletion: who === 'player' } },
-                    { id: nid('msg'), kind: 'action', type: 'impersonate', params: { prependVerbatim: true,
-                      prependText: bike ? `*[Player] drives the bike pump's handle down [PlayerInput:1] time(s), forcing air into ${into}.*` : `*[Player] squeezes the bulb [PlayerInput:1] time(s), pushing air into ${into}.*`,
-                      context: `React to what you just did — the effect of those [PlayerInput:1] ${bike ? 'strokes' : 'squeezes'} on ${who === 'player' ? 'your own belly' : `${label}'s belly`}. Do NOT keep pumping or invent more pumps.` } },
-                  ] }] } } } }] };
+                return { id: `ledger-${who}-${device}`, name: `${bike ? '🚲 Bike' : '🫧 Bulb'} → ${who === 'player' ? 'me' : label}`, steps: [{
+                  id: nid('ask'), type: 'ask', mode: 'input', prompt: bike ? 'How many strokes?' : 'How many squeezes?',
+                  rows: [{ label: bike ? 'Strokes (200cc each)' : 'Squeezes (50cc each)', type: 'num', min: 1, max: bike ? 40 : 160, def: bike ? 3 : 10 }],
+                  then: [
+                    { id: nid('mp'), type: 'pump', who, state: 'manual', device, count: '[PlayerInput:1]', waitForIt: who === 'player' },
+                    { id: nid('msg'), type: 'message', from: 'player', mode: 'ai',
+                      lead: bike ? `*[Player] drives the bike pump's handle down [PlayerInput:1] time(s), forcing air into ${into}.*` : `*[Player] squeezes the bulb [PlayerInput:1] time(s), pushing air into ${into}.*`,
+                      text: `React to what you just did — the effect of those [PlayerInput:1] ${bike ? 'strokes' : 'squeezes'} on ${who === 'player' ? 'your own belly' : `${label}'s belly`}. Do NOT keep pumping or invent more pumps.` },
+                  ],
+                }] };
               };
-              const electricBtn = (who, label) => ({ id: `ledger-${who}-electric`, name: `⚡ ${label}'s pump`, actions: [{ type: 'run_tree', config: { treeRef: { inline: { id: nid('tree'), name: 'Electric pump', nodes: [{
-                id: nid('pc'), kind: 'container', type: 'player_choice', params: { prompt: `${label}'s pump` }, children: [
-                  { id: nid('on'), kind: 'container', type: 'choice', params: { label: 'Switch it on' }, children: [{ id: nid('a'), kind: 'action', type: 'pump', params: { state: 'on', who, by: 'player' } }] },
-                  { id: nid('off'), kind: 'container', type: 'choice', params: { label: 'Switch it off' }, children: [{ id: nid('b'), kind: 'action', type: 'pump', params: { state: 'off', who, by: 'player' } }] },
-                ] }] } } } }] });
+              const electricBtn = (who, label) => ({ id: `ledger-${who}-electric`, name: `⚡ ${label}'s pump`, steps: [{
+                id: nid('ask'), type: 'ask', mode: 'options', prompt: `${label}'s pump`, options: [
+                  { id: nid('on'), label: 'Switch it on', do: [{ id: nid('a'), type: 'pump', state: 'on', who, by: 'player' }] },
+                  { id: nid('off'), label: 'Switch it off', do: [{ id: nid('b'), type: 'pump', state: 'off', who, by: 'player' }] },
+                ] }] });
               const out = [];
               const pd = ss.player?.pumpDevice;
               const pop = ss.player?.pumpOperator;
@@ -1685,18 +1584,11 @@ function Chat() {
               }
               return out;
             })();
-            const filteredButtons = [...ledgerButtons, ...(activePersona?.buttons || []).filter(button => {
-              // Only show enabled buttons
-              if (button.enabled === false) return false;
-              // If button has no actions, show it
-              if (!button.actions || button.actions.length === 0) return true;
-              // Check if any action references a flow - if so, only show if that flow is assigned
-              const flowActions = button.actions.filter(a =>
-                (a.type === 'trigger_flow' || a.type === 'link_to_flow') && a.config?.flowId
-              );
-              if (flowActions.length === 0) return true;
-              return flowActions.some(a => assignedFlows.includes(a.config.flowId));
-            })];
+            // The player's action menu: Story Rules buttons (when: Button pressed, shown/hidden server-side)
+            // + the automatic pump buttons for pumps the player works. (Legacy per-persona / per-card
+            // buttons were flow-linked and are retired with flows.)
+            const ruleBtns = (sessionState.ruleButtons || []).map(b => ({ name: b.label, __rule: b.id }));
+            const filteredButtons = [...ruleBtns, ...ledgerButtons];
 
             const isDisabled = sessionLoading || isGenerating || sessionState.isGenerating || sessionState.actionBusy
               || sessionState.nextGateActive || !!sessionState.awaitState || !!sessionState.capacityGate
@@ -1714,11 +1606,11 @@ function Chat() {
                     <button
                       key={idx}
                       className={`persona-action-btn ${isDisabled ? 'disabled' : ''}`}
-                      onClick={() => !isDisabled && handleExecutePersonaButton(button)}
+                      onClick={() => !isDisabled && (button.__rule ? sendWsMessage('rule_button', { ruleId: button.__rule }) : sendWsMessage('run_steps', { steps: button.steps, name: button.name }))}
                       disabled={isDisabled}
-                      title={sessionLoading ? 'Session starting...' : button.name}
+                      title={sessionLoading ? 'Session starting...' : labelVars(button.name)}
                     >
-                      {button.name}
+                      {labelVars(button.name)}
                     </button>
                   ))}
                 </div>
@@ -2821,24 +2713,8 @@ function Chat() {
             <div className={`character-panel actions-panel ${actionsExpanded ? 'expanded' : ''}`}>
               <div className="panel-content">
                 {(() => {
-                  // Filter buttons to only show those with actions linked to assigned flows
-                  // Use sessionState.flowAssignments which is updated in real-time via WebSocket
-                  // Fallback to active story's flows (flows are stored at story level, not character level)
-                  const activeStory = activeCharacter?.stories?.find(s => s.id === activeCharacter?.activeStoryId) || activeCharacter?.stories?.[0];
-                  const storyFlows = activeStory?.assignedFlows || activeCharacter?.assignedFlows || [];
-                  const assignedFlows = sessionState?.flowAssignments?.characters?.[activeCharacter?.id] || storyFlows;
-                  const filteredButtons = (activeCharacter?.buttons || []).filter(button => {
-                    // If button has no actions, show it
-                    if (!button.actions || button.actions.length === 0) return true;
-                    // Check if any action references a flow - if so, only show if that flow is assigned
-                    // Action types: 'trigger_flow' or 'link_to_flow'
-                    const flowActions = button.actions.filter(a =>
-                      (a.type === 'trigger_flow' || a.type === 'link_to_flow') && a.config?.flowId
-                    );
-                    if (flowActions.length === 0) return true; // No flow actions, show button
-                    // Only show if at least one flow action references an assigned flow
-                    return flowActions.some(a => assignedFlows.includes(a.config.flowId));
-                  });
+                  // The character panel no longer carries buttons: rule buttons live in the player's action menu.
+                  const filteredButtons = [];
 
                   // Buttons are locked while ANYTHING is mid-flight: a generation (player OR a
                   // button/trigger-driven one via sessionState.isGenerating), a WAIT/gate (">>" next,
@@ -2862,11 +2738,11 @@ function Chat() {
                           <button
                             key={idx}
                             className={`panel-action-btn ${isDisabled ? 'disabled' : ''}`}
-                            onClick={() => !isDisabled && handleExecuteButton(button)}
+                            onClick={() => !isDisabled && sendWsMessage('rule_button', { ruleId: button.__rule })}
                             disabled={isDisabled}
-                            title={sessionLoading ? 'Session starting...' : actionsBusy ? 'Please wait…' : button.name}
+                            title={sessionLoading ? 'Session starting...' : actionsBusy ? 'Please wait…' : labelVars(button.name)}
                           >
-                            {button.name}
+                            {labelVars(button.name)}
                           </button>
                         ))}
                       </div>

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { finalizeCreatorStory } from '../rules/fromCreator';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
 import { useError } from '../../context/ErrorContext';
@@ -92,11 +93,11 @@ const LAST_NAMES = ['Voss', 'Hale', 'Marlow', 'Draven', 'Okafor', 'Lindqvist', '
 const STORY_FEATURES = [
   { key: 'choiceBranch', label: 'Branching Choice', hint: 'A Player Choice at 51–60% — the pick changes how the climax plays out.' },
   { key: 'extraChoices', label: 'Extra Player Choices', hint: 'Two smaller choices (21–30%, 71–80%) the scene reacts to.' },
-  { key: 'randomEvents', label: 'Random Interruptions', hint: 'A Reaction that may interrupt any reply (knock at the door, a call, someone walks in…) — the chance per reply is the Random Event Chance.' },
+  { key: 'randomEvents', label: 'Random Interruptions', hint: 'A rule that may interrupt any reply (knock at the door, a call, someone walks in…) — the chance per reply is set below.' },
   { key: 'keywordReactions', label: 'Keyword Reactions', hint: "Reactions to what [Player] says — 2-3 word sets that fit the story (begging, defiance…) get an in-character response." },
   { key: 'plotTwist', label: 'Plot Twist', hint: 'A mid-story reveal around 65%.' },
   { key: 'stakes', label: 'Stakes & Endings', hint: 'Something is at stake, and (without Enforce Bursting) a random ending type.' },
-  { key: 'minigame', label: 'Minigame Beat', hint: 'A game at 31–40% (dice, coin, rock-paper-scissors or wheel) — losing has consequences.' },
+  { key: 'minigame', label: 'Minigame Moment', hint: 'A game at 31–40% (dice, coin, rock-paper-scissors or wheel) — losing has consequences.' },
   { key: 'groupDynamics', label: 'Group Dynamics', hint: 'Multi-Char only — rivalry, a member switching sides, or competition over the pump.', multiOnly: true },
   { key: 'lore', label: 'Lore Entries', hint: 'A dictionary group for this card (the place, the group or reason behind the plot, side characters) — keyword-triggered, so it only costs context when mentioned.' },
 ];
@@ -189,6 +190,8 @@ function familySurnameFor(relation, { charName, playerName }) {
   return parts.length > 1 ? parts[parts.length - 1] : '';
 }
 const uid = (p) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+// Belly volume at 100% for a generated character/member: 6500–7200cc, in steps of 50.
+const randomVolumeAt100 = () => 6500 + 50 * Math.floor(Math.random() * 15);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -384,6 +387,13 @@ function CharacterCreatorTab() {
   const [memberGender, setMemberGender] = useState('same'); // same | random | female | male | nonbinary
   const [memberPersonality, setMemberPersonality] = useState('auto'); // auto | random | a PERSONALITIES type
   const [eventChance, setEventChance] = useState(25);
+  // Optional names (and per-member gender / personality) typed for THIS run — not saved between runs.
+  // Blank = generated as before. Typed names can be used in the Guidance box to steer the plot.
+  const [charNameIn, setCharNameIn] = useState('');
+  const [personaNameIn, setPersonaNameIn] = useState('');
+  const [memberSpecs, setMemberSpecs] = useState([{}, {}]); // [{ name, gender, personality }]
+  const setMemberSpec = (i, patch) => setMemberSpecs(prev => prev.map((m, j) => (j === i ? { ...m, ...patch } : m)));
+  const cleanName = (v) => String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40);
   const [runInfo, setRunInfo] = useState(() => (lastRun ? { ...lastRun } : null)); // drives Resume / Reroll
   const [rerollStep, setRerollStep] = useState('');
   const [randomizeTargets, setRandomizeTargets] = useState(false);
@@ -542,7 +552,13 @@ function CharacterCreatorTab() {
     runTakenNames = new Set(lastRun.takenNames || []);
     setRunInfo({ ...lastRun });
     const gText = String(guidance || '').trim().slice(0, 600);
-    guidanceRef.current = gText;
+    {
+      const cast = [];
+      if (cleanName(charNameIn)) cast.push(`the main character is ${cleanName(charNameIn)}`);
+      if (multiChar) memberSpecs.slice(0, Math.max(1, Math.min(2, Number(extraCount) || 1))).forEach((m, i) => { if (cleanName(m.name)) cast.push(`group member ${i + 1} is ${cleanName(m.name)}`); });
+      if (createPersona && cleanName(personaNameIn)) cast.push(`"${cleanName(personaNameIn)}" is the player — always write them as [Player], never by that name`);
+      guidanceRef.current = [gText, gText && cast.length ? `Names used above: ${cast.join('; ')}.` : ''].filter(Boolean).join('\n');
+    }
     cancelRef.current = false;
     const ov = {};
     // The pre-pass only pays off when the guidance names something a setting controls; pure tone
@@ -665,14 +681,19 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
       customType: ov.customType || customType,
       plot: ov.plot || plot, plotSurprise: ov.plot ? false : plotSurprise,
       personaGender: ov.personaGender || personaGender,
-      nameOverride: ov.name || '',
-      guidedMembers: ov.guidedMembers || [],
+      nameOverride: cleanName(charNameIn) || ov.name || '',
+      guidedMembers: [0, 1].map(i => {
+        const gm = (ov.guidedMembers || [])[i] || {};
+        const sp = memberSpecs[i] || {};
+        return { ...gm, name: cleanName(sp.name) || gm.name || '', gender: sp.gender || gm.gender || '', ptype: sp.personality || '' };
+      }),
+      personaNameOverride: createPersona ? cleanName(personaNameIn) : '',
     });
   };
 
   const runGeneration = async (o) => {
     // Shadow the dropdown state with this run's resolved choices (guidance overrides win).
-    const { gender, personality, inflated, inflatedSurprise, operator, operatorSurprise, location, locationSurprise, customLocation, plot, plotSurprise, personaGender, nameOverride, customPlot, types, typesSurprise, customType,
+    const { gender, personality, inflated, inflatedSurprise, operator, operatorSurprise, location, locationSurprise, customLocation, plot, plotSurprise, personaGender, nameOverride, personaNameOverride, customPlot, types, typesSurprise, customType,
       welcomeCount, multiChar, extraCount, enforceBursting, createCheckpoints, checkpointLevel } = o;
     const guidedMembers = Array.isArray(o.guidedMembers) ? o.guidedMembers : [];
     const inflatedPickRun = Array.isArray(o.inflatedPick) ? o.inflatedPick : [];
@@ -701,8 +722,10 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
 
     const charName = nameOverride || `${pickFirst(g.value)} ${pickLast()}`;
     const newPersonaG = createPersona ? (GENDERS.find(x => x.value === personaGender) || GENDERS[0]) : null;
-    const personaName = createPersona ? '' : (activePersona?.displayName || '');
-    const personaSurnameRef = { name: createPersona ? `X ${pickLast()}` : '' }; // the new persona's surname, picked now
+    const personaTyped = createPersona ? String(personaNameOverride || '').trim() : '';
+    // A typed persona name is also swapped to [Player] wherever the model writes it.
+    const personaName = createPersona ? personaTyped : (activePersona?.displayName || '');
+    const personaSurnameRef = { name: createPersona ? `X ${personaTyped.includes(' ') ? personaTyped.split(' ').pop() : pickLast()}` : '' }; // the new persona's surname, picked now
     const personaPronouns = newPersonaG ? newPersonaG.pronouns : (activePersona?.pronouns || 'they/them');
     // Persona gender drives how the player is written (body, address, pet names) — the text still
     // uses [Player]/[Gender] so names and pronouns resolve per persona at runtime.
@@ -771,7 +794,7 @@ CHECKPOINTS: <off, minimal, balanced or thorough — or NONE>`, 260, { noGuidanc
       for (let i = 0; i < Math.max(1, Math.min(2, Number(extraCount) || 1)); i++) {
         const gm = guidedMembers[i] || {}; // named / related in the guidance → used as given
         const mg = (gm.gender && GENDERS.find(x => x.value === gm.gender)) || (memberGender === 'same' ? g : memberGender === 'random' ? pick(GENDERS) : (GENDERS.find(x => x.value === memberGender) || g));
-        const mp = memberPersonality === 'auto' ? '' : memberPersonality === 'random' ? pick(PERSONALITIES) : memberPersonality;
+        const mp = gm.ptype || (memberPersonality === 'auto' ? '' : memberPersonality === 'random' ? pick(PERSONALITIES) : memberPersonality);
         const first = pickFirst(mg.value);
         usedFirst.add(first);
         // Not everyone is on the character's side: some are the player's friend or a near-stranger.
@@ -1234,7 +1257,8 @@ Good: "${charName} notices how quickly the belly is rounding and teases [Player]
           const [alo] = RANGE_BOUNDS[range];
           const ev = addEvent(`${m.name.split(' ')[0]} arrives`, {
             steer: { text: `${m.name} arrives and joins the scene now (${(m.description.replace(/\*+/g, '').trim().split(/(?<=[.!?])\s/)[0] || m.relation || 'part of the group')}). Make the entrance a clear moment — ${charName} and the others react, and ${m.name.split(' ')[0]} speaks to [Player]. From now on ${m.name.split(' ')[0]} takes part.`, replies: 1 },
-            ...(sp.startMembers.has(m.id) ? { actions: treeOf(`${m.name} hooked up`, [act('set_scene_state', { who: m.id, field: 'nozzle', value: 'in' }), act('pump', { state: 'on', who: m.id })]) } : {}),
+            // No pump switch-on here: their pump starts when the story shows it (character pumps follow the story).
+            ...(sp.startMembers.has(m.id) ? { actions: treeOf(`${m.name} hooked up`, [act('set_scene_state', { who: m.id, field: 'nozzle', value: 'in' })]) } : {}),
           });
           atBeat(alo + (offset || 1), `${m.name.split(' ')[0]} arrives`, { eventId: ev.id });
         }
@@ -1419,11 +1443,9 @@ ITEM: <name, 1-3 words> | <what it looks like, under 15 words> | <how it is used
 
         const bsId = uid('bs');
         const beatSet = { id: bsId, name: sp.name, beats: beats.sort((a, b) => (a.mode === b.mode ? (a.at ?? a.from) - (b.at ?? b.from) : a.mode === 'while' ? -1 : 1)) };
-        // Scene profile (Scene tab): rules + Session Start only — no capacity ranges.
-        const ssNodes = [
-          ...(sp.startBase ? [act('pump', { state: 'on', who: 'base' })] : []),
-          ...extras.filter((m, i) => sp.startMembers.has(m.id) && (sp.arrivals || [])[i] !== 'late').map(m => act('pump', { state: 'on', who: m.id })),
-        ];
+        // Scene profile (Scene tab): rules only. No Session Start pump switch-on — pumps start when the
+        // story actually starts them (character pumps follow the story), never the moment the greeting lands.
+        const ssNodes = [];
         const profile = {
           id: uid('prof'),
           name: sp.name,
@@ -1604,7 +1626,7 @@ ENTRY: <short name> | <2-4 lowercase trigger words or phrases, comma-separated> 
       // progress list stays in order; created + activated right after the card). Text uses [Player]. ----
       let personaDraft = null;
       if (createPersona) {
-        const pFirst = pickFirst(newPersonaG.value);
+        const pFirst = personaTyped ? personaTyped.split(' ')[0] : pickFirst(newPersonaG.value);
         usedFirst.add(pFirst);
         const playerOps = variantOps.some(o => o.op === 'player' || o.op === 'shared' || (o.op === 'mix' && o.includesPlayer));
         const raw = await run(async () => llm(`You are creating the PLAYER CHARACTER for a roleplay — the person written as [Player].
@@ -1697,6 +1719,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         memberAttributes[memberId] = dispFor(personality, anyCharInflated || reversal, true);
         for (const m of extras) memberAttributes[m.id] = dispFor(m.ptype || personality, !!m.pumpable, false);
       }
+      const baseVolumeAt100 = randomVolumeAt100();
       const card = {
         name: charName,
         shortDescription,
@@ -1718,16 +1741,17 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           enabled: extras.length > 0,
           ...(extras.length ? { responseMode: 'group', voiceLocked: true } : {}),
           characters: [
-            { id: memberId, name: charName, description, personality: persText, gender: g.value, portrait: '', hardInstruct, obsessions: obsession || '', isPumpable: anyCharInflated || reversal },
-            ...extras.map(m => ({ id: m.id, name: m.name, description: m.description, personality: m.personality, gender: m.g.value, portrait: '', hardInstruct: m.hardInstruct, obsessions: m.obsessions || '', isPumpable: !!m.pumpable })),
+            { id: memberId, name: charName, description, personality: persText, gender: g.value, portrait: '', hardInstruct, obsessions: obsession || '', isPumpable: anyCharInflated || reversal, volumeAt100: baseVolumeAt100 },
+            ...extras.map(m => ({ volumeAt100: randomVolumeAt100(), id: m.id, name: m.name, description: m.description, personality: m.personality, gender: m.g.value, portrait: '', hardInstruct: m.hardInstruct, obsessions: m.obsessions || '', isPumpable: !!m.pumpable })),
           ],
         },
         isPumpable: anyCharInflated || reversal, // a Reversal ending puts the character on the pump at the end
+        volumeAt100: baseVolumeAt100, // every generated character/member gets a belly volume (6500–7200cc)
         defaultPumpType: 'electric',
         characterCalibrationTime: ({ 'preset-slowburn': 180, 'preset-intense': 75 })[pacing] || 120, // follows Pacing
         charBurstPercent: enforceBursting ? 100 : 150,
         hideCharBurstFromDetails: true,
-        charSyncCalibrationWithPlayer: anyCharInflated || reversal || extras.some(m => m.pumpable),
+        charSyncCalibrationWithPlayer: true, // character pump timers follow the player's calibration by default
         charPumpsFollowStory: anyCharInflated || extras.some(m => m.pumpable), // story-driven char pumps // pump-target chars always share the player's calibration
         charInflateKnowledge: anyCharInflated ? (selfPumps ? 'expert' : 'informed') : 'informed',
         charInflateDesire: anyCharInflated ? (selfPumps ? 'eager' : SELF_DESIRE[personality]) : 'neutral',
@@ -1825,6 +1849,9 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         }
       }
 
+      // The plan (stages, moments, reactions, session start) becomes Story Rules — the one automation system.
+      for (const st of (card.stories || [])) finalizeCreatorStory(st);
+
       // Reroll (or Resume after the card was saved) overwrites the same card instead of making another.
       const updating = lastRun.mode === 'update' && lastRun.savedId;
       const saved = updating ? { ...(await api.updateCharacter(lastRun.savedId, card) || {}), id: lastRun.savedId } : await api.createCharacter(card);
@@ -1918,9 +1945,30 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
                 <option value="random">Member personalities: random types</option>
                 {PERSONALITIES.map(x => <option key={x} value={x}>Member personalities: {x}</option>)}
               </select>
+              {Array.from({ length: Math.max(1, Math.min(2, Number(extraCount) || 1)) }, (_, i) => {
+                const sp = memberSpecs[i] || {};
+                return (
+                  <div key={`ms-${i}`} style={{ marginTop: 8 }}>
+                    <label style={{ fontSize: '0.85em' }}>Member {i + 1} (optional — blank uses the settings above)</label>
+                    <input type="text" value={sp.name || ''} disabled={disabled} maxLength={40} placeholder="Name: blank = random" onChange={(e) => setMemberSpec(i, { name: e.target.value })} style={{ marginTop: 4 }} />
+                    <select value={sp.gender || ''} disabled={disabled} onChange={(e) => setMemberSpec(i, { gender: e.target.value })} style={{ marginTop: 4 }}>
+                      <option value="">Gender: as set above</option>
+                      {GENDERS.map(x => <option key={x.value} value={x.value}>Gender: {x.label}</option>)}
+                    </select>
+                    <select value={sp.personality || ''} disabled={disabled} onChange={(e) => setMemberSpec(i, { personality: e.target.value })} style={{ marginTop: 4 }}>
+                      <option value="">Personality: as set above</option>
+                      {PERSONALITIES.map(x => <option key={x} value={x}>Personality: {x}</option>)}
+                    </select>
+                  </div>
+                );
+              })}
               <p className="section-hint" style={{ marginTop: 6 }}>Group card (Respond as Group). Some members are in the scene from the start, others arrive partway through.</p>
             </>
           )}
+        </div>
+        <div className="form-group">
+          <label>Name (optional)</label>
+          <input type="text" value={charNameIn} disabled={disabled} maxLength={40} placeholder="Blank = random" onChange={(e) => setCharNameIn(e.target.value)} />
         </div>
         <div className="form-group">
           <label>Gender</label>
@@ -1952,7 +2000,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
                   {check(inflatedPick.includes(x.k), () => setInflatedPick(p => (p.includes(x.k) ? p.filter(y => y !== x.k) : [...p, x.k])), x.l, { off: disabled })}
                 </div>
               ))}
-              <span className="section-hint">Tick everyone who gets inflated. Story beats follow the player's gauge if ticked, else the main character's, else the first ticked member's. Naming people in the Guidance ("Delia gets inflated") sets this automatically.</span>
+              <span className="section-hint">Tick everyone who gets inflated. Story stages follow the player's gauge if ticked, else the main character's, else the first ticked member's. Naming people in the Guidance ("Delia gets inflated") sets this automatically.</span>
             </div>
           )}
           {inflated === 'mix' && !inflatedSurprise && <span className="section-hint">A random combination of [Player], the character{multiChar ? ' and any group members' : ''} — always includes [Player] or the main character.</span>}
@@ -2034,7 +2082,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
                 { off: randomizeTargets || randomizeOperators })}
               {(randomizeTargets || randomizeOperators) && (
                 <span className="section-hint" style={{ marginTop: -2 }}>
-                  Locked on: each welcome has a different {randomizeTargets && randomizeOperators ? 'target and pump operator' : randomizeTargets ? 'inflation target' : 'pump operator'}, and the scenario and story beats name who that is — one shared scenario would contradict the other welcomes.
+                  Locked on: each welcome has a different {randomizeTargets && randomizeOperators ? 'target and pump operator' : randomizeTargets ? 'inflation target' : 'pump operator'}, and the scenario and story stages name who that is — one shared scenario would contradict the other welcomes.
                 </span>
               )}
             </div>
@@ -2052,7 +2100,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         </div>
 
         <div className="form-group">
-          {check(createCheckpoints, setCreateCheckpoints, 'Create Story Beats', { title: true })}
+          {check(createCheckpoints, setCreateCheckpoints, 'Create Story Stages', { title: true })}
           {createCheckpoints && (
             <select value={checkpointLevel} disabled={disabled} onChange={(e) => setCheckpointLevel(e.target.value)} style={{ marginTop: 4 }}>
               {CHECKPOINT_LEVELS.map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
@@ -2091,12 +2139,12 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
               );
             })}
           </div>
-          <p className="section-hint" style={{ marginTop: 6 }}>Independent of Create Story Beats: each feature becomes an Event on the card's timeline (choices, interruptions, twist, minigame, a demand that waits for [Player]) even when no stage beats are generated. Stakes and Group Dynamics go into the story text; Lore Entries become a dictionary group linked to the card.</p>
+          <p className="section-hint" style={{ marginTop: 6 }}>Independent of Create Story Stages: each feature becomes a Story Rule (choices, interruptions, twist, minigame, keyword reactions) even when no stages are generated. Stakes and Group Dynamics go into the story text; Lore Entries become a dictionary group linked to the card.</p>
           {features.randomEvents && (
             <select value={eventChance} disabled={disabled} onChange={(e) => setEventChance(Number(e.target.value))} style={{ marginTop: 4 }}>
-              <option value={15}>Random events: rare (15% per band)</option>
-              <option value={25}>Random events: normal (25% per band)</option>
-              <option value={40}>Random events: frequent (40% per band)</option>
+              <option value={15}>Interruptions: rare</option>
+              <option value={25}>Interruptions: normal</option>
+              <option value={40}>Interruptions: frequent</option>
             </select>
           )}
         </div>
@@ -2132,11 +2180,12 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
 
       <div className="form-group" style={{ marginTop: 10, maxWidth: 360 }}>
         {check(createPersona, setCreatePersona, 'Create Persona', { title: true })}
-        {createPersona && (
+        {createPersona && (<>
           <select value={personaGender} disabled={disabled} onChange={(e) => setPersonaGender(e.target.value)} style={{ marginTop: 4 }}>
             {GENDERS.map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
           </select>
-        )}
+          <input type="text" value={personaNameIn} disabled={disabled} maxLength={40} placeholder="Persona name (optional): blank = random" onChange={(e) => setPersonaNameIn(e.target.value)} style={{ marginTop: 4 }} />
+        </>)}
         <p className="section-hint" style={{ marginTop: 6 }}>
           {createPersona
             ? 'Also generates a player persona built for this story (look, personality, voice, inflation feelings) and makes it the active persona. The story is written for this gender.'

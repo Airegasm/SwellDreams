@@ -5,6 +5,7 @@ import PersonaTab from '../components/settings/PersonaTab';
 import CharacterCreatorTab from '../components/settings/CharacterCreatorTab';
 import PersonaGeneratorTab from '../components/settings/PersonaGeneratorTab';
 import CampaignsTab from '../components/settings/CampaignsTab';
+import CardBrowserTab from '../components/settings/CardBrowserTab';
 import './Settings.css';
 
 // Generate tab: Character (the full card creator) | Persona (standalone persona generator).
@@ -26,6 +27,7 @@ const TABS = [
   { id: 'personas', label: 'Personas' },
   { id: 'campaigns', label: 'Campaigns' },
   { id: 'creator', label: 'Generate' },
+  { id: 'browse', label: 'Browse' },
 ];
 
 function CharactersPersonas() {
@@ -85,6 +87,8 @@ function CharactersPersonas() {
         ? 'Campaigns - Stories That Remember'
       : activeTab === 'creator'
         ? 'Character Creator - Generate a Complete Story Card'
+      : activeTab === 'browse'
+        ? 'Browse - Find Character Cards Online'
         : 'Characters - Bringing Fantasy Inflators to Life';
 
   return (
@@ -113,7 +117,7 @@ function CharactersPersonas() {
           ))}
         </div>
         <div className="tab-content">
-          {activeTab === 'personas' ? <PersonaTab /> : activeTab === 'campaigns' ? <CampaignsTab /> : activeTab === 'creator' ? <GenerateTab /> : <CharacterTab />}
+          {activeTab === 'personas' ? <PersonaTab /> : activeTab === 'campaigns' ? <CampaignsTab /> : activeTab === 'creator' ? <GenerateTab /> : activeTab === 'browse' ? <CardBrowserTab /> : <CharacterTab />}
         </div>
       </div>
     </>

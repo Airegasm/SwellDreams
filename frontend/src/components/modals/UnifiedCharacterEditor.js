@@ -3,15 +3,12 @@ import { EMOTIONS } from '../../constants/stateValues';
 import { useApp } from '../../context/AppContext';
 import { API_BASE } from '../../config';
 import { apiFetch } from '../../utils/api';
-import CheckpointProfiles from '../common/CheckpointProfiles';
-import StoryBeatsEvents from '../common/StoryBeatsEvents';
+import RulesEditor from '../rules/RulesEditor';
 import { convertStoryCheckpointsToBeats } from '../../utils/checkpointConverter';
-import { PUMP_DEVICE_OPTIONS, PUMP_FLUID_OPTIONS, FLUID_PUMP_DEVICES, OutfitDatalist } from '../common/TriggerRow';
+import { PUMP_DEVICE_OPTIONS, PUMP_FLUID_OPTIONS, FLUID_PUMP_DEVICES, OutfitDatalist } from '../../utils/pumpOptions';
 import CardLoreSection from '../common/CardLoreSection';
 import CollapsibleSection from '../common/CollapsibleSection';
 import LoreEntryEditor from '../common/LoreEntryEditor';
-import ScopeTreeSection, { remapIds } from '../common/ScopeTreeSection';
-import TriggerBlockComposer from '../common/TriggerBlockComposer';
 import MediaCropModal from './MediaCropModal';
 import { STAGED_PORTRAIT_RANGES } from '../../utils/stagedPortraits';
 import './CharacterEditorModal.css';
@@ -68,14 +65,6 @@ const pickStandardStash = (obj) => Object.fromEntries(
 
 // ---- Fork-to-card helpers (bake a global tree + its fire_tree closure onto the character) ----
 const ridc = (p = 'n') => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-// Rewrite fire_tree refs through an old->new id map (mirror of the backend's remapTreeRefs).
-function remapForkRefs(nodes, idMap) {
-  return (nodes || []).map(n => {
-    let params = n.params;
-    if (n.type === 'fire_tree' && n.params?.treeId && idMap.has(n.params.treeId)) params = { ...n.params, treeId: idMap.get(n.params.treeId) };
-    return { ...n, params, children: n.children ? remapForkRefs(n.children, idMap) : n.children };
-  });
-}
 function collectGameIdsFromNodes(nodes, out) {
   for (const n of (nodes || [])) {
     if (!n) continue;
@@ -118,6 +107,9 @@ function UnifiedCharacterEditor({ isOpen, onClose, onSave, character, defaultAut
 
   // Custom Buttons editor state (ported from CharacterEditorModal).
   const [devices, setDevices] = useState([]);
+  const [storyItems, setStoryItems] = useState([]);   // Story Rules pickers
+  const [ruleGames, setRuleGames] = useState([]);
+  const [libraryRules, setLibraryRules] = useState([]);
   const [showButtonForm, setShowButtonForm] = useState(false);
   const [editingButtonId, setEditingButtonId] = useState(null);
   const [buttonForm, setButtonForm] = useState({ name: '', buttonId: null, actions: [], enabled: true });
@@ -183,75 +175,16 @@ function UnifiedCharacterEditor({ isOpen, onClose, onSave, character, defaultAut
       })
       .catch(() => {});
     api.getDevices?.().then(d => setDevices(Array.isArray(d) ? d : [])).catch(() => {});
+    apiFetch(`${API_BASE}/api/story-devices`).then(d => setStoryItems(d?.devices || [])).catch(() => {});
+    apiFetch(`${API_BASE}/api/minigames`).then(d => setRuleGames(Array.isArray(d) ? d : (d?.games || []))).catch(() => {});
+    apiFetch(`${API_BASE}/api/rules-library`).then(d => setLibraryRules(d?.rules || [])).catch(() => {});
     apiFetch(`${API_BASE}/api/display-settings`).then(d => setAvailableSkins(d?.skins || [])).catch(() => {});
     api.getPersonas?.().then(p => setPersonas(Array.isArray(p) ? p : (p?.personas || []))).catch(() => {});
     api.getMiniGames?.().then(d => setMasterGames(d?.games || [])).catch(() => {});
     api.getTriggerTrees?.().then(d => setGlobalTrees(d?.trees || [])).catch(() => {});
   }, [isOpen, api]);
 
-  // ---- Fork a global library tree ONTO this card: the root becomes the caller's inline copy,
-  // its non-builtin fire_tree closure lands in formData.treeLibrary (fresh ids, refs remapped —
-  // built-in deps stay linked by their stable ids since they ship with the app), and every
-  // minigame the closure calls is auto-baked into formData.miniGames. Everything exports with
-  // the card, so the button/scope keeps working on installs that have none of the originals. ----
-  const forkTreeClosure = useCallback(async (treeId) => {
-    const env = await api.exportTriggerTree(treeId);
-    if (!env?.trees?.length) return null;
-    const [root, ...deps] = env.trees; // envelope order: root first, then its transitive deps
-    const lib = formData.treeLibrary || [];
-    const idMap = new Map();
-    const fresh = [];
-    for (const d of deps) {
-      const prior = lib.find(t => t.sourceTreeId === d.id); // re-fork reuses the earlier card copy
-      if (prior) { idMap.set(d.id, prior.id); continue; }
-      idMap.set(d.id, ridc('ctree'));
-      fresh.push(d);
-    }
-    // Copy AFTER the map is complete so dep→dep fire_tree hops remap correctly.
-    const newLib = fresh.map(d => ({
-      id: idMap.get(d.id), name: `${d.name} (card)`, sourceTreeId: d.id,
-      nodes: remapForkRefs(remapIds(d.nodes || []), idMap),
-    }));
-    const gameIds = new Set();
-    for (const t of env.trees) collectGameIdsFromNodes(t.nodes, gameIds);
-    const haveGames = new Set((formData.miniGames || []).map(g => g.id));
-    const newGames = [...gameIds].filter(id => !haveGames.has(id))
-      .map(id => masterGames.find(g => g.id === id)).filter(Boolean)
-      .map(g => JSON.parse(JSON.stringify(g)));
-    if (newLib.length || newGames.length) {
-      setFormData(prev => ({
-        ...prev,
-        treeLibrary: [...(prev.treeLibrary || []), ...newLib],
-        miniGames: [...(prev.miniGames || []), ...newGames],
-      }));
-    }
-    return { inline: { id: ridc('tree'), name: `${root.name} (card)`, nodes: remapForkRefs(remapIds(root.nodes || []), idMap) } };
-  }, [api, formData.treeLibrary, formData.miniGames, masterGames]);
 
-  // One click: fork EVERY button "Run Trigger Tree" action still linked to a non-builtin global
-  // tree. Built-in links stay linked (every install ships them); card-side refs are untouched.
-  const bakeAllButtonTrees = async () => {
-    const nextButtons = JSON.parse(JSON.stringify(formData.buttons || []));
-    let baked = 0, builtins = 0;
-    for (const b of nextButtons) {
-      for (const a of (b.actions || [])) {
-        if (a.type !== 'run_tree') continue;
-        const tid = a.config?.treeRef?.treeId || a.config?.treeId;
-        if (!tid) continue;
-        const g = globalTrees.find(t => t.id === tid);
-        if (!g) continue;
-        if (g.builtIn) { builtins++; continue; }
-        try {
-          const ref = await forkTreeClosure(tid);
-          if (ref) { a.config = { ...(a.config || {}), treeRef: ref }; delete a.config.treeId; baked++; }
-        } catch (e) { console.error(`Bake failed for tree ${tid}`, e); }
-      }
-    }
-    if (baked) setFormData(prev => ({ ...prev, buttons: nextButtons }));
-    window.alert(baked
-      ? `Baked ${baked} button tree link(s) into the card.${builtins ? ` ${builtins} built-in link(s) left linked (they ship with the app).` : ''}`
-      : (builtins ? 'Only built-in tree links found — those ship with the app and stay linked.' : 'No global tree links found on the buttons.'));
-  };
 
   // ---- MiniGames tab handlers ----
   const addGameToCard = () => {
@@ -424,14 +357,6 @@ function UnifiedCharacterEditor({ isOpen, onClose, onSave, character, defaultAut
   };
   const handleCancelStoryName = () => { setEditingStoryName(false); setStoryNameInput(''); };
 
-  // ---- Manual pump maxes (global settings, NOT formData) ----
-  const saveMaxField = (which, raw) => {
-    const clean = String(raw).replace(/[^0-9]/g, '');
-    const sv = { ...(settings?.systemVariables || {}) };
-    if (which === 'bulb') sv.BulbMax = clean === '' ? '' : Number(clean);
-    else sv.BikeMax = clean === '' ? '' : Number(clean);
-    api.updateSettings?.({ systemVariables: sv }).catch(() => {});
-  };
 
   // ---- Pumpable: player primary-pump calibration (for the sync-with-player option) ----
   const playerPumpCalibration = useMemo(() => {
@@ -846,12 +771,24 @@ Write only the scenario description itself, no explanations.`;
       gender: src.gender || '',
       portrait: src.avatar || '',
       exampleDialogues: (srcStory?.exampleDialogues || src.exampleDialogues || []).map(e => ({ user: e.user || '', character: e.character || '' })),
+      ...(src.hardInstruct ? { hardInstruct: src.hardInstruct } : {}),
+      ...(src.obsessions ? { obsessions: src.obsessions } : {}),
+      ...(src.isPumpable ? { isPumpable: true } : {}),
+      ...(src.painTolerance ? { painTolerance: src.painTolerance } : {}),
+      ...(src.volumeAt100 ? { volumeAt100: src.volumeAt100 } : {}),
     };
   };
   const addMemberFrom = (src) => {
-    const next = [...members, memberFromCharacter(src)];
+    const m = memberFromCharacter(src);
+    const next = [...members, m];
     setMembers(next);
     setSelectedMemberIndex(next.length - 1);
+    // Bring the source's traits + inflation desires along (members keep theirs per story, like single cards do on the card).
+    const srcStory = src.stories?.find(s => s.id === src.activeStoryId) || src.stories?.[0];
+    const disp = {};
+    for (const k of ['charInflateKnowledge', 'charInflateDesire', 'charPopDesire', 'desireToInflateOthers', 'desireToPopOthers']) if (src[k]) disp[k] = src[k];
+    const attrs = { ...(srcStory?.attributes || {}), ...disp };
+    if (Object.keys(attrs).length) setMemberAttr(m.id, attrs);
   };
 
   // ---- Import SwellD card → member: two-pane picker (list | portrait + description) ----
@@ -1053,43 +990,7 @@ Write only the scenario description itself, no explanations.`;
 
   // ---- Custom Buttons editor (ported from CharacterEditorModal) ----
   const buttons = useMemo(() => formData.buttons || [], [formData.buttons]);
-  const getNextButtonId = () => {
-    const existingIds = buttons.map(b => b.buttonId).filter(id => typeof id === 'number');
-    return existingIds.length === 0 ? 1 : Math.max(...existingIds) + 1;
-  };
   const [showButtonAdvanced, setShowButtonAdvanced] = useState(false);
-  // New buttons start with one "Steps" script — the same step editor used everywhere else.
-  const handleAddButton = () => { setEditingButtonId(null); setButtonForm({ name: '', buttonId: getNextButtonId(), actions: [{ type: 'run_tree', config: {} }], enabled: true }); setShowButtonForm(true); setShowButtonAdvanced(false); };
-  const handleToggleButton = (buttonId, enabled) => setFormData(prev => ({ ...prev, buttons: (prev.buttons || []).map(b => (b.buttonId === buttonId ? { ...b, enabled } : b)) }));
-  const handleEditButton = (button) => { setEditingButtonId(button.buttonId); setButtonForm(JSON.parse(JSON.stringify(button))); setShowButtonForm(true); setShowButtonAdvanced(false); };
-  const handleDeleteButton = (buttonId) => { if (window.confirm('Delete this button?')) setFormData(prev => ({ ...prev, buttons: (prev.buttons || []).filter(b => b.buttonId !== buttonId) })); };
-  const handleSaveButton = () => {
-    if (!buttonForm.name.trim()) { alert('Button name is required'); return; }
-    setFormData(prev => {
-      const cur = prev.buttons || [];
-      return editingButtonId !== null
-        ? { ...prev, buttons: cur.map(b => (b.buttonId === editingButtonId ? buttonForm : b)) }
-        : { ...prev, buttons: [...cur, buttonForm] };
-    });
-    setShowButtonForm(false); setEditingButtonId(null); setButtonForm({ name: '', buttonId: null, actions: [] });
-  };
-  const handleCancelButtonEdit = () => { setShowButtonForm(false); setEditingButtonId(null); setButtonForm({ name: '', buttonId: null, actions: [] }); };
-  const handleAddAction = () => setButtonForm({ ...buttonForm, actions: [...buttonForm.actions, { type: 'message', config: {} }] });
-  const handleUpdateAction = (index, field, value) => {
-    const updated = [...buttonForm.actions];
-    if (field === 'type') updated[index] = { type: value, config: {} };
-    else { const cur = updated[index]; updated[index] = { ...cur, config: { ...(cur.config || {}), [field]: value } }; }
-    setButtonForm({ ...buttonForm, actions: updated });
-  };
-  const handleDeleteAction = (index) => setButtonForm({ ...buttonForm, actions: buttonForm.actions.filter((_, i) => i !== index) });
-  const handleMoveAction = (index, direction) => {
-    if (direction === 'up' && index === 0) return;
-    if (direction === 'down' && index === buttonForm.actions.length - 1) return;
-    const updated = [...buttonForm.actions];
-    const ni = direction === 'up' ? index - 1 : index + 1;
-    [updated[index], updated[ni]] = [updated[ni], updated[index]];
-    setButtonForm({ ...buttonForm, actions: updated });
-  };
 
   // ---- Persona-fy: one-way identity-only snapshot into a NEW persona ----
   const personafy = async () => {
@@ -1166,33 +1067,6 @@ Write only the scenario description itself, no explanations.`;
   const buttonSets = formData.buttonSets || [];
   const modeButtonSets = buttonSets.filter(s => (s.mode || 'single') === cardMode);
   const activeButtonSet = buttonSets.find(s => s.id === formData.activeButtonSetId && (s.mode || 'single') === cardMode) || null;
-  const saveButtonSet = () => {
-    const name = window.prompt('Name this button set:', `Set ${modeButtonSets.length + 1}`);
-    if (name === null) return;
-    const id = `bs-${Date.now()}`;
-    const newSet = { id, name: name.trim() || `Set ${modeButtonSets.length + 1}`, mode: cardMode, buttons: JSON.parse(JSON.stringify(formData.buttons || [])) };
-    set({ buttonSets: [...buttonSets, newSet], activeButtonSetId: id });
-  };
-  const loadButtonSet = (id) => {
-    if (!id) { set({ activeButtonSetId: '' }); return; }
-    const bs = buttonSets.find(s => s.id === id);
-    if (bs) set({ buttons: JSON.parse(JSON.stringify(bs.buttons || [])), activeButtonSetId: id });
-  };
-  const updateButtonSet = () => {
-    if (!activeButtonSet) return;
-    set({ buttonSets: buttonSets.map(s => (s.id === activeButtonSet.id ? { ...s, buttons: JSON.parse(JSON.stringify(formData.buttons || [])) } : s)) });
-  };
-  const renameButtonSet = () => {
-    if (!activeButtonSet) return;
-    const name = window.prompt('Rename button set:', activeButtonSet.name);
-    if (!name) return;
-    set({ buttonSets: buttonSets.map(s => (s.id === activeButtonSet.id ? { ...s, name: name.trim() } : s)) });
-  };
-  const deleteButtonSet = () => {
-    if (!activeButtonSet) return;
-    if (!window.confirm('Delete this button set? The buttons currently loaded stay until you change them.')) return;
-    set({ buttonSets: buttonSets.filter(s => s.id !== activeButtonSet.id), activeButtonSetId: '' });
-  };
 
   // Shipped default characters are read-only (backend rejects edits too). The editor becomes a
   // viewer with a "Duplicate to Edit" action that spins off an editable custom copy.
@@ -1235,11 +1109,10 @@ Write only the scenario description itself, no explanations.`;
     ...((!isInstructorMode && pumpUiActive && !isGroup) ? [{ id: 'charPortraits', label: 'Staged Portraits' }] : []),
     ...(isInstructorMode ? [] : [{ id: 'directions', label: 'Directions' }]),
     ...(isInstructorMode ? [] : [{ id: 'scene', label: 'Scene' }]),
-    { id: 'beats', label: 'Beats & Events' },
-    // Checkpoints are retired (cards convert to Beats & Events on save/startup); instructors keep theirs.
-    ...(isInstructorMode ? [{ id: 'checkpoints', label: 'Checkpoints' }] : []),
+    // Story Rules is the ONE automation system (beats, events, reactions, session scripts, custom
+    // buttons and checkpoints were all replaced by it).
+    { id: 'rules', label: 'Story Rules' },
     { id: 'library', label: 'Library' },
-    { id: 'events', label: 'Custom Buttons' },
     { id: 'minigames', label: 'MiniGames' },
     { id: 'media', label: 'Media' },
   ]), [isInstructorMode, isGroup, pumpUiActive, hasClassicRanges]);
@@ -1400,6 +1273,14 @@ Write only the scenario description itself, no explanations.`;
                             {rowsSS.filter(x => x.key !== r.key).map(x => <option key={x.key} value={x.name}>{x.name}</option>)}
                             {v.pumpOperator && !['self', 'auto', '[Player]', ...rowsSS.map(x => x.name)].includes(v.pumpOperator) && <option value="__custom">{v.pumpOperator}</option>}
                           </select>
+                        </label>
+                        <label className="ss-field">
+                          <span>On / off with the others</span>
+                          <select value={v.pumpTogether || ''} onChange={(e) => setSS(r.key, 'pumpTogether', e.target.value)}>
+                            <option value="">No — runs on its own</option>
+                            <option value="yes">Yes — runs together</option>
+                          </select>
+                          <small className="ss-hint">Everyone set to “runs together” switches on and off as one: when any of their pumps starts or stops, the rest follow. Needs at least two people. (Separate from “sync with player”, which only shares the fill timer.)</small>
                         </label>
                         {!r.isPlayer && (devices || []).some(d => d.deviceType === 'PUMP' && !d.isPrimaryPump) && (
                           <label className="ss-field">
@@ -2246,10 +2127,9 @@ Write only the scenario description itself, no explanations.`;
         {/* ---- Directions: every source of text that steers this card's writing, in one place ---- */}
         {!isInstructorMode && (() => {
           const defProf = (activeStory?.checkpointProfiles || []).find(p => p.id === activeStory?.defaultCheckpointProfileId) || (activeStory?.checkpointProfiles || [])[0];
-          const setDefRules = (v) => updateStoryField('checkpointProfiles', (activeStory?.checkpointProfiles || []).map(p => (p.id === defProf?.id ? { ...p, rules: v } : p)));
-          const beatsAll = (activeStory?.beatSets || []).flatMap(b => b.beats || []);
-          const steerBeats = beatsAll.filter(b => String(b.steer || '').trim()).length;
-          const evSteers = (activeStory?.events || []).filter(e => e.steer?.text || (e.direction?.pick && e.direction.pick !== 'off')).length;
+          const setDefRules = (v) => (defProf
+    ? updateStoryField('checkpointProfiles', (activeStory?.checkpointProfiles || []).map(p => (p.id === defProf.id ? { ...p, rules: v } : p)))
+    : updateStoryField('checkpointProfiles', [{ id: `prof-${Date.now().toString(36)}`, name: 'Scene', rules: v }]));
           const libCount = (formData.constantReminders || formData.globalReminders || []).length;
           const memberVoices = members.slice(1).filter(m => m.hardInstruct).length;
           return (
@@ -2268,11 +2148,9 @@ Write only the scenario description itself, no explanations.`;
               <DirRow title="Author's Note" when={`every reply, a few messages from the end`} where="only here (new cards start from Settings → Global → Default Author's Note)">
                 <textarea rows={3} value={formData.authorsNote || ''} onChange={(e) => set({ authorsNote: e.target.value })} />
               </DirRow>
-              {defProf && (
-                <DirRow title="Scene rules" when="every reply while this scene profile is active" where="Scene tab">
-                  <textarea rows={2} value={defProf.rules || ''} onChange={(e) => setDefRules(e.target.value)} placeholder="Always-on rules for this story (e.g. no one leaves the room)" />
-                </DirRow>
-              )}
+              <DirRow title="Scene rules" when="every reply" where="only here">
+                <textarea rows={2} value={defProf?.rules || ''} onChange={(e) => setDefRules(e.target.value)} placeholder="Always-on rules for this story (e.g. no one leaves the room)" />
+              </DirRow>
               <DirRow title="Traits & obsessions" when="every reply (traits strength), obsessions now and then" where={isGroup ? 'Members tab (per member)' : 'Traits & Desires / Main tabs'}>
                 <span className="section-hint">{Object.values(activeStory?.attributes || {}).some(v => Number(v) > 0) ? 'Trait sliders set.' : 'No trait sliders set.'} {String(formData.obsessions || '').trim() ? 'Obsessions set.' : 'No obsessions.'}</span>
               </DirRow>
@@ -2281,8 +2159,8 @@ Write only the scenario description itself, no explanations.`;
                   <span className="section-hint">{memberVoices} member(s) with their own Hard Instruct · {Object.keys(formData.interactions || {}).length} with interactions set.</span>
                 </DirRow>
               )}
-              <DirRow title="Story direction from beats & events" when="while a beat's range holds / for N replies after an event" where="Beats & Events tab">
-                <span className="section-hint">{steerBeats} beat(s) with steer text · {evSteers} event(s) with steers or direction picks.</span>
+              <DirRow title="Story Rules" when="when each rule fires · range rules steer every reply in range" where="Story Rules tab">
+                <span className="section-hint">{(activeStory?.rules || []).length} rule(s) · {(activeStory?.rules || []).filter(r => (r.do || []).some(x => x?.type === 'direct')).length} with story directions.</span>
               </DirRow>
               <DirRow title="Library & dictionary entries" when="when their keywords come up (sticky / cooldown / delay optional)" where="Library tab · Dictionary page">
                 <span className="section-hint">{libCount} card entr{libCount === 1 ? 'y' : 'ies'} · {(activeStory?.dictionaryGroupIds || []).length} dictionary group(s) ticked.</span>
@@ -2327,51 +2205,35 @@ Write only the scenario description itself, no explanations.`;
         {/* ---- Scene: Session Start, Intro, Event Triggers, pump type and rules (moved out of Checkpoints) ---- */}
         {!isInstructorMode && (
           <div className="modal-body character-modal-body" style={{ display: activeTab === 'scene' ? 'block' : 'none' }}>
-            <p className="section-hint" style={{ marginTop: 0 }}>How the session opens and what runs regardless of capacity. Capacity-driven story beats live in <strong>Beats &amp; Events</strong>.</p>
+            <p className="section-hint" style={{ marginTop: 0 }}>How each session starts. Everything that <em>happens</em> during the story — including what runs when the session opens — is a rule on the <strong>Story Rules</strong> tab.</p>
             {renderSessionSetup(false)}
-            <h4 style={{ margin: '16px 0 4px' }}>Scripts</h4>
-            {activeStory
-              ? <CheckpointProfiles section="scene" story={activeStory} updateStory={updateStoryField} defaultPumpType={formData.defaultPumpType}
-                  cardName={formData.name || 'card'}
-                  rowProps={{ isPumpable: pumpUiActive, members, onForkClosure: forkTreeClosure, cardGames: formData.miniGames || [] }} />
-              : <p className="section-hint">No story yet.</p>}
           </div>
         )}
 
-        {/* ---- Beats & Events (redesigned checkpoint system; the old Checkpoints tab keeps working alongside) ---- */}
-        <div className="modal-body character-modal-body" style={{ display: activeTab === 'beats' ? 'block' : 'none' }}>
+        {/* ---- Story Rules: the one automation system (WHEN → ONLY IF → DO) ---- */}
+        <div className="modal-body character-modal-body" style={{ display: activeTab === 'rules' ? 'block' : 'none' }}>
           {activeStory ? (
-            <StoryBeatsEvents
-              story={activeStory}
-              updateStory={updateStoryField}
-              bodies={[
+            <RulesEditor
+              rules={activeStory.rules || []}
+              onChange={(next) => updateStoryField('rules', next)}
+              people={[
                 { key: 'player', name: 'Player' },
                 ...(isGroup
                   ? members.filter(m => m?.name).map(m => ({ key: m.id === members[0]?.id ? 'base' : m.id, name: m.name }))
                   : [{ key: 'base', name: formData.name || 'Character' }]),
               ]}
-              cardName={formData.name || 'card'}
-              rowProps={{ isPumpable: pumpUiActive, members, onForkClosure: forkTreeClosure, cardGames: formData.miniGames || [] }}
+              greetings={activeStory.welcomeMessages || []}
+              libraryRules={libraryRules}
+              linkedIds={activeStory.linkedRules || []}
+              onLinkedChange={(ids) => updateStoryField('linkedRules', ids)}
+              ctx={{
+                items: storyItems,
+                games: [...(formData.miniGames || []), ...ruleGames.filter(g => !(formData.miniGames || []).some(x => x.id === g.id))],
+                devices: (devices || []).map(d => ({ value: d.id || d.deviceId || d.ip, label: d.label || d.name || d.id })),
+                skins: availableSkins,
+              }}
             />
           ) : <p className="section-hint">No story yet.</p>}
-        </div>
-
-        {/* ---- Checkpoints (shared component; instructor vs standard data kept separate via the stash) ---- */}
-        <div className="modal-body character-modal-body" style={{ display: activeTab === 'checkpoints' ? 'block' : 'none' }}>
-          {(() => {
-            // Checkpoints are per STORY (group members no longer have their own sets).
-            const ckptStory = activeStory;
-            const ckptUpdate = updateStoryField;
-            return (
-              <>
-                {ckptStory
-                  ? <CheckpointProfiles section={isInstructorMode ? 'all' : 'ranges'} story={ckptStory} updateStory={ckptUpdate} defaultPumpType={formData.defaultPumpType}
-                      cardName={formData.name || 'card'}
-                      rowProps={{ isPumpable: pumpUiActive, members, onForkClosure: forkTreeClosure, cardGames: formData.miniGames || [] }} />
-                  : <p className="section-hint">No story yet.</p>}
-              </>
-            );
-          })()}
         </div>
 
         {/* ---- Library (matches the release single-char Library tab: the lorebook-format
@@ -2598,176 +2460,6 @@ Write only the scenario description itself, no explanations.`;
           </div>
         )}
 
-        {/* ---- Custom Buttons (shared events/buttons editor) ---- */}
-        <div className="modal-body character-modal-body" style={{ display: activeTab === 'events' ? 'block' : 'none' }}>
-          <div className="events-editor">
-            {!showButtonForm ? (
-              <>
-                {/* Button Sets: swap whole sets of buttons on the fly. Isolated by card mode. */}
-                <div className="checkpoint-profile-bar" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-                  <span className="section-hint">Button Set <em>({cardMode})</em>:</span>
-                  <select value={formData.activeButtonSetId || ''} onChange={(e) => loadButtonSet(e.target.value)}>
-                    <option value="">(current — unsaved)</option>
-                    {modeButtonSets.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
-                  <button type="button" className="btn btn-sm btn-secondary" onClick={saveButtonSet}>Save as Set</button>
-                  <button type="button" className="btn btn-sm btn-secondary" onClick={updateButtonSet} disabled={!activeButtonSet}>Update</button>
-                  <button type="button" className="btn btn-sm btn-secondary" onClick={renameButtonSet} disabled={!activeButtonSet}>Rename</button>
-                  <button type="button" className="btn btn-sm btn-danger" onClick={deleteButtonSet} disabled={!activeButtonSet}>Delete</button>
-                </div>
-                <p className="section-hint" style={{ marginTop: 0 }}>Load a set to swap this card's buttons on the fly. Sets are separate for single, group, and instructor modes; they are not tied to a version or story.</p>
-
-                <div className="events-header">
-                  <h4>Custom Buttons</h4>
-                  <div className="events-header-actions">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={bakeAllButtonTrees}
-                      title="Fork every button's global tree link into this card (plus its Fire Tree dependencies and referenced MiniGames), so exports keep working on installs without your library. Built-in trees stay linked.">
-                      ⚒ Bake tree links
-                    </button>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={handleAddButton} disabled={buttons.length >= 12}>+ Add Button</button>
-                    {buttons.length >= 12 && <span className="limit-warning">Maximum 12 buttons</span>}
-                  </div>
-                </div>
-                <p className="section-hint">Create buttons here, then assign them to specific stories.</p>
-                <div className="events-list-editor">
-                  {buttons.length === 0 ? (
-                    <p className="empty-message">No buttons yet.</p>
-                  ) : (
-                    buttons.map((button) => (
-                      <div key={button.buttonId} className={`event-item ${button.enabled === false ? 'disabled' : ''} ${button.autoGenerated ? 'auto-generated' : ''}`}>
-                        <label className="toggle-switch">
-                          <input type="checkbox" checked={button.enabled !== false} onChange={(e) => handleToggleButton(button.buttonId, e.target.checked)} />
-                          <span className="toggle-slider"></span>
-                        </label>
-                        <div className="event-info">
-                          <div className={`event-name ${button.enabled === false ? 'strikethrough' : ''}`}>
-                            {button.name} <span style={{ color: '#666' }}>#{button.buttonId}</span>
-                            {button.autoGenerated && <span className="auto-badge">Auto</span>}
-                          </div>
-                          <div className="event-meta">{button.autoGenerated ? 'Linked to flow' : `${button.actions?.length || 0} action(s)`}</div>
-                        </div>
-                        <div className="event-actions">
-                          {!button.autoGenerated ? (
-                            <>
-                              <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleEditButton(button)}>Edit</button>
-                              <button type="button" className="btn btn-sm btn-danger" onClick={() => handleDeleteButton(button.buttonId)}>Delete</button>
-                            </>
-                          ) : (
-                            <span className="auto-managed-hint">Managed by flow</span>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="event-form">
-                <h4>{editingButtonId !== null ? `Edit Button #${editingButtonId}` : `New Button #${buttonForm.buttonId}`}</h4>
-                <div className="form-group">
-                  <label>Button Name *</label>
-                  <input type="text" value={buttonForm.name} onChange={(e) => setButtonForm({ ...buttonForm, name: e.target.value })} placeholder="e.g., 'Quick Inflate'" />
-                </div>
-                {/* Simple mode: a button that is just one Steps script edits it directly (same step editor
-                    as events/beats/scripts). Older action types live under "Advanced". */}
-                {buttonForm.actions.length === 1 && buttonForm.actions[0].type === 'run_tree' && !showButtonAdvanced ? (
-                  <div className="form-group">
-                    <ScopeTreeSection
-                      label="Steps" hint="what this button does, in order"
-                      refValue={buttonForm.actions[0].config.treeRef || (buttonForm.actions[0].config.treeId ? { treeId: buttonForm.actions[0].config.treeId } : undefined)}
-                      onChange={(ref) => handleUpdateAction(0, 'treeRef', ref)}
-                      onForkClosure={forkTreeClosure}
-                      defaultName={`${buttonForm.name || 'Button'} Steps`}
-                      source={`from button: ${buttonForm.name || 'unnamed'}`}
-                      rowProps={{ isPumpable: pumpUiActive, members, profiles: activeStory?.checkpointProfiles || [], cardGames: formData.miniGames || [] }}
-                    />
-                    <button type="button" className="btn btn-sm btn-link" style={{ padding: 0, fontSize: 12, opacity: 0.7 }} onClick={() => setShowButtonAdvanced(true)}>Advanced: older action types…</button>
-                  </div>
-                ) : (
-                <div className="form-group">
-                  <div className="actions-header">
-                    <label>Actions (execute in order)</label>
-                    <button type="button" className="btn btn-sm btn-secondary" onClick={handleAddAction}>+ Add Action</button>
-                  </div>
-                  <div className="actions-list">
-                    {buttonForm.actions.length === 0 ? (
-                      <p className="empty-message">No actions yet.</p>
-                    ) : (
-                      buttonForm.actions.map((action, index) => (
-                        <div key={index} className="action-item">
-                          <div className="action-reorder">
-                            <button type="button" className="btn-icon-small" onClick={() => handleMoveAction(index, 'up')} disabled={index === 0}>▲</button>
-                            <button type="button" className="btn-icon-small" onClick={() => handleMoveAction(index, 'down')} disabled={index === buttonForm.actions.length - 1}>▼</button>
-                          </div>
-                          <div className="action-config">
-                            <select value={action.type} onChange={(e) => handleUpdateAction(index, 'type', e.target.value)}>
-                              <option value="message">Send Message</option>
-                              <option value="turn_on">Turn On Device</option>
-                              <option value="cycle">Cycle Device</option>
-                              <option value="trigger_blocks">Trigger Blocks</option>
-                              <option value="run_tree">Run Trigger Tree</option>
-                            </select>
-                            {action.type === 'message' && (
-                              <>
-                                {isGroup && (
-                                  <select value={action.config.memberId || ''} onChange={(e) => handleUpdateAction(index, 'memberId', e.target.value)} title="Which member sends this message">
-                                    <option value="">Whole group (any member)</option>
-                                    {members.map((m, mi) => <option key={m.id || mi} value={m.id}>{m.name || (mi === 0 ? 'Base character' : `Character ${mi + 1}`)}</option>)}
-                                  </select>
-                                )}
-                                <textarea value={action.config.text || ''} onChange={(e) => handleUpdateAction(index, 'text', e.target.value)} placeholder="Instruction for AI..." rows={2} />
-                              </>
-                            )}
-                            {(action.type === 'turn_on' || action.type === 'cycle') && (
-                              <select value={action.config.device || ''} onChange={(e) => handleUpdateAction(index, 'device', e.target.value)}>
-                                <option value="">Select Device...</option>
-                                <option value="primary_pump">Primary Pump</option>
-                                {devices?.map(d => (
-                                  <option key={d.ip || d.deviceId} value={d.brand === 'govee' ? `govee:${d.deviceId}` : d.brand === 'tuya' ? `tuya:${d.deviceId}` : d.childId ? `${d.ip}:${d.childId}` : d.ip}>
-                                    {d.name || d.alias || d.ip || d.deviceId}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                            {action.type === 'cycle' && (
-                              <div className="cycle-inputs">
-                                <input type="number" value={action.config.duration || 5} onChange={(e) => handleUpdateAction(index, 'duration', parseInt(e.target.value))} placeholder="Duration (s)" min="1" />
-                                <input type="number" value={action.config.interval || 2} onChange={(e) => handleUpdateAction(index, 'interval', parseInt(e.target.value))} placeholder="Interval (s)" min="1" />
-                              </div>
-                            )}
-                            {action.type === 'run_tree' && (
-                              <ScopeTreeSection
-                                label="" hint="build the tree inline, or link a library tree"
-                                refValue={action.config.treeRef || (action.config.treeId ? { treeId: action.config.treeId } : undefined)}
-                                onChange={(ref) => handleUpdateAction(index, 'treeRef', ref)}
-                                onForkClosure={forkTreeClosure}
-                                defaultName={`${buttonForm.name || 'Button'} Tree`}
-                                source={`from button: ${buttonForm.name || 'unnamed'}`}
-                                rowProps={{ isPumpable: pumpUiActive, members, profiles: activeStory?.checkpointProfiles || [], cardGames: formData.miniGames || [] , eventNames: [...new Set((activeStory?.checkpointProfiles || []).flatMap(pr => pr?.treeRefs?.events || []).map(b => b?.name).filter(Boolean))] }}
-                              />
-                            )}
-                            {action.type === 'trigger_blocks' && (
-                              <TriggerBlockComposer value={action.config.blocks || []} onChange={(v) => handleUpdateAction(index, 'blocks', v)}
-                                rowProps={{ isPumpable: pumpUiActive, members, profiles: activeStory?.checkpointProfiles || [], eventNames: [...new Set((activeStory?.checkpointProfiles || []).flatMap(pr => pr?.treeRefs?.events || []).map(b => b?.name).filter(Boolean))] }} />
-                            )}
-                          </div>
-                          <button type="button" className="btn-icon-small" onClick={() => handleDeleteAction(index)} title="Delete">🗑️</button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-                )}
-                <div className="event-form-buttons">
-                  <button type="button" className="btn btn-secondary" onClick={handleCancelButtonEdit}>Cancel</button>
-                  <button type="button" className="btn btn-primary" onClick={handleSaveButton}>{editingButtonId !== null ? 'Update' : 'Create'}</button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* ---- MiniGames tab: bake master-list games onto the card so exports carry them ---- */}
         <div className="modal-body character-modal-body" style={{ display: activeTab === 'minigames' ? 'block' : 'none' }}>
           <div className="form-section">
             <h4>Card MiniGames</h4>
@@ -3559,7 +3251,7 @@ function buildInitial(character, defaultAuthorsNote) {
     characterCalibrationTime: c.characterCalibrationTime || 60,
     charBurstPercent: c.charBurstPercent || 100,
     hideCharBurstFromDetails: c.hideCharBurstFromDetails ?? true,
-    charSyncCalibrationWithPlayer: c.charSyncCalibrationWithPlayer || false,
+    charSyncCalibrationWithPlayer: c.charSyncCalibrationWithPlayer ?? true,
     // Legacy: "unaware" was saved by default for every card; an operator (not inflatable) with
     // Inflate/Pop-Others desires clearly knows — load it as Informed so those fields stay visible.
     charInflateKnowledge: ((c.charInflateKnowledge || 'unaware') === 'unaware' && !c.isPumpable

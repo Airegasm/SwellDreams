@@ -120,9 +120,9 @@ function GettingStartedTab() {
 
             <h4 className="subsection-header">Story Tools</h4>
             <p>
-              Build what happens in a story with <strong>Beats</strong> (a capacity timeline per person),
-              <strong> Events</strong> (reusable story moments, direction picks and devices) and the
-              <strong> Scene</strong> tab (session start, intro, event triggers). See Help → Story Tools.
+              Build what happens in a story with <strong>Story Rules</strong>: <em>when</em> something happens
+              (a capacity point, something said, a button, the session start), <em>only if</em> something holds,
+              <em>do</em> these steps. The <strong>Scene</strong> tab sets how each session starts. See Help → Story Tools.
             </p>
 
             <h4 className="subsection-header">Device Control Modes</h4>

@@ -33,16 +33,11 @@ const mediaStorage = require('./services/media-storage');
 
 // Utilities
 const { createLogger } = require('./utils/logger');
-const { AppError, ValidationError } = require('./utils/errors');
-const validators = require('./utils/validators');
 const { atomicWriteJson } = require('./utils/atomic-write');
 const { isSafeId, assertSafeId } = require('./utils/id-validator');
 const {
   validateCharacter: mwValidateCharacter,
-  validatePersona: mwValidatePersona,
-  validateFlow: mwValidateFlow,
-  validateDevice: mwValidateDevice,
-  validateIdParam: mwValidateIdParam
+  validatePersona: mwValidatePersona
 } = require('./middleware/validate');
 const {
   encrypt,
@@ -1139,6 +1134,7 @@ function validateSpeaker(content, expectedSpeaker, characterName, personaName) {
 
 // Data file paths
 const DATA_FILES = {
+  rulesLibrary: path.join(DATA_DIR, 'rules-library.json'), // shared Story Rules (linked into cards)
   settings: path.join(DATA_DIR, 'settings.json'),
   personas: path.join(DATA_DIR, 'personas.json'),
   characters: path.join(DATA_DIR, 'characters.json'),
@@ -1167,9 +1163,6 @@ function getDeviceKey(device) {
   return device.ip;
 }
 
-// ===== Automatic Pumps (#30) =====
-// Per-pump device-control limit fields (mirror the per-story llmMax* fields).
-const PUMP_LIMIT_FIELDS = ['llmMaxOnDuration', 'llmMaxCycleOnDuration', 'llmMaxCycleRepetitions', 'llmMaxPulseRepetitions', 'llmMaxTimedDuration'];
 // Factory defaults applied to every pump (existing on migration + newly created). A permissive but
 // real per-pump CEILING — generous enough not to clamp typical per-story limits, low enough to be a
 // meaningful safety bound users can tighten per pump. Keep in sync with FACTORY_PUMP_LIMITS in DeviceTab.js.
@@ -1271,10 +1264,6 @@ function getPrimaryPumpDevice(devices) {
   return list.find(d => d.isPrimaryPump === true) || list.find(d => d.deviceType === 'PUMP') || null;
 }
 
-// Alias for backwards compatibility
-function getCalibrationKey(device) {
-  return getDeviceKey(device);
-}
 
 // Canonical primary-pump RUN STATE line for the system prompt. Without it the model invents
 // whether the pump is running (it only ever saw capacity numbers + transition notes). Ground
@@ -1350,10 +1339,22 @@ async function followStoryCharPumps(character, text, settings) {
   try {
     if (!character || !text || !charPumpsFollowStoryOn(character) || !CHAR_PUMP_CUE.test(text)) return;
     const members = character.multiChar?.enabled ? (character.multiChar.characters || []) : [];
-    const targets = [];
+    let targets = [];
     const basePumpable = character.isPumpable || (character.multiChar?.enabled && members[0]?.isPumpable);
-    if (basePumpable) targets.push({ id: '', name: character.name, on: !!charInflationTimer });
-    for (const m of members.slice(1)) if (m?.isPumpable && m.name) targets.push({ id: m.id, name: m.name, on: memberInflationTimers.has(m.id) });
+    if (basePumpable) targets.push({ id: '', key: 'base', name: character.name, on: !!charInflationTimer });
+    for (const m of members.slice(1)) if (m?.isPumpable && m.name) targets.push({ id: m.id, key: m.id, name: m.name, on: memberInflationTimers.has(m.id) });
+    // Pumps that run together switch as ONE, so a per-person misread would drag the whole group.
+    // With the player in the group: leave its members out — the player's pump (the model's deliberate
+    // [pump on]/[pump off]) already drives them, and a misread here would start the REAL pump.
+    // Characters only: one question for the whole group instead of one per person.
+    const together = pumpTogetherKeys(character);
+    if (together.length >= 2) {
+      const inGroup = targets.filter(t => together.includes(t.key));
+      targets = targets.filter(t => !together.includes(t.key));
+      if (!together.includes('player') && inGroup.length >= 2) {
+        targets.push({ group: inGroup, name: 'Group', label: `Group = ${inGroup.map(t => t.name).join(', ')} (their pumps run together as one)`, on: inGroup.some(t => t.on) });
+      }
+    }
     if (!targets.length) return;
     await waitForLlmIdle();
     const prompt = `Read this roleplay passage. For each person listed, decide whether the passage shows inflation of THAT person being started or stopped right now (a pump switched on/off, air or liquid starting/stopping flowing into them, a nozzle connected or pulled out).
@@ -1362,7 +1363,7 @@ PASSAGE:
 """${String(text).slice(-2500)}"""
 
 PEOPLE (current pump state):
-${targets.map(t => `- ${t.name} (currently ${t.on ? 'ON' : 'OFF'})`).join('\n')}
+${targets.map(t => `- ${t.label || t.name} (currently ${t.on ? 'ON' : 'OFF'})`).join('\n')}
 
 Answer with one line per person, nothing else, exactly in this form:
 ${targets.map(t => `${t.name}: ON | OFF | SAME`).join('\n')}
@@ -1374,6 +1375,16 @@ ON = for someone currently OFF: the passage explicitly shows their pump being sw
       const first = String(t.name).split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const m = out.match(new RegExp(`${first}[^:\\n]*:\\s*\\**\\s*(ON|OFF|SAME)`, 'i'));
       const verdict = m ? m[1].toUpperCase() : 'SAME';
+      if (t.group) {
+        if (verdict === 'ON' && !t.on && calTime) {
+          console.log(`[CharPumpStory] together-group (${t.group.map(g => g.name).join(', ')}): story turned their pumps ON`);
+          for (const g of t.group) if (!g.on) { if (!g.id) startCharacterInflation(calTime, character.charBurstPercent || 100); else startMemberInflation(g.id, g.name, calTime, character.charBurstPercent || 100); }
+        } else if (verdict === 'OFF' && t.on) {
+          console.log(`[CharPumpStory] together-group (${t.group.map(g => g.name).join(', ')}): story turned their pumps OFF`);
+          for (const g of t.group) if (g.on) { if (!g.id) stopCharacterInflation(); else stopMemberInflation(g.id); }
+        }
+        continue;
+      }
       if (verdict === 'ON' && !t.on && calTime) {
         console.log(`[CharPumpStory] ${t.name}: story turned their pump ON`);
         if (!t.id) startCharacterInflation(calTime, character.charBurstPercent || 100);
@@ -1752,19 +1763,6 @@ async function awaitTimedPumpCompletion(id, secs) {
   }
 }
 
-// Effective max pump-ON seconds for automated/checkpoint/trigger pump firing. The PRIMARY pump's
-// own limit (per-device, via getCharacterLimits) takes priority, then it is capped by the global
-// LLM device-control max. Mirrors the clamp the LLM [pump on] path already applies.
-function effectiveMaxOnSeconds(settings) {
-  const s = settings || loadData(DATA_FILES.settings) || {};
-  const globalMax = Number(s.globalCharacterControls?.llmDeviceControlMaxSeconds) || 30;
-  const deviceMax = Number(getCharacterLimits(null)?.llmMaxOnDuration) || 5;
-  // Checkpoint range LIMIT SWITCH takes precedence when set and lower: checkpoint → per-pump → global.
-  let eff = Math.max(1, Math.min(deviceMax, globalMax));
-  const rangeCap = sessionState.rangePumpCapSecs;
-  if (Number.isFinite(rangeCap) && rangeCap > 0) eff = Math.max(1, Math.min(eff, rangeCap));
-  return eff;
-}
 
 // A pump must NOT start when capacity is at/above 100% and over-inflation is not allowed.
 function pumpBlockedByCapacity(settings) {
@@ -1790,29 +1788,6 @@ async function reassertLatchedPump() {
   } catch (e) { console.error('[LatchedPump] re-assert failed:', e?.message || e); }
 }
 
-// Fire the primary pump for a checkpoint-injection action ({mode:'timed'|'cycle', duration, cycles}).
-async function firePrimaryPump(action) {
-  if (!action) return;
-  // Never fire past the capacity ceiling unless over-inflation is enabled (matches the other paths).
-  if (pumpBlockedByCapacity()) {
-    console.log('[FirePump] Blocked — capacity at ceiling and over-inflation not allowed');
-    return;
-  }
-  const devices = loadData(DATA_FILES.devices) || [];
-  const pump = getPrimaryPumpDevice(devices);
-  if (!pump) return;
-  const id = resolveControlId(pump);
-  // Clamp the on-time to the effective limit (per-device first, then global).
-  const dur = Math.min(Number(action.duration) || 5, effectiveMaxOnSeconds());
-  if (action.mode === 'cycle') {
-    const cycles = Number(action.cycles) || 3;
-    await deviceService.startCycle(id, { duration: dur, interval: dur, cycles }, pump);
-    exemptForcedRun(id); // checkpoint-fired cycle = forced run
-  } else {
-    await timedPumpOn(id, pump, dur);
-  }
-  broadcast('ai_device_control', { device: 'pump', action: action.mode || 'timed', deviceName: pump.label || pump.name || 'Pump' });
-}
 
 // Auto-pump pacing for electric/auto instructor ranges. Drives [pump on] on a paced
 // cadence: every N assistant replies ("messages between ON") it turns the pump on for the
@@ -2028,15 +2003,6 @@ function saveFlow(flow) {
   updateFlowIndex(flow);
 }
 
-// Delete flow file + remove from index
-function deleteFlowFile(flowId) {
-  assertSafeId(flowId);
-  const flowPath = path.join(FLOWS_DIR, `${flowId}.json`);
-  if (fs.existsSync(flowPath)) {
-    fs.unlinkSync(flowPath);
-  }
-  removeFromFlowIndex(flowId);
-}
 
 // Update/add entry in index
 function updateFlowIndex(flow) {
@@ -2056,12 +2022,6 @@ function updateFlowIndex(flow) {
   saveFlowsIndex(index);
 }
 
-// Remove entry from index
-function removeFromFlowIndex(flowId) {
-  const index = loadFlowsIndex();
-  const filtered = index.filter(f => f.id !== flowId);
-  saveFlowsIndex(filtered);
-}
 
 // Load multiple flows by ID array
 function loadFlows(flowIds) {
@@ -2710,10 +2670,6 @@ function loadAllPersonas() {
   return personas;
 }
 
-// Check if per-persona folder storage is active
-function isPerPersonaStorageActive() {
-  return fs.existsSync(path.join(PERSONAS_DIR, 'personas-index.json'));
-}
 
 // Rebuild personas index from actual files on disk
 function rebuildPersonasIndex() {
@@ -3369,7 +3325,6 @@ const DEFAULT_SETTINGS = {
   ]
 };
 
-const DEFAULT_PERSONAS = [];
 const DEFAULT_CHARACTERS = [];
 const DEFAULT_DEVICES = [];
 const DEFAULT_FLOWS = [];
@@ -3916,7 +3871,7 @@ async function migrateNewFieldDefaults() {
     isPumpable: false,
     characterCalibrationTime: 60,
     charBurstPercent: 100,
-    charSyncCalibrationWithPlayer: false,
+    charSyncCalibrationWithPlayer: true, // character pump timers follow the player's calibration unless switched off
     charInflateKnowledge: 'unaware',
     charInflateDesire: 'neutral',
     charPopDesire: 'terrified',
@@ -4117,53 +4072,8 @@ const firedCheckpointTriggers = new Set();
 /**
  * Get the range key for a capacity value
  */
-function capacityToRangeKey(capacity) {
-  if (capacity <= 10) return '1-10'; // first range now starts at 0% (no separate pre-inflation gate)
-  if (capacity <= 20) return '11-20';
-  if (capacity <= 30) return '21-30';
-  if (capacity <= 40) return '31-40';
-  if (capacity <= 50) return '41-50';
-  if (capacity <= 60) return '51-60';
-  if (capacity <= 70) return '61-70';
-  if (capacity <= 80) return '71-80';
-  if (capacity <= 90) return '81-90';
-  if (capacity <= 100) return '91-100';
-  return '100+';
-}
 
-// ---- Checkpoint group on/off (per range group + the Event Triggers group) ----
-// Card default: profile.treeRefs.rangeDisabled = { '1-10': true, ... } / treeRefs.eventsDisabled
-// (absent = ON — new cards start all-enabled). A Checkpoint Control tree block writes a
-// SESSION-scoped override ('on'|'off') that wins over the card until session reset — so an
-// endgame tree can silence range checkpoints/events for the rest of the session (or re-arm them).
-const CHECKPOINT_RANGE_KEYS = ['1-10', '11-20', '21-30', '31-40', '41-50', '51-60', '61-70', '71-80', '81-90', '91-100', '100+'];
-function checkpointGroupEnabled(kind, key, character) {
-  const cc = sessionState.checkpointControl;
-  if (kind === 'events') {
-    if (cc?.events) return cc.events === 'on';
-    return character ? resolveScopeRefs(character).eventsDisabled !== true : true;
-  }
-  const ov = cc?.ranges?.[key];
-  if (ov) return ov === 'on';
-  return character ? !(resolveScopeRefs(character).rangeDisabled || {})[key] : true;
-}
-// Strip the axis prefix off a checkpoint-sequence source ('player-41-50' → '41-50').
-function rangeKeyOfSource(source) {
-  return String(source || '').replace(/^(p-)?(player|char)-/, '');
-}
 
-// A range's triggers may be a legacy flat array (treated as all-sequential) or the new
-// { sequential, random } shape. Always returns the normalized shape.
-function normalizeRangeTriggers(val) {
-  if (Array.isArray(val)) return { sequential: val, random: [] };
-  if (val && typeof val === 'object') {
-    return {
-      sequential: Array.isArray(val.sequential) ? val.sequential : [],
-      random: Array.isArray(val.random) ? val.random : [],
-    };
-  }
-  return { sequential: [], random: [] };
-}
 
 /**
  * Execute checkpoint triggers when capacity enters a new range.
@@ -4171,118 +4081,8 @@ function normalizeRangeTriggers(val) {
  * @param {number} oldCapacity - previous capacity
  * @param {number} newCapacity - current capacity
  */
-// Fire a sequential list of checkpoint triggers from startIdx. On hitting an await gate
-// (await_pump / await_input), stash the REMAINING triggers in pendingRangeAwait and PAUSE —
-// handleManualPump (pump) or a matching player message (input) resumes the rest. Mirrors the
-// tree pause_resume pattern. resumeTriggerSequence() continues a paused sequence.
-async function fireTriggerSequence(triggers, startIdx, source, character, settings) {
-  // Gauge freeze while the chain executes (incl. its LLM generations): nested calls
-  // (capacity_inrange) stack the counter; the finally + outermost check below unwind it.
-  sessionState.triggerChainDepth = (sessionState.triggerChainDepth || 0) + 1;
-  try {
-    return await fireTriggerSequenceInner(triggers, startIdx, source, character, settings);
-  } finally {
-    sessionState.triggerChainDepth = Math.max(0, (sessionState.triggerChainDepth || 1) - 1);
-    // Outermost chain finished: if a Fire% gate is armed and its target was already met while we
-    // were frozen, fire it now (tryResumeCapacityGate self-guards on gate/freeze/capacity).
-    if (sessionState.triggerChainDepth === 0) {
-      Promise.resolve(tryResumeCapacityGate()).catch(e => console.error('[Fire% resume] post-chain failed:', e?.message || e));
-    }
-  }
-}
 
-async function fireTriggerSequenceInner(triggers, startIdx, source, character, settings) {
-  const seqEpoch = triggerSeqEpoch; // a Cancel Current block bumps the epoch — this run stops at its next step
-  // Whose capacity a Fire% gate compares against (player vs character), derived from the range key.
-  // includes() so persona keys ('p-char-11-20') resolve to the char axis too, not just 'char-…'.
-  const gateType = String(source || '').includes('char-') ? 'char' : 'player';
-  // "Next" (>>) gate: when a sequence fires two+ GENERATED messages back-to-back, pause between them so
-  // the player can read one before the next starts (they take time to generate and can spam). Only
-  // message actions gate. lastWasMessage is per-run: on resume the first action already got the >>
-  // press, so it fires immediately and never re-gates.
-  const isMsgAction = (t) => t && (t.type === 'ai_message' || t.type === 'ai_message_member' || t.type === 'impersonate');
-  let lastWasMessage = false;
-  for (let i = startIdx; i < (triggers || []).length; i++) {
-    if (seqEpoch !== triggerSeqEpoch) { console.log(`[Trigger/${source}] sequence aborted — Cancel Current fired`); return; }
-    const trg = triggers[i];
-    // Fire% gate: pause the sequence until capacity reaches this trigger's exact %. No-Fire%
-    // triggers fire as soon as the sequence reaches them; a Fire% trigger holds the rest of the
-    // sequence until that % is hit, then fires and continues (resumed by executeCheckpointTriggers).
-    const fp = Number(trg.firePercent);
-    if (Number.isFinite(fp) && fp > 0) {
-      const cap = gateType === 'char' ? (sessionState.characterCapacity || 0) : (sessionState.capacity || 0);
-      if (cap < fp) {
-        sessionState.pendingCapacityGate = { kind: 'capacity', type: gateType, target: fp, rest: triggers.slice(i), source, characterId: character.id };
-        broadcast('capacity_gate', { active: true, target: fp, gateType, now: cap });
-        console.log(`[Trigger/${source}] Fire% gate — holding sequence until capacity reaches ${fp}% (now ${cap}%)`);
-        return;
-      }
-    }
-    // Capacity In-Range block: a synchronous branch. Runs its NESTED triggers only when current
-    // capacity is in [min,max]; otherwise the block is skipped. Stack several with non-overlapping
-    // ranges to switch behaviour by capacity (exactly one block applies).
-    if (trg.type === 'capacity_inrange') {
-      const lo = Number.isFinite(Number(trg.min)) ? Number(trg.min) : 0;
-      const hi = Number.isFinite(Number(trg.max)) ? Number(trg.max) : 200;
-      const cap = gateType === 'char' ? (sessionState.characterCapacity || 0) : (sessionState.capacity || 0);
-      const block = Array.isArray(trg.triggers) ? trg.triggers : [];
-      if (cap >= lo && cap <= hi) {
-        console.log(`[Trigger/${source}] Capacity In-Range [${lo}-${hi}] — ${cap}% in range, running ${block.length} nested action(s)`);
-        const awaitBefore = sessionState.pendingRangeAwait, gateBefore = sessionState.pendingCapacityGate;
-        await fireTriggerSequence(block, 0, source, character, settings);
-        // If the nested block ARMED a gate (await/Fire%/next), STOP this outer sequence — continuing
-        // would fire outer triggers over the armed gate, and a later outer await would clobber the
-        // single pendingRangeAwait slot (the nested rest would be silently lost).
-        if ((sessionState.pendingRangeAwait && sessionState.pendingRangeAwait !== awaitBefore) ||
-            (sessionState.pendingCapacityGate && sessionState.pendingCapacityGate !== gateBefore)) {
-          console.log(`[Trigger/${source}] Nested In-Range block armed a gate — halting the outer sequence (place outer follow-ups inside the block)`);
-          return;
-        }
-      } else {
-        console.log(`[Trigger/${source}] Capacity In-Range [${lo}-${hi}] — ${cap}% out of range, skipping block`);
-      }
-      continue;
-    }
-    if (trg.type === 'await_pump') {
-      const target = Math.max(1, parseInt(trg.count, 10) || 1);
-      sessionState.pendingRangeAwait = { kind: 'pump', target, count: 0, rest: triggers.slice(i + 1), source, characterId: character.id };
-      broadcast('await_state', { kind: 'pump', target, count: 0 });
-      console.log(`[Trigger/${source}] Await Pump Amount armed — needs ${target} pump(s)`);
-      return;
-    }
-    if (trg.type === 'await_input') {
-      const words = String(trg.words || '').split(',').map(w => w.trim()).filter(Boolean);
-      // Who may satisfy the keyword gate: 'player' (default), 'char', or 'either'.
-      const speaker = ['player', 'char', 'either'].includes(trg.speaker) ? trg.speaker : 'player';
-      const mandatory = trg.mandatory === true; // Mandatory = no Dismiss; the player must say one of the words
-      sessionState.pendingRangeAwait = { kind: 'input', words, speaker, mandatory, rest: triggers.slice(i + 1), source, characterId: character.id };
-      broadcast('await_state', { kind: 'input', words, speaker, mandatory });
-      console.log(`[Trigger/${source}] Await Input armed — words: ${words.join(', ')} (speaker: ${speaker})`);
-      return;
-    }
-    // Next gate: hold before a message that follows another message in this run, until the player hits >>.
-    if (isMsgAction(trg) && lastWasMessage) {
-      sessionState.pendingRangeAwait = { kind: 'next', rest: triggers.slice(i), source, characterId: character.id };
-      broadcast('next_gate', { active: true });
-      console.log(`[Trigger/${source}] Next gate — holding before a consecutive message; waiting for player >>`);
-      return;
-    }
-    await executeTrigger(trg, source, character, settings);
-    if (isMsgAction(trg)) lastWasMessage = true;
-  }
-}
 
-// Resume a paused await sequence (the stashed `rest` triggers). Reloads the character fresh.
-async function resumeTriggerSequence(pending) {
-  if (!pending) return;
-  sessionState.pendingRangeAwait = null;
-  broadcast('await_state', null);
-  const settings = loadData(DATA_FILES.settings);
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === pending.characterId);
-  if (!character) return;
-  await fireTriggerSequence(pending.rest, 0, pending.source, character, settings);
-}
 
 // ---- WAIT / next-gate coordination: keep the Fire% gate and the pump paused while a ">>" gate is open ----
 // True while a ">>" message/next-gate is holding a sequence (checkpoint 'next', individual 'next-individual',
@@ -4316,165 +4116,10 @@ function isGaugeFrozen() {
 // GAUGE is frozen in handlePumpRuntime (wait-period runtime is discarded, never banked), so capacity
 // holds where it froze and resumes there when the WAIT clears — never a catch-up jump.
 
-// ---- On-entry range TREES -------------------------------------------------------------------
-// Fire the new band's range TREE the moment capacity ENTERS it (standalone delivery), instead of
-// waiting for the next reply turn — e.g. a Pct% (until) pump run pushing into 31-40 plays that
-// band's tree immediately. Uses the same refs/toggles and the same scopeKey as the per-reply run
-// (runActiveRangeTrees), so `once` nodes fired on entry stay fired on later reply turns. If the
-// scene is stalled (trigger chain executing, popup open, ">>" gate), the entry is queued in
-// sessionState.pendingRangeTreeEntry and flushed when the stall clears. Returns true if it RAN.
-async function fireRangeTreeOnEntry(type, oldCapacity, newCapacity, character, settings) {
-  const oldKey = capacityToRangeKey(oldCapacity || 0);
-  const newKey = capacityToRangeKey(newCapacity || 0);
-  if (oldKey === newKey) return false; // no band crossing this tick
-  if (sessionState.introActive) return false; // the gated intro owns the scene
-  if (sessionState.sessionStartActive || sessionState.pendingIntroStart) return false; // session-start chain owns the scene (the band's tree still runs per-reply later)
-  if (!checkpointsEnabledFor(character)) return false;
-  if (type === 'char' && (isInstructor(character) || !character.isPumpable)) return false; // mirrors runActiveRangeTrees' char-axis rule
-  if (!checkpointGroupEnabled('range', newKey, character)) return false; // group toggled off → silent band
-  const treeIndex = buildTreeIndex(character);
-  const tree = resolveRefTree((resolveScopeRefs(character).ranges || {})[`${type}-${newKey}`], treeIndex);
-  if (!tree) return false; // no tree authored for this band
-  if (isGaugeFrozen()) { // mid-chain / popup open — queue it (one slot; the latest crossing wins)
-    sessionState.pendingRangeTreeEntry = { type, key: newKey, characterId: character.id };
-    console.log(`[CheckpointTriggers] Range tree ${type}-${newKey} entry queued behind an open stall`);
-    return false;
-  }
-  console.log(`[CheckpointTriggers] Capacity entered ${newKey} — firing its range tree on entry`);
-  await runTreeScope(tree, `range:${type}:${newKey}`, character, settings, { delivery: 'standalone', treeIndex });
-  return true;
-}
 
-// Flush a queued band-entry tree once the stall that deferred it clears. Dropped silently if
-// capacity has since left the band (the band's own crossing would have re-queued it anyway).
-async function tryFireQueuedRangeTreeEntry() {
-  const q = sessionState.pendingRangeTreeEntry;
-  if (!q || isGaugeFrozen()) return;
-  const cap = q.type === 'char' ? (sessionState.characterCapacity || 0) : (sessionState.capacity || 0);
-  if (capacityToRangeKey(cap) !== q.key) { sessionState.pendingRangeTreeEntry = null; return; }
-  sessionState.pendingRangeTreeEntry = null;
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === q.characterId) || null;
-  if (!character) return;
-  if (!checkpointGroupEnabled('range', q.key, character)) return;
-  const treeIndex = buildTreeIndex(character);
-  const tree = resolveRefTree((resolveScopeRefs(character).ranges || {})[`${q.type}-${q.key}`], treeIndex);
-  if (!tree) return;
-  console.log(`[CheckpointTriggers] Firing queued range-tree entry ${q.type}-${q.key} — stall cleared`);
-  await runTreeScope(tree, `range:${q.type}:${q.key}`, character, settings, { delivery: 'standalone', treeIndex });
-}
 
-// After a WAIT clears, fire a queued Fire% gate whose capacity target is now met (queued behind the WAIT).
-async function tryResumeCapacityGate() {
-  // Deferred band-entry tree flushes first (it may re-stall the scene; the Fire% check below re-guards).
-  try { await tryFireQueuedRangeTreeEntry(); }
-  catch (e) { console.error('[CheckpointTriggers] queued range-tree entry failed:', e?.message || e); }
-  const cg = sessionState.pendingCapacityGate;
-  if (!cg || isGaugeFrozen()) return; // still stalled (>>/choice/game/input gate or an executing chain)
-  const cap = cg.type === 'char' ? (sessionState.characterCapacity || 0) : (sessionState.capacity || 0);
-  if (cap < cg.target) return; // not reached yet
-  sessionState.pendingCapacityGate = null;
-  broadcast('capacity_gate', { active: false });
-  console.log(`[CheckpointTriggers] Fire% gate (${cg.target}%) resuming — WAIT cleared, capacity ${cap}%`);
-  await resumeTriggerSequence(cg).catch(err => console.error('[Fire% resume] failed:', err?.message || err));
-}
 
-// Try to satisfy a pending Await Input keyword gate from a message. `speaker` is who spoke
-// ('player' or 'char'); the gate only resolves if its configured speaker allows it.
-async function tryResolveAwaitInput(content, speaker) {
-  const pa = sessionState.pendingRangeAwait;
-  if (!pa || pa.kind !== 'input') return;
-  const allowed = pa.speaker || 'player';
-  if (allowed !== 'either' && allowed !== speaker) return;
-  const lc = String(content || '').toLowerCase();
-  if ((pa.words || []).some(w => w && lc.includes(w.toLowerCase()))) {
-    console.log(`[AwaitInput] matched by ${speaker} — resuming sequence`);
-    await resumeTriggerSequence(pa).catch(err => console.error('[AwaitInput] resume failed:', err?.message || err));
-  }
-}
 
-async function executeCheckpointTriggers(type, oldCapacity, newCapacity) {
-  // Get the active character and story
-  const settings = loadData(DATA_FILES.settings);
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const activeCharacter = characters.find(c => c.id === settings?.activeCharacterId);
-  if (!activeCharacter) return;
-
-  const activeStory = activeCharacter.stories?.find(s => s.id === activeCharacter.activeStoryId) || activeCharacter.stories?.[0];
-  if (activeStory?.checkpointsEnabled === false) return; // "Enable Checkpoints" tickbox off → no checkpoint triggers
-
-  // On-entry range TREE (modern system): fire the band's tree the moment capacity enters it,
-  // so a pump run (e.g. Pct% until) crossing into a new band plays that band's tree immediately
-  // instead of waiting for the next reply turn. Queued behind any open stall.
-  if (await fireRangeTreeOnEntry(type, oldCapacity, newCapacity, activeCharacter, settings)) {
-    // The entry tree ran; if it left the scene stalled (popup / next-gate), don't fire a legacy
-    // sequence on top of it — branch (1) below stays unconsumed and fires on a later tick.
-    if (isGaugeFrozen()) return;
-  }
-
-  // All card types: checkpoint triggers come from the active checkpoint profile (legacy cards
-  // fall back to the story-level set inside getActiveCheckpointProfile).
-  const checkpointTriggers = getActiveProfileRangeTriggers(getActiveCheckpointProfile(activeCharacter)) || {};
-  if (!checkpointTriggers) return;
-
-  const newRange = capacityToRangeKey(newCapacity);
-  const triggerKey = `${type}-${newRange}`;
-  // Group toggle: a disabled range group fires NOTHING on entry (card default or session override).
-  if (!checkpointGroupEnabled('range', newRange, activeCharacter)) {
-    console.log(`[CheckpointTriggers] Range group ${newRange} is toggled OFF — skipping its sequence`);
-    return;
-  }
-  const triggers = normalizeRangeTriggers(checkpointTriggers[triggerKey]).sequential;
-
-  // (1) First time we're in this range (entered from another band OR rising from 0 within the first
-  //     band): run its sequence IN ORDER. No-Fire% triggers fire immediately; a Fire% trigger holds
-  //     the rest until its % is hit (fireTriggerSequence stashes a 'capacity' await). A new populated
-  //     range takes priority over any pending await from a previous range (#21).
-  if (triggers.length > 0 && !firedCheckpointTriggers.has(triggerKey)) {
-    if (sessionState.pendingRangeAwait) {
-      console.log('[CheckpointTriggers] New populated range — aborting pending await from a previous range');
-      if (sessionState.pendingRangeAwait.kind === 'next' || sessionState.pendingRangeAwait.kind === 'next-individual') broadcast('next_gate', { active: false });
-      sessionState.pendingRangeAwait = null;
-      broadcast('await_state', null);
-    }
-    // Same precedence for an armed Fire% gate: the new range's sequence supersedes it. Abort LOUDLY
-    // instead of letting the new sequence overwrite the slot mid-run (rest silently lost).
-    if (sessionState.pendingCapacityGate) {
-      const cg = sessionState.pendingCapacityGate;
-      console.log(`[CheckpointTriggers] New populated range — aborting a pending Fire% gate (${cg.target}%, ${cg.rest?.length ?? 0} queued trigger(s)) from a previous range`);
-      sessionState.pendingCapacityGate = null;
-      broadcast('capacity_gate', { active: false });
-    }
-    firedCheckpointTriggers.add(triggerKey);
-    tlRecord('range', { key: triggerKey });
-    console.log(`[CheckpointTriggers] Starting sequence for ${triggerKey} (${triggers.length} trigger(s))`);
-    await fireTriggerSequence(triggers, 0, triggerKey, activeCharacter, settings);
-    return;
-  }
-
-  // (2) Resume a sequence paused at a Fire% gate once capacity reaches that gate's % — but only when no
-  // message/next-gate WAIT is open. If one is, stay queued and let tryResumeCapacityGate() fire it when
-  // the WAIT clears, so the gated message plays first (and pump-pause keeps capacity from overshooting).
-  const cg = sessionState.pendingCapacityGate;
-  if (cg && cg.type === type && newCapacity >= cg.target) {
-    // The paused sequence's own group may have been toggled off since it armed — drop it.
-    if (!checkpointGroupEnabled('range', rangeKeyOfSource(cg.source), activeCharacter)) {
-      console.log(`[CheckpointTriggers] Fire% gate's source group (${cg.source}) is toggled OFF — dropping the queued sequence`);
-      sessionState.pendingCapacityGate = null;
-      broadcast('capacity_gate', { active: false });
-      return;
-    }
-    if (isGaugeFrozen()) {
-      console.log(`[CheckpointTriggers] Fire% gate (${cg.target}%) met at ${newCapacity}% — queued behind an open stall (gate/choice/game/chain)`);
-    } else {
-      sessionState.pendingCapacityGate = null;
-      broadcast('capacity_gate', { active: false });
-      console.log(`[CheckpointTriggers] Capacity reached Fire% gate (${cg.target}%) — resuming sequence`);
-      await resumeTriggerSequence(cg).catch(err => console.error('[CheckpointTriggers] Fire% resume failed:', err?.message || err));
-    }
-  }
-}
 
 /**
  * Execute persona checkpoint triggers when capacity enters a new range.
@@ -4483,57 +4128,6 @@ async function executeCheckpointTriggers(type, oldCapacity, newCapacity) {
  * @param {number} oldCapacity - previous capacity
  * @param {number} newCapacity - current capacity
  */
-async function executePersonaCheckpointTriggers(type, oldCapacity, newCapacity) {
-  const oldRange = capacityToRangeKey(oldCapacity);
-  const newRange = capacityToRangeKey(newCapacity);
-  if (oldRange === newRange) return;
-  // Session-scoped Checkpoint Control override applies to persona ranges too (card defaults don't —
-  // persona checkpoints are persona-level, so only the runtime kill-switch reaches them).
-  if (!checkpointGroupEnabled('range', newRange, null)) {
-    console.log(`[PersonaCheckpoints] Range group ${newRange} is toggled OFF — skipping`);
-    return;
-  }
-
-  const prefix = type === 'player' ? 'p-player' : 'p-char';
-  const triggerKey = `${prefix}-${newRange}`;
-  if (firedCheckpointTriggers.has(triggerKey)) return;
-
-  const settings = loadData(DATA_FILES.settings);
-  const persona = settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null;
-  if (!persona?.checkpointTriggers) return;
-
-  const triggers = normalizeRangeTriggers(persona.checkpointTriggers[triggerKey]).sequential;
-  if (!triggers || triggers.length === 0) return;
-
-  // Character checkpoint precedence: if a character checkpoint trigger already fired
-  // for this range with the same trigger type, skip the persona version of that type.
-  // Read from the ACTIVE CHECKPOINT PROFILE (same source executeCheckpointTriggers uses) —
-  // this used to read the legacy story-level set, so precedence compared against stale data.
-  const charTriggerKey = `${type}-${newRange}`;
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const activeCharacter = characters.find(c => c.id === settings?.activeCharacterId);
-  const charRangeTriggers = activeCharacter ? (getActiveProfileRangeTriggers(getActiveCheckpointProfile(activeCharacter)) || {}) : {};
-  const charTriggers = normalizeRangeTriggers(charRangeTriggers[charTriggerKey]).sequential;
-  const charTriggerTypes = new Set(charTriggers.map(t => t.type));
-
-  // Filter persona triggers: skip any type that character already handles for this range
-  const filteredTriggers = triggers.filter(t => {
-    if (charTriggerTypes.has(t.type)) {
-      console.log(`[PersonaCheckpointTriggers] Skipping ${t.type} — character checkpoint takes precedence for ${newRange}`);
-      return false;
-    }
-    return true;
-  });
-
-  if (filteredTriggers.length === 0) return;
-
-  firedCheckpointTriggers.add(triggerKey);
-  console.log(`[PersonaCheckpointTriggers] Firing ${filteredTriggers.length} trigger(s) for ${triggerKey} (${triggers.length - filteredTriggers.length} skipped for char precedence)`);
-
-  // Route through the REAL sequence walker (this was a plain executeTrigger loop, so persona
-  // scripts silently lost Fire%, Await Pump/Input, Capacity In-Range, and next-gates).
-  await fireTriggerSequence(filteredTriggers, 0, triggerKey, activeCharacter, settings);
-}
 
 /**
  * Execute a single trigger action. Shared by post-welcome, checkpoint, and future trigger sources.
@@ -4827,7 +4421,6 @@ async function executeTrigger(trigger, source, character, settings) {
           autosaveSession();
           // Player-turn side effects (keyword gates / event trees) — like a real send, but no AI reply.
           await eventEngine.handleEvent('player_speaks', { content: impText }).catch(() => {});
-          await tryResolveAwaitInput(impText, 'player').catch(() => {});
         } else if (impStreamMsg) {
           // Empty generation: with a live prepend keep the bubble (the literal text stands alone);
           // otherwise drop the placeholder.
@@ -5194,23 +4787,7 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
-      case 'custom_device': {
-        // Drive a named Custom Device (Settings → Devices → Custom Devices). Name and seconds both
-        // accept variables. Authored triggers are NOT gated by the AI-control master switch (same
-        // rule as device_on/off actions) — only LLM-emitted [CustomDevice:...] tags are.
-        const cdName = substituteAllVariables(String(trigger.deviceName ?? ''), { isPromptText: true });
-        const cdMode = trigger.mode === 'off' ? 'off' : trigger.mode === 'timed' ? 'timed' : 'on';
-        const cdSecs = cdMode === 'timed' ? Number(substituteAllVariables(String(trigger.seconds ?? ''))) : undefined;
-        await executeCustomDeviceControl(cdName, cdMode, cdSecs, source);
-        break;
-      }
 
-      case 'toggle_pump_always': {
-        // RETIRED — the "pump on every reply" feature is dead (isPumpOnEveryReply hard-returns false).
-        // This trigger no longer re-bakes the pumpOnEveryReply flag into card data (which then lingered
-        // and fired the pump on older builds). No-op.
-        break;
-      }
 
       case 'set_attribute': {
         const activeStory = character.stories?.find(s => s.id === character.activeStoryId) || character.stories?.[0];
@@ -5221,28 +4798,6 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
-      case 'set_response_context': {
-        // Session-scoped Response Generation Context override for the Player, the base character,
-        // or a group member. Clear ⇒ '' (no context at all — also masks the authored card/persona
-        // value); the authored value returns only on session reset. See getResponseContext.
-        const rcs = sessionState.responseContexts = sessionState.responseContexts || {};
-        let rcKey;
-        if (trigger.target === 'player') {
-          rcKey = 'player';
-        } else {
-          const t = resolveMemberRef(trigger.target || '', character);
-          if (t === null) { console.warn(`[Trigger/${source}] set_response_context: target '${trigger.target}' matches no member — skipped`); break; }
-          rcKey = t || 'char';
-        }
-        if (trigger.clear === true) {
-          rcs[rcKey] = '';
-          console.log(`[Trigger/${source}] Response context CLEARED for ${rcKey}`);
-        } else {
-          rcs[rcKey] = substituteAllVariables(String(trigger.text ?? ''), { isPromptText: true });
-          console.log(`[Trigger/${source}] Response context for ${rcKey} = "${rcs[rcKey].slice(0, 80)}"`);
-        }
-        break;
-      }
 
       case 'set_skin': {
         const skinId = trigger.skinId || 'swelldreams-default';
@@ -5257,39 +4812,7 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
-      case 'set_instructor_profile': {
-        // Switch the active instructor checkpoint profile for this session, which may
-        // also flip the pump mode. Reuses the same flip path as pre-req choices.
-        if (trigger.value) {
-          sessionState.activeCheckpointProfileId = trigger.value;
-          if (isInstructor(character)) applyActivePumpType(character);
-          broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: sessionState.preInflationGateMet });
-          console.log(`[Trigger/${source}] Switched instructor profile to ${trigger.value}`);
-        }
-        break;
-      }
 
-      case 'set_range_set': {
-        // Switch the active Range Set within the current checkpoint profile (story switch-ups).
-        // Matches by range-set id or name (case-insensitive).
-        if (trigger.value) {
-          const profile = getActiveCheckpointProfile(character);
-          const target = (profile?.rangeSets || []).find(rs => rs.id === trigger.value || (rs.name || '').toLowerCase() === String(trigger.value).toLowerCase());
-          if (target) {
-            sessionState.activeRangeSetId = target.id;
-            // Converted profile: its range content lives in a beat set — switch that too.
-            if (profile?.migratedToBeats) {
-              const st = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
-              const bs = (st?.beatSets || []).find(b => b.fromRangeSet === target.id);
-              if (bs) { sessionState.activeBeatSetId = bs.id; sessionState.beatFired = {}; }
-            }
-            console.log(`[Trigger/${source}] Switched range set to ${target.name} (${target.id})`);
-          } else {
-            console.log(`[Trigger/${source}] Range set "${trigger.value}" not found in active profile`);
-          }
-        }
-        break;
-      }
 
       case 'set_persona_attribute': {
         const persona = activePersona || (settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null);
@@ -5308,7 +4831,7 @@ async function executeTrigger(trigger, source, character, settings) {
           const current = attrOverride(k)[trigger.trait] ?? authored[trigger.trait] ?? 50;
           const next = Math.max(0, Math.min(100, current + (parseInt(trigger.value) || 0)));
           setSceneSub(k, 'attrs', trigger.trait, next); // session-only
-          console.log(`[Trigger/${source}] Nudged char ${trigger.trait}${trigger.targetMember ? ` (${trigger.targetMember})` : ''}: ${current} → ${store[trigger.trait]}`);
+          console.log(`[Trigger/${source}] Nudged char ${trigger.trait}${trigger.targetMember ? ` (${trigger.targetMember})` : ''}: ${current} → ${next}`);
         }
         break;
       }
@@ -5329,26 +4852,13 @@ async function executeTrigger(trigger, source, character, settings) {
         broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: sessionState.preInflationGateMet });
         break;
 
-      case 'set_pre_req': {
-        // Force the pre-inflation gate status for this session. "met" opens the gate
-        // (LLM pump commands allowed); "unmet" re-arms it (blocks pump until capacity > 0
-        // or a later trigger marks it met).
-        sessionState.preInflationGateMet = (trigger.value !== 'unmet');
-        broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: sessionState.preInflationGateMet });
-        console.log(`[Trigger/${source}] Pre-inflation gate set to ${sessionState.preInflationGateMet ? 'MET' : 'UNMET'}`);
-        break;
-      }
 
-      case 'set_char_capacity':
-        sessionState.characterCapacity = Math.max(0, Math.min(200, parseInt(trigger.value) || 0));
-        broadcast('character_capacity_update', { characterCapacity: sessionState.characterCapacity, elapsed: 0, inflating: !!charInflationTimer });
-        break;
 
       case 'set_scene_state': {
         // Set Scene State: one field (emotion / outfit / restraint) for the player, the base
         // character or a group member. Value accepts macros; empty = clear (restraint/outfit) or
         // neutral (emotion). Feeds [Emotion]/[CharEmotion:x]/[Outfit]/... and the SCENE STATE prompt block.
-        const ssField = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId'].includes(trigger.field) ? trigger.field : 'emotion';
+        const ssField = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId', 'pumpTogether'].includes(trigger.field) ? trigger.field : 'emotion';
         const ssVal = String(substituteAllVariables(String(trigger.value ?? ''), { isPromptText: true }) || '').trim();
         ensureSceneState();
         let ssKey;
@@ -5404,22 +4914,12 @@ async function executeTrigger(trigger, source, character, settings) {
         const hit = sessionState.activeDevices.filter(d => d.on === on && (!want || (d.name || '').toLowerCase() === want));
         sessionState.activeDevices = sessionState.activeDevices.filter(d => !hit.includes(d));
         for (const d of hit) addSteer(d.endText ? `The ${d.name} comes off now: ${d.endText}` : `The ${d.name} is taken off / put away now — describe that briefly, then it is no longer in use.`, 1, `device-off:${d.deviceId}:${d.on}`);
+        for (const d of hit) rulesEngine.onItem(d.deviceId, false).catch(() => {});
         broadcast('active_devices_update', { devices: sessionState.activeDevices });
         break;
       }
 
-      case 'fire_event': {
-        // Fire a saved story Event (steer / direction pick / actions).
-        await fireEvent(String(trigger.value || trigger.eventId || '').trim(), character, settings, `trigger:${source}`);
-        break;
-      }
 
-      case 'set_beat_set': {
-        sessionState.activeBeatSetId = String(trigger.value || trigger.beatSetId || '').trim() || null; // id or name
-        sessionState.beatFired = {}; // a new beat set starts with all its beats armed
-        console.log(`[Trigger/${source}] set_beat_set → ${sessionState.activeBeatSetId || '(default)'}`);
-        break;
-      }
 
       case 'release_button': {
         // Release Button: a persistent button in chat. Optionally starts the pump LOCKED ON (AI offs
@@ -5510,35 +5010,7 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
-      case 'set_pump_mode': {
-        // Never fire past the capacity ceiling unless over-inflation is enabled.
-        if (pumpBlockedByCapacity()) {
-          console.log('[Trigger/set_pump_mode] Blocked — capacity at ceiling and over-inflation not allowed');
-          break;
-        }
-        const devices = loadData(DATA_FILES.devices) || [];
-        const pump = getPrimaryPumpDevice(devices);
-        if (pump) {
-          const id = resolveControlId(pump);
-          const maxOn = effectiveMaxOnSeconds();
-          const dur = Math.min(trigger.duration || 5, maxOn);
-          // 'on' previously turned the pump on with NO auto-off and no clamp (unbounded run while the
-          // safety watchdog is disabled). Route it through the tracked timed mechanism so it always
-          // auto-offs at the effective limit (per-device first, then global) and emergency stop clears it.
-          if (trigger.mode === 'on') await timedPumpOn(id, pump, maxOn);
-          else if (trigger.mode === 'pulse') await deviceService.turnOn(id, pump); // pulse retired → plain ON
-          else if (trigger.mode === 'cycle') await deviceService.startCycle(id, { duration: dur, interval: dur, cycles: 3 }, pump);
-          else if (trigger.mode === 'timed') await timedPumpOn(id, pump, dur);
-          broadcast('ai_device_control', { device: 'pump', action: trigger.mode, deviceName: pump.label || pump.name || 'Pump' });
-        }
-        break;
-      }
 
-      case 'char_pumps_follow_story':
-        // Session-scoped override of the card's "Character pumps follow the story" setting.
-        sessionState.charPumpsStoryOverride = !!trigger.enabled;
-        console.log(`[Trigger/${source}] Char pumps follow story → ${sessionState.charPumpsStoryOverride ? 'ON' : 'OFF'} (session)`);
-        break;
 
       case 'toggle_auto_reply':
         sessionState.autoReply = !!trigger.enabled;
@@ -5559,29 +5031,6 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
-      case 'toggle_pumpable': {
-        // Base character (default) or a group member (targetMember). Saved to the card, like before.
-        const tpRef = resolveMemberRef(trigger.targetMember, character);
-        if (tpRef === null) { console.warn(`[Trigger/${source}] toggle_pumpable: target '${trigger.targetMember}' matches no member — skipped`); break; }
-        const tpMembers = character.multiChar?.characters || [];
-        if (tpRef) {
-          const tpIdx = tpMembers.findIndex(m => m && m.id === tpRef);
-          if (tpIdx < 0) break;
-          tpMembers[tpIdx] = { ...tpMembers[tpIdx], isPumpable: !!trigger.enabled };
-          if (!trigger.enabled) stopMemberInflation(tpRef); // a member taken off the pump stops inflating
-        } else {
-          character.isPumpable = !!trigger.enabled;
-          if (character.multiChar?.enabled && tpMembers[0]) tpMembers[0] = { ...tpMembers[0], isPumpable: !!trigger.enabled };
-          if (trigger.enabled) {
-            if (trigger.sync) character.charSyncCalibrationWithPlayer = true;
-            else if (trigger.calTime) character.characterCalibrationTime = trigger.calTime;
-          } else {
-            stopCharacterInflation();
-          }
-        }
-        await saveCharacterAsync(character);
-        break;
-      }
 
       case 'set_player_burst': {
         const s = loadData(DATA_FILES.settings) || {};
@@ -5596,21 +5045,9 @@ async function executeTrigger(trigger, source, character, settings) {
         await saveCharacterAsync(character);
         break;
 
-      case 'set_char_inflate_desire':
-        setSceneSub('base', 'disp', 'charInflateDesire', trigger.value || 'neutral'); // session-only
-        break;
 
-      case 'set_char_pop_desire':
-        setSceneSub('base', 'disp', 'charPopDesire', trigger.value || 'terrified'); // session-only
-        break;
 
-      case 'set_char_desire_inflate_others':
-        setSceneSub('base', 'disp', 'desireToInflateOthers', trigger.value || 'none'); // session-only
-        break;
 
-      case 'set_char_desire_pop_others':
-        setSceneSub('base', 'disp', 'desireToPopOthers', trigger.value || 'none'); // session-only
-        break;
 
       case 'set_persona_inflate_desire': {
         const persona = activePersona || (settings?.activePersonaId ? loadPersona(settings.activePersonaId) : null);
@@ -5648,8 +5085,7 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
-      case 'toggle_library_entry':
-      case 'toggle_reminder': { // toggle_reminder kept as a back-compat alias for old cards
+      case 'toggle_library_entry': {
         // Targets the LIBRARY system (instructor-library.json groups), which replaced the old
         // per-card constantReminders. Params: groupId + termId ('' = the whole group). Legacy
         // triggers carry only reminderId — resolved as a term id/name across all groups, with a
@@ -5719,17 +5155,6 @@ async function executeTrigger(trigger, source, character, settings) {
         break;
       }
 
-      case 'toast': {
-        // On-screen toast note (top-right, auto-dismisses): pure UI feedback — never enters
-        // chatHistory or the LLM context. Multi-line text renders its newlines; the frontend
-        // maps the preset key to its color combo.
-        const toastText = substituteAllVariables(String(trigger.text ?? '')).trim();
-        if (toastText) {
-          broadcast('trigger_toast', { text: toastText, preset: trigger.preset || 'midnight' });
-          console.log(`[Trigger/${source}] Toast (${trigger.preset || 'midnight'}): ${toastText.split('\n')[0].slice(0, 60)}`);
-        }
-        break;
-      }
 
       case 'flow_var': {
         if (trigger.variable) {
@@ -5765,14 +5190,6 @@ async function executeTrigger(trigger, source, character, settings) {
       }
 
       // ---- Post a player-voice message (verbatim when llmEnhance===false) ----
-      case 'send_player_message': {
-        const text = (trigger.message || trigger.context || '').trim();
-        // This variant IS the verbatim mode (the generated one is 'impersonate'), so it always
-        // suppresses generation — except legacy triggers that explicitly opted INTO enhancement
-        // via the since-removed LLM tickbox (llmEnhance === true).
-        if (text) await eventEngine.broadcast('player_message', { content: applyVerbatimWraps(substituteAllVariables(text), trigger), suppressLlm: trigger.llmEnhance !== true });
-        break;
-      }
 
       // ---- Roll a random number into a Flow variable ----
       case 'random_number': {
@@ -5810,34 +5227,10 @@ async function executeTrigger(trigger, source, character, settings) {
         if (r) await deviceService.stopCycle(r.id, r.device);
         break;
       }
-      case 'pulse_pump': {
-        // Pulse is retired: an old saved Pulse Pump action runs the pump for about as long as its pulses did.
-        await executeTrigger({ type: 'pump_on', duration: String(Math.max(1, Math.min(10, Number(trigger.pulses) || 3))) }, source, character, settings);
-        break;
-      }
 
       // ---- Enable/disable a card button (mirrors the flow toggle_button) ----
-      case 'toggle_button': {
-        if (trigger.buttonId != null && trigger.buttonId !== '') {
-          const chars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-          const ch = chars.find(c => c.id === settings?.activeCharacterId);
-          const btn = ch?.buttons?.find(b => String(b.buttonId) === String(trigger.buttonId));
-          if (btn) {
-            btn.enabled = trigger.action !== 'disable';
-            saveCharacter(ch);
-            broadcastCharacterDelta(ch);
-            console.log(`[Trigger/${source}] toggle_button #${trigger.buttonId} -> ${btn.enabled ? 'enabled' : 'disabled'}`);
-          }
-        }
-        break;
-      }
 
       // ---- Wait N seconds (capped so a tree can't hang the turn forever) ----
-      case 'delay': {
-        const secs = Math.max(0, Math.min(Number(trigger.duration) || 0, 120));
-        if (secs > 0) await new Promise(res => setTimeout(res, secs * 1000));
-        break;
-      }
 
       default:
         console.log(`[Trigger/${source}] Unknown trigger type: ${trigger.type}`);
@@ -5913,12 +5306,9 @@ function startCharacterInflation(calibrationTime, burstPercent = 100) {
     const elapsedRounded = Math.round(elapsed);
 
     if (newCapacity !== sessionState.characterCapacity) {
-      const prevCharCap = sessionState.characterCapacity;
       sessionState.characterCapacity = newCapacity;
       eventEngine.checkCharacterStateChanges({ characterCapacity: newCapacity });
       try {
-        await executeCheckpointTriggers('char', prevCharCap, newCapacity);
-        await executePersonaCheckpointTriggers('char', prevCharCap, newCapacity);
       } catch (err) {
         console.error('[CharInflation] Checkpoint trigger error:', err && err.message ? err.message : err);
       }
@@ -6166,7 +5556,7 @@ function buildCharacterInflationContext(character) {
  * If synced with player, uses the primary pump's calibration time.
  */
 function getCharacterCalibrationTime(character) {
-  if (character?.charSyncCalibrationWithPlayer) {
+  if (character?.charSyncCalibrationWithPlayer !== false) {
     const devices = loadData(DATA_FILES.devices) || [];
     const pump = getPrimaryPumpDevice(devices);
     if (pump?.calibrationTime) return pump.calibrationTime;
@@ -6332,6 +5722,8 @@ function applyCharStartingCapacities(character, story) {
   if (typeof stopSimulatedPump === 'function' && simPumpTimer) stopSimulatedPump();
   sessionState.timedState = [];
   sessionState.storyPumpDisabled = null;
+  if ((sessionState.awayMembers || []).length) sessionState.mutedMembers = (sessionState.mutedMembers || []).filter(id => !sessionState.awayMembers.includes(id)); // away ≠ a manual mute
+  sessionState.awayMembers = [];
   sessionState.activeSteers = [];
   sessionState.lastPick = null;
   sessionState.eventPicks = {};
@@ -6461,6 +5853,15 @@ const fmtCc = (n) => `${Number(n).toLocaleString('en-US')} cc`;
 
 // Compact always-on state line(s) for the reply prompt: only fields that are actually set, so a
 // card that never uses scene state adds nothing.
+// Prompt-cache stability. An LLM server only skips re-reading a prompt up to the first character
+// that differs from the previous one, and the system block sits AHEAD of the whole chat history —
+// so a per-turn dice roll or a mood change written near the top forces a re-read of everything
+// below it (~10k tokens a turn on a long group chat). While buildChatContext is building, the
+// lines that change turn-to-turn are collected here and ride the depth-0 state note (which is
+// re-read every turn anyway) instead. null = not deferring: every other caller of these builders
+// (impersonate, welcome, instructors — none has a state note) keeps the lines inline as before.
+let _turnNotes = null;
+
 function buildSceneStateBlock(character, playerName) {
   ensureSceneState();
   const lines = [];
@@ -6501,7 +5902,9 @@ function buildSceneStateBlock(character, playerName) {
   const factsBlock = facts.length ? `\n=== STORY FACTS (established earlier — stay consistent) ===\n${facts.map(f => `- ${f}`).join('\n')}\n=== END STORY FACTS ===\n` : '';
   const about = buildPersonaProfileBlock(playerName, character) + factsBlock + (sessionState.memoryBlock || '');
   if (!lines.length) return about + steer;
-  return about + `\n=== SCENE STATE (current — stay consistent with this) ===\n${lines.join('\n')}\n=== END SCENE STATE ===\n` + steer;
+  const sceneBlock = `=== SCENE STATE (current — stay consistent with this) ===\n${lines.join('\n')}\n=== END SCENE STATE ===`;
+  if (_turnNotes) { _turnNotes.push(sceneBlock); return about + steer; }
+  return about + `\n${sceneBlock}\n` + steer;
 }
 
 // ============================================
@@ -6645,17 +6048,9 @@ function useStoryDevice(device, on, by, replies, source, endText, roundNotes, op
   broadcast('active_devices_update', { devices: sessionState.activeDevices });
   if (!opts.soft) broadcast('trigger_toast', { text: `${device.name} — in use`, preset: 'midnight' }); // a soft offer toasts once the story uses it
   console.log(`[StoryDevices] ${device.name} in use on ${on}${by ? ` by ${by}` : ''} ${n ? `for ${n} replies` : 'until removed'}`);
+  rulesEngine.onItem(device.id, true).catch(() => {});
 }
 
-// ============================================
-// Events — saved, reusable "what happens" (story.events)
-// ============================================
-// event = { id, name, steer?: { text, replies }, direction?: { options: [{ id, short, text }], pick:
-// 'random'|'char'|'player', replies }, actions?: tree ref { inline } | { treeId } }
-function findStoryEvent(character, eventId) {
-  const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
-  return (story?.events || []).find(e => e && (e.id === eventId || (e.name || '').toLowerCase() === String(eventId || '').toLowerCase())) || null;
-}
 // Ask the AI — in a specific character's voice — to pick `count` options that fit the scene.
 // `context` = what just happened (e.g. another member's pick) so a follow-up can react to it.
 async function pickByChar(pickerName, options, count = 1, context = '') {
@@ -6665,7 +6060,7 @@ async function pickByChar(pickerName, options, count = 1, context = '') {
     const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 16, temperature: 0.3, trimIncompleteSentences: false, streaming: false };
     const tail = (sessionState.chatHistory || []).filter(m => !m.excludeFromContext && m.sender !== 'system').slice(-6)
       .map(m => `${m.characterName || m.senderName || m.sender}: ${String(m.content || '').slice(0, 400)}`).join('\n');
-    const list = options.map((o, i) => `${i + 1}. ${o.short}: ${o.text}`).join('\n');
+    const list = options.map((o, i) => `${i + 1}. ${substituteAllVariables(String(o.short || ''), { isPromptText: true })}: ${substituteAllVariables(String(o.text || ''), { isPromptText: true })}`).join('\n');
     const systemPrompt = `You are ${pickerName || 'the character'}. Pick what you do next in this scene, staying in character. Answer with ONLY ${n === 1 ? 'the number' : `${n} different numbers separated by commas`}.`;
     const prompt = `Scene so far:\n${tail || '(just starting)'}\n${context ? `\nJust now: ${context}\n` : ''}\nOptions:\n${list}\n\n${n === 1 ? 'Number' : `${n} numbers`}:`;
     const r = await llmService.generate({ prompt, systemPrompt, settings: llm });
@@ -6679,36 +6074,6 @@ async function pickByChar(pickerName, options, count = 1, context = '') {
   } catch (e) { console.warn('[Events] char-decides pick failed, falling back to random:', e?.message || e); }
   return options.map((_, i) => i).sort(() => Math.random() - 0.5).slice(0, n);
 }
-async function pickDirectionByChar(character, event, options) {
-  return (await pickByChar(character?.name, options, 1))[0];
-}
-function randomPicks(options, count) {
-  const n = Math.max(1, Math.min(options.length, parseInt(count, 10) || 1));
-  return options.map((_, i) => i).sort(() => Math.random() - 0.5).slice(0, n);
-}
-// Name of whoever makes an event's pick: '' / 'base' = the card's character, a member id, or 'player'.
-function pickerNameFor(card, by) {
-  if (by === 'player') { const st = loadData(DATA_FILES.settings) || {}; return (st.activePersonaId && loadPersona(st.activePersonaId)?.displayName) || 'the player'; }
-  if (!by || by === 'base') return card?.name || 'the character';
-  return (card?.multiChar?.characters || []).find(m => m.id === by)?.name || card?.name || 'the character';
-}
-// Apply one or more picked direction options: one combined steer, remember the pick (for [LastPick] /
-// [EventPick:Name] and for the next event to react to), then fire each option's follow-up event.
-async function applyDirectionChoices(event, opts, pickerName, ctx = {}) {
-  const chosen = (opts || []).filter(Boolean);
-  if (!chosen.length) return;
-  const text = chosen.map(o => substituteAllVariables(o.text || o.short, { isPromptText: true })).join(' Also: ');
-  addSteer(text, event.direction?.replies || 3, `event:${event.id}`);
-  const labels = chosen.map(o => o.short || o.text);
-  sessionState.lastPick = { event: event.name || event.id, by: pickerName || '', labels, texts: chosen.map(o => o.text || o.short) };
-  sessionState.eventPicks = { ...(sessionState.eventPicks || {}), [String(event.name || event.id).toLowerCase()]: labels.join(', ') };
-  broadcast('trigger_toast', { text: `${pickerName ? `${pickerName}: ` : ''}${labels.join(' + ')}`, preset: 'midnight' });
-  console.log(`[Events] '${event.name}' ${pickerName || ''} picked → ${labels.join(', ')}`);
-  for (const o of chosen) {
-    if (o.thenEventId) await fireEvent(o.thenEventId, ctx.card || null, ctx.settings || null, `then:${event.id}`, (ctx.depth || 0) + 1);
-  }
-}
-function applyDirectionChoice(event, opt) { return applyDirectionChoices(event, [opt], ''); }
 function clearReleaseButton() {
   sessionState.releaseButton = null;
   sessionState.pumpLocked = false;
@@ -6727,114 +6092,16 @@ async function pressReleaseButton(reason) {
     if (reason !== 'limit') addSteer(`${sessionState.playerName || 'The player'} pressed the ${rb.label} button — the pump stops now.${rb.note ? ` ${substituteAllVariables(rb.note, { isPromptText: true })}` : ''}`, 1, 'release-button-press');
     else if (rb.note) addSteer(substituteAllVariables(rb.note, { isPromptText: true }), 1, 'release-button-press');
   } else if (rb.note) addSteer(substituteAllVariables(rb.note, { isPromptText: true }), 1, 'release-button-press');
-  if (rb.eventId && card) await fireEvent(rb.eventId, card, st, 'release-button');
+  if (rb.eventId && card) ;
   console.log(`[ReleaseButton] pressed "${rb.label}"`);
   return true;
 }
 
-async function fireEvent(eventOrId, character, settings, source = 'event', depth = 0) {
-  if (depth > 8) { console.warn(`[Events] chain too deep at '${eventOrId}' — stopping (loop?)`); return; }
-  const ch = character || loadActiveCardAndStory().card;
-  if (!ch) return;
-  const ev = typeof eventOrId === 'object' ? eventOrId : findStoryEvent(ch, eventOrId);
-  if (!ev) { console.warn(`[Events] '${eventOrId}' not found on the active story — skipped`); return; }
-  console.log(`[Events] firing '${ev.name || ev.id}' (${source})`);
-  const st = settings || loadData(DATA_FILES.settings) || {};
-  if (ev.steer?.text) addSteer(substituteAllVariables(ev.steer.text, { isPromptText: true }), ev.steer.replies, `event:${ev.id}:steer`, ev.steer.endText, ev.steer.roundNotes);
-  const how = ev.direction?.pick || 'off';
-  // Options can be gated by a condition (e.g. LastPick = "Turns it up") so a follow-up reacts to an earlier pick.
-  const opts = (ev.direction?.options || []).filter(o => o && (o.short || o.text) && (!String(o.when || '').trim() || evalCondition(o.when, { isPromptText: true })));
-  let deferThen = false;
-  if (how !== 'off' && opts.length) {
-    const pickerName = pickerNameFor(ch, how === 'player' ? 'player' : ev.direction?.by);
-    if (how === 'player') {
-      // Presented in the Choice Bar; resolved in handleCheckpointChoice (pendingDirectionPick).
-      sessionState.pendingDirectionPick = { eventId: ev.id, options: opts, depth, thenEventId: ev.thenEventId || '', mandatory: ev.direction?.mandatory === true };
-      deferThen = true; // the event-level follow-up waits for the player's pick
-      broadcast('checkpoint_choice', {
-        description: ev.name || 'What happens next?',
-        choices: opts.map(o => ({ id: o.id, label: o.short || o.text, description: o.text })),
-        addRandom: true, addCancel: ev.direction?.mandatory !== true, // Mandatory = no ✕ dismiss
-      });
-    } else {
-      const context = sessionState.lastPick?.labels?.length ? `${sessionState.lastPick.by || 'Someone'} chose: ${sessionState.lastPick.texts.join('; ')}` : '';
-      const idxs = how === 'char' ? await pickByChar(pickerName, opts, ev.direction?.count || 1, context) : randomPicks(opts, ev.direction?.count || 1);
-      await applyDirectionChoices(ev, idxs.map(i => opts[i]), pickerName, { card: ch, settings: st, depth });
-    }
-  }
-  // Story device pick: choose one of the story's available props and use it for N replies.
-  const dp = ev.devicePick;
-  if (dp && dp.pick && dp.pick !== 'off') {
-    const story = ch?.stories?.find(x => x.id === ch.activeStoryId) || ch?.stories?.[0];
-    let pool = storyDevicesFor(story);
-    if (Array.isArray(dp.deviceIds) && dp.deviceIds.length) pool = pool.filter(d => dp.deviceIds.includes(d.id));
-    if (!pool.length) console.warn(`[Events] '${ev.name}': no story devices available for this story — device pick skipped`);
-    else if (dp.pick === 'player') {
-      sessionState.pendingDirectionPick = { eventId: ev.id, kind: 'device', options: pool.map(d => ({ id: d.id, short: d.name, text: d.description })) };
-      broadcast('checkpoint_choice', {
-        description: `${ev.name || 'Pick a device'}`,
-        choices: pool.map(d => ({ id: d.id, label: d.name, description: d.description })),
-        addRandom: true, addCancel: true,
-      });
-    } else {
-      const idx = dp.pick === 'char'
-        ? await pickDirectionByChar(ch, ev, pool.map(d => ({ short: d.name, text: `${d.description}${d.usage ? ` (used by: ${d.usage})` : ''}` })))
-        : Math.floor(Math.random() * pool.length);
-      useStoryDevice(pool[idx], dp.on || 'player', dp.by || '', dp.replies ?? 3, `event:${ev.id}`, dp.endText || '', dp.roundNotes || '');
-    }
-  }
-  const tree = resolveRefTree(ev.actions);
-  if (tree) await runTreeScope(tree, `event:${ev.id}`, ch, st, { delivery: 'standalone' });
-  if (ev.thenEventId && !deferThen) await fireEvent(ev.thenEventId, ch, st, `then:${ev.id}`, depth + 1);
-}
 
-// ============================================
-// Beats — capacity timeline (story.beatSets) — "when" things happen
-// ============================================
-// beat = { id, body: 'player'|'base'|memberId, mode: 'at'|'while', at, from, to, when (condition),
-//          chance (0-100), repeat, steer, steerReplies, eventId }
-function activeBeatSet(story) {
-  const sets = Array.isArray(story?.beatSets) ? story.beatSets : [];
-  if (!sets.length) return null;
-  const want = String(sessionState.activeBeatSetId || '').toLowerCase();
-  return (want && sets.find(x => x.id === sessionState.activeBeatSetId || (x.name || '').toLowerCase() === want))
-    || sets.find(x => x.id === story.defaultBeatSetId) || sets[0];
-}
 function beatBodyCapacity(body, character) {
   if (body === 'player') return Number(sessionState.capacity) || 0;
   if (!body || body === 'base') return Number(sessionState.characterCapacity) || 0;
   return Number(sessionState.memberCapacities?.[body]) || 0;
-}
-function beatConditionOk(beat) {
-  const w = String(beat.when || '').trim();
-  return !w || evalCondition(w, { isPromptText: true });
-}
-// Is this body actually part of the inflation right now? (capacity above 0, its pump running, or the
-// nozzle in.) A capacity-range direction for a body that isn't in play — e.g. a card generated as
-// "player inflated" while the story fills a member — would sit at 0% forever and keep telling the
-// model "this is the very beginning", dragging the scene back to the opening every reply.
-function beatBodyInPlay(body) {
-  const key = !body ? 'base' : body;
-  if (beatBodyCapacity(key) > 0) return true;
-  if (sceneField(key, 'nozzle') === 'in') return true;
-  if (key === 'player') return !!(sessionState.playerIsInflating || sessionState.simulatedPumpOn);
-  if (key === 'base') return !!charInflationTimer;
-  return memberInflationTimers.has(key);
-}
-// While-beats whose range holds right now → steer lines for this reply.
-function activeWhileBeatSteers(character) {
-  const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
-  const set = activeBeatSet(story);
-  if (!set) return [];
-  const out = [];
-  for (const b of (set.beats || [])) {
-    if (!b || b.mode !== 'while' || !String(b.steer || '').trim()) continue;
-    if (!beatBodyInPlay(b.body)) continue;
-    const cap = beatBodyCapacity(b.body, character);
-    const from = Number(b.from) || 0; const to = b.to === '' || b.to == null ? 1000 : Number(b.to);
-    if (cap >= from && cap <= to && beatConditionOk(b)) out.push(substituteAllVariables(b.steer, { isPromptText: true }));
-  }
-  return out;
 }
 // Steers + while-beats as one compact block (appended to the scene-state block every reply).
 function buildSteerBlock(character) {
@@ -6883,100 +6150,119 @@ function buildSteerBlock(character) {
     const note = roundNoteAt(ts.roundNotes, ts.used || 0);
     if (note) lines.push(`- ${note}`);
   }
-  try { for (const t of activeWhileBeatSteers(character)) lines.push(`- ${t}`); } catch (e) { /* never break a prompt */ }
+  try { for (const t of rulesEngine.whileSteers()) lines.push(`- ${t}`); } catch (e) { /* never break a prompt */ }
   if (!lines.length) return '';
   return `\n=== STORY DIRECTION (follow this now) ===\n${lines.join('\n')}\n=== END STORY DIRECTION ===\n`;
 }
-// While-beats with ACTIONS / converted random blocks: run each reply while capacity is in range
-// (the Range Script / random-block contract). Called from runReplyScopes, gated like checkpoints.
-async function runWhileBeats(character, settings, treeIndex) {
-  const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
-  const set = activeBeatSet(story);
-  if (!set) return;
-  const budget = sessionState.randomBlockBudget || (sessionState.randomBlockBudget = {});
-  for (const b of (set.beats || [])) {
-    if (!b || b.mode !== 'while') continue;
-    const cap = beatBodyCapacity(b.body, character);
-    const from = Number(b.from) || 0; const to = b.to === '' || b.to == null ? 1000 : Number(b.to);
-    if (cap < from || cap > to || !beatConditionOk(b)) continue;
-    const tree = resolveRefTree(b.actions, treeIndex);
-    if (tree) {
-      try { await runTreeScope(tree, `beat:${b.id}`, character, settings, { delivery: 'inReply', treeIndex }); }
-      catch (e) { console.error('[Beats] while actions failed:', e?.message || e); }
-      if (sessionState.pendingTreeChoice) return;
-    }
-    for (const block of (b.randomBlocks || [])) {
-      if (!block || !block.id) continue;
-      const capN = (block.repeats === undefined || block.repeats === null || Number(block.repeats) < 0) ? Infinity : Number(block.repeats);
-      if ((budget[block.id] || 0) >= capN) continue;
-      const chance = Number(block.chance);
-      if (!(chance > 0) || Math.random() * 100 >= chance) continue;
-      budget[block.id] = (budget[block.id] || 0) + 1;
-      const fire = (trg) => {
-        if (!trg || !trg.type) return;
-        if (trg.type === 'ai_message') deliverTreeMsg(trg.context, trg.llmEnhance);
-        else Promise.resolve(executeTrigger(trg, 'random-block', character, settings)).catch(e => console.error('[Beats] random trigger failed:', e?.message || e));
-      };
-      if (block.mode === 'one' || block.mode === 'set') {
-        const trgs = block.triggers || [];
-        if (trgs.length) fire(trgs[Math.floor(Math.random() * trgs.length)]);
-      } else for (const t of (block.triggers || [])) fire(t);
-    }
-  }
-}
 
-// At-beats: fire on crossing. Polled (1s) so every capacity source (pumps, triggers, sliders) counts.
-let _beatCardCache = { at: 0, card: null, story: null };
-// A beat that itself asks the player something (a choice, a wait-for-words gate, an input, a game).
-// While the player still owes an answer to something else, only THESE beats wait — story steers,
-// actions and pump controls keep firing. (Everything used to freeze behind one unanswered demand.)
-const PLAYER_INPUT_NODES = /"(player_choice|choose_multi|player_input|select_member|call_minigame)"/;
-function beatNeedsPlayer(b, story) {
-  if ((b.sequence || []).some(t => t && /^await_/.test(String(t.type || '')))) return true;
-  if (PLAYER_INPUT_NODES.test(JSON.stringify(b.actions || ''))) return true;
-  if (b.eventId) {
-    const ev = (story?.events || []).find(e => e.id === b.eventId);
-    if (ev && (ev.direction?.pick === 'player' || ev.devicePick?.pick === 'player' || PLAYER_INPUT_NODES.test(JSON.stringify(ev.actions || '')))) return true;
-  }
-  return false;
-}
-setInterval(async () => {
+// ============================================
+// Pumps that run together
+// ============================================
+// sceneState[key].pumpTogether === 'yes' marks a body as part of the together-group (any mix of the
+// player, the character and group members). When ANY pump in the group switches on or off — a
+// model [pump on]/[pump off], a rule, a button, a timer running out, a limit — the rest follow.
+// OFF by default; unrelated to "sync with player", which only shares the calibration TIMER.
+// Edge-triggered on each body's real running state, so every on/off path is covered without
+// touching any of them. A body that cannot follow (player at the ceiling, narrative pump disabled)
+// just stays off; it does not drag the others off with it.
+function bodyPumpRunning(key) {
+  if (key === 'base') return !!charInflationTimer;
+  if (key !== 'player') return memberInflationTimers.has(key);
+  if (simPumpTimer) return true;
   try {
-    if (Date.now() - _beatCardCache.at > 2000) { const cs = loadActiveCardAndStory(); _beatCardCache = { at: Date.now(), ...cs }; }
-    const { card, story } = _beatCardCache;
-    const set = activeBeatSet(story);
-    const runningNow = activeTreeRuns.size > 0 || (sessionState.triggerChainDepth || 0) > 0 || sessionState.actionBusy;
-    if (!card || !set || sessionState.introActive || runningNow) return;
-    const waitingOnPlayer = computePendingWork(); // a choice / gate / game is open
-    if (!sessionState.beatFired) sessionState.beatFired = {};
-    for (const b of (set.beats || [])) {
-      if (!b || b.mode === 'while') continue;
-      if (waitingOnPlayer && beatNeedsPlayer(b, story)) continue; // stays armed until the player is free
-      const at = Number(b.at) || 0;
-      const cap = beatBodyCapacity(b.body, card);
-      const fired = sessionState.beatFired[b.id];
-      // Re-arm a repeatable beat after capacity drops back — or, for condition beats (e.g. "when
-      // restrained"), once the condition stops holding, so it can fire again next time it's true.
-      if (fired && b.repeat && (cap < at - 5 || (String(b.when || '').trim() && !beatConditionOk(b)))) { delete sessionState.beatFired[b.id]; continue; }
-      if (fired || cap < at) continue;
-      if (!beatConditionOk(b)) continue; // not yet — stays armed until the condition holds
-      sessionState.beatFired[b.id] = true;
-      const chance = b.chance === '' || b.chance == null ? 100 : Number(b.chance);
-      if (Math.random() * 100 >= chance) { console.log(`[Beats] '${b.label || b.id}' rolled out (${chance}%)`); continue; }
-      console.log(`[Beats] '${b.label || b.id}' fired at ${Math.round(cap)}% (${b.body || 'base'})`);
-      if (String(b.steer || '').trim()) addSteer(substituteAllVariables(b.steer, { isPromptText: true }), b.steerReplies || 3, `beat:${b.id}`, b.steerEnd, b.steerRounds);
-      const bSettings = loadData(DATA_FILES.settings) || {};
-      // Converted checkpoint trigger blocks run through the ORIGINAL sequence runner (Fire% holds,
-      // Await gates, » pauses behave exactly as before). Source carries the axis for Fire% gates.
-      if (Array.isArray(b.sequence) && b.sequence.length) {
-        await fireTriggerSequence(b.sequence, 0, `beat:${b.body === 'player' || !b.body ? 'player' : 'char'}-${b.id}`, card, bSettings);
+    const pump = getPrimaryPumpDevice(loadData(DATA_FILES.devices) || []);
+    if (!pump) return false;
+    const dk = getDeviceKey(pump);
+    return !!(deviceService.pumpRuntimeIntervals?.has(dk) || sessionState.executionHistory?.deviceActions?.[dk]?.state === 'on');
+  } catch (e) { return false; }
+}
+function pumpTogetherKeys(card) {
+  ensureSceneState();
+  return unifiedPeople(card).filter(k => sessionState.sceneState?.[k]?.pumpTogether === 'yes' && bodyIsPumpable(k, card));
+}
+let _togetherPrev = null;        // { key: running } as of the last tick
+let _togetherBusy = false;
+let _togetherPlayerHeld = false; // we started the player's pump as a follower — keep a simulated run alive
+async function tickPumpsTogether() {
+  // Cheap exit before touching the card on disk: nobody is in a together-group (the default).
+  const ss = sessionState.sceneState;
+  if (!ss || Object.values(ss).filter(v => v && v.pumpTogether === 'yes').length < 2) { _togetherPrev = null; _togetherPlayerHeld = false; return; }
+  const { card } = loadActiveCardAndStory();
+  const keys = card ? pumpTogetherKeys(card) : [];
+  if (keys.length < 2) { _togetherPrev = null; _togetherPlayerHeld = false; return; }
+  const now = Object.fromEntries(keys.map(k => [k, bodyPumpRunning(k)]));
+  // A simulated player run started by the group has no end of its own — it ends when the group does.
+  if (_togetherPlayerHeld && now.player && simPumpTimer) simPumpUntil = Date.now() + 5000;
+  const prev = _togetherPrev;
+  const changed = prev ? keys.filter(k => k in prev && prev[k] !== now[k]) : [];
+  if (!changed.length) { _togetherPrev = now; return; } // first look, or someone just joined: no action
+  const on = !changed.some(k => !now[k]); // an off and an on in the same second: off wins
+  const settings = loadData(DATA_FILES.settings) || {};
+  const names = changed.map(k => personNameFor(k, card, settings)).join(', ');
+  for (const k of keys) {
+    if (now[k] === on) continue;
+    try {
+      if (k === 'player') {
+        if (on && (sessionState.storyPumpDisabled || pumpBlockedByCapacity())) { console.log('[PumpsTogether] player pump cannot follow (disabled or at the ceiling) — left off'); continue; }
+        await executeTrigger({ type: on ? 'pump_on' : 'pump_off' }, 'pumps-together', card, settings);
+        _togetherPlayerHeld = on;
+      } else {
+        await executeTrigger({ type: on ? 'char_inflate_start' : 'char_inflate_stop', targetMember: k === 'base' ? '' : k }, 'pumps-together', card, settings);
       }
-      const bTree = resolveRefTree(b.actions);
-      if (bTree) await runTreeScope(bTree, `beat:${b.id}`, card, bSettings, { delivery: 'standalone' });
-      if (b.eventId) await fireEvent(b.eventId, card, null, `beat:${b.id}`);
-      break; // one beat per tick — lets its tree/messages settle before the next
-    }
-  } catch (e) { console.error('[Beats] tick failed:', e?.message || e); }
+    } catch (e) { console.error(`[PumpsTogether] ${k} ${on ? 'on' : 'off'} failed:`, e?.message || e); }
+  }
+  if (!on) _togetherPlayerHeld = false;
+  console.log(`[PumpsTogether] ${names} switched ${on ? 'ON' : 'OFF'} → ${keys.length} pumps follow`);
+  // Record what actually happened, so a body that could not follow is not read as a new "off".
+  _togetherPrev = Object.fromEntries(keys.map(k => [k, bodyPumpRunning(k)]));
+}
+setInterval(() => {
+  if (_togetherBusy) return;
+  _togetherBusy = true;
+  tickPumpsTogether().catch(e => console.error('[PumpsTogether] tick failed:', e?.message || e)).finally(() => { _togetherBusy = false; });
+}, 500);
+
+// ============================================
+// Story Rules — the one automation system (services/rules-engine.js)
+// ============================================
+const { createRulesEngine } = require('./services/rules-engine');
+const rulesEngine = createRulesEngine({
+  sessionState, broadcast,
+  log: (m) => console.log(m),
+  getActive: () => loadActiveCardAndStory(),
+  getLibraryRules: () => { const d = loadData(DATA_FILES.rulesLibrary); return Array.isArray(d?.rules) ? d.rules : []; },
+  exec: (t, source, card, settings) => executeTrigger(t, source, card, settings),
+  deliverInReply: (text, llmEnhance) => deliverTreeMsg(text, llmEnhance),
+  addSteer: (text, replies, source, endText, rounds) => addSteer(text, replies, source, endText, rounds),
+  sub: (t) => substituteAllVariables(t, { isPromptText: true }),
+  evalCondition: (c) => evalCondition(String(c || ''), { isPromptText: true }),
+  capacityOf: (key) => beatBodyCapacity(key),
+  peopleOf: (card) => {
+    const st = loadData(DATA_FILES.settings) || {};
+    return unifiedPeople(card).map(k => ({ key: k, name: personNameFor(k, card, st) }));
+  },
+  pickByChar: (name, opts, n, c) => pickByChar(name, opts, n, c),
+  setVariable: (name, op, value) => eventEngine.applySetVariable('custom', name, op, value),
+  getSettings: () => loadData(DATA_FILES.settings) || {},
+  loadGame: (gameId, card) => (gameId ? ((loadMiniGames().games || []).find(g => g.id === gameId) || (card?.miniGames || []).find(g => g.id === gameId) || null) : null),
+  llmOptions: async (prompt, n) => {
+    const st = loadData(DATA_FILES.settings) || {};
+    const tail = (sessionState.chatHistory || []).filter(m => m && m.content && m.sender !== 'system').slice(-6)
+      .map(m => `${m.sender === 'player' ? (sessionState.playerName || 'Player') : (m.characterName || 'Character')}: ${memoryClean(m.content).slice(0, 500)}`).join('\n');
+    const r = await llmService.generate({
+      systemPrompt: 'You suggest short options for what the player could do next in a roleplay. Output only the options, one per line.',
+      prompt: `Scene so far:\n${tail}\n\n${prompt}\nWrite ${n} different options, each under 8 words, from the player's point of view. One per line, no numbering.`,
+      settings: { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 25 * n, temperature: 0.9, streaming: false, trimIncompleteSentences: false },
+    });
+    return String(r?.text || '').split('\n').map(l => l.replace(/^[-*\d.)\s]+/, '').replace(/["*]/g, '').trim()).filter(l => l.length > 1 && l.length < 80).slice(0, n);
+  },
+});
+let _rulesTickBusy = false;
+setInterval(async () => {
+  if (_rulesTickBusy || sessionState.introActive) return;
+  _rulesTickBusy = true;
+  try { await rulesEngine.tick(); } catch (e) { console.error('[Rules] tick failed:', e?.message || e); }
+  finally { _rulesTickBusy = false; }
 }, 1000);
 
 // ============================================
@@ -7019,7 +6305,7 @@ ${reply}
 """
 
 For each clear change write one line: Name | field | value
-fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), pump (the pump hooked up to THIS person: hand bulb, bicycle pump, electric pump, helium tank, enema bag, fluid pump, or shower hose), pumped_by (who works THIS person's pump: a name, or "self"), emotion (one allowed word), device_on (a story device now being used ON this person's body — list it under the person it is used on, never the one holding it), device_off (a story device name)
+fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), pump (the pump hooked up to THIS person: hand bulb, bicycle pump, electric pump, helium tank, enema bag, fluid pump, or shower hose), pumped_by (who works THIS person's pump: a name, or "self"), emotion (one allowed word), device_on (a story device now being used ON this person's body — list it under the person it is used on, never the one holding it), device_off (a story device name), present ("no" ONLY when this person clearly LEAVES the scene in this reply — walks out, is sent away, goes to another room; "yes" when someone who was away comes back or arrives)
 If nothing changed, write exactly: NONE
 Lines:`;
   const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 140, temperature: 0.2, trimIncompleteSentences: false, streaming: false };
@@ -7075,6 +6361,28 @@ Lines:`;
       if (who.key === 'player') sessionState.emotion = v;
       else sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), emotion: v };
       changes.push(`${who.name}: ${v}`);
+    } else if (field === 'present') {
+      // Leaving mutes a group member (they stop getting turns and the prompt marks them absent);
+      // coming back un-mutes them. Members only — never the player, never a single-character card.
+      const member = who.key === 'player' || mm.length < 2 ? null : (who.key === 'base' ? mm[0] : mm.find(m => m.id === who.key));
+      const gone = /^(no|left|gone|away|absent|false)$/i.test(val) ? true : /^(yes|back|returned|present|here|true)$/i.test(val) ? false : null;
+      if (!member?.id || gone === null) continue;
+      const mutedNow = new Set(sessionState.mutedMembers || []);
+      const awayNow = new Set(sessionState.awayMembers || []);
+      if (gone) {
+        // Only when the reply itself says so, and never the last member still able to speak.
+        if (awayNow.has(member.id) || !new RegExp(`\\b${String(who.name).split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(String(msg.content || ''))) continue;
+        if (mm.filter(m => m?.id && !mutedNow.has(m.id)).length <= 1 && !mutedNow.has(member.id)) continue;
+        awayNow.add(member.id); mutedNow.add(member.id);
+        changes.push(`${who.name}: left the scene (muted)`);
+      } else {
+        if (!awayNow.has(member.id)) continue; // only un-mutes someone the story sent away — a manual mute stays
+        awayNow.delete(member.id); mutedNow.delete(member.id);
+        changes.push(`${who.name}: back in the scene (speaking)`);
+      }
+      sessionState.awayMembers = [...awayNow];
+      sessionState.mutedMembers = [...mutedNow];
+      broadcast('member_mute_update', { mutedMembers: sessionState.mutedMembers });
     } else if (field === 'device_on' || field === 'device_off') {
       const dev = devices.find(d => d.name.toLowerCase() === val.toLowerCase());
       if (!dev) continue;
@@ -7117,6 +6425,7 @@ setInterval(async () => {
     _trackBusy = true;
     // Manual pumps worked by characters in this reply (bulb squeezes / bike strokes) → real effect.
     { const st = loadData(DATA_FILES.settings) || {}; const mb = manualPumpBodies(card, st, 'chars'); if (mb.length) await applyManualPumpingFrom(last.content, mb, card, st, 'char-reply'); }
+    await rulesEngine.onCharacterReply(last.content).catch(e => console.error('[Rules] character reply failed:', e?.message || e));
     if (!story?.autoTrack) return;
     await runAutoTracker(card, story, last);
   } catch (e) {
@@ -7139,8 +6448,8 @@ setInterval(async () => {
     const hist = sessionState.chatHistory || [];
     const last = [...hist].reverse().find(m => m && m.sender === 'character' && !m.streaming && m.content);
     if (_factsLastId === undefined) { _factsLastId = last?.id || null; return; }
-    if (!last || last.id === _factsLastId || hist.length < 6) return;
-    if (llmState.isGenerating || Date.now() - (last.timestamp || 0) < 4000) return;
+    if (!last || last.id === _factsLastId || hist.length < 6) return; // only on a NEW finished reply — without this it re-ran every few seconds, forever
+    if (llmState.isGenerating || Date.now() - (last.timestamp || 0) < 4000) return; // let the reply settle first
     _factsLastId = last.id;
     if (++_factsCount % 2) return;
     const { card } = loadActiveCardAndStory();
@@ -7520,6 +6829,40 @@ function resolveGenderPronoun(text, pronounSet) {
  * Substitute all variable patterns with their actual values
  * Supports: [Player], [Char], [Capacity], [Feeling], [Emotion], [Gender], [Flow:varname]
  */
+// ---- One variable system, everywhere ----
+// Final pass over a finished ROLEPLAY prompt (system prompt, prompt, chat messages): any author text
+// that was inserted without its own substitution (scene state, item notes, event options, lore,
+// scene rules…) still resolves. Never used for authoring calls (Character Creator, 🪄 rewrite) —
+// those deliberately keep [Player] literal. isPromptText: Token Switching never touches prompts.
+const HAS_VAR = /\[[A-Za-z][^\]\r\n]{0,60}\]|\{\{(?:user|char|charCapacity)\}\}/i;
+function finalizePromptVars(ctx) {
+  if (!ctx || typeof ctx !== 'object') return ctx;
+  const sub = (t) => (typeof t === 'string' && HAS_VAR.test(t) ? substituteAllVariables(t, { isPromptText: true }) : t);
+  try {
+    if ('systemPrompt' in ctx) ctx.systemPrompt = sub(ctx.systemPrompt);
+    if ('prompt' in ctx) ctx.prompt = sub(ctx.prompt);
+    if (Array.isArray(ctx.messages)) ctx.messages = ctx.messages.map(m => (m && typeof m.content === 'string' ? { ...m, content: sub(m.content) } : m));
+  } catch (e) { console.error('[Vars] final prompt pass failed:', e?.message || e); }
+  return ctx;
+}
+// On-screen text the server sends (toasts, choice buttons, popups, input rows, games, gates):
+// every string resolves, except identifiers.
+const DISPLAY_TEXT_TYPES = new Set(['trigger_toast', 'checkpoint_choice', 'release_button', 'tree_player_input', 'tree_choose_multi',
+  'tree_select_member', 'tree_minigame', 'capacity_gate', 'next_gate', 'await_state', 'intro_state', 'steers_update']);
+const DISPLAY_SKIP_KEYS = new Set(['id', 'ids', 'type', 'kind', 'preset', 'key', 'value', 'treeId', 'nodeId', 'gameId', 'deviceId', 'characterId',
+  'memberId', 'choiceId', 'image', 'src', 'url', 'icon', 'color', 'source', 'scopeKey', 'mode', 'speaker']);
+function substituteDisplayText(data, depth = 0) {
+  if (depth > 6 || data == null) return data;
+  if (typeof data === 'string') return HAS_VAR.test(data) ? substituteAllVariables(data, { isPromptText: true }) : data;
+  if (Array.isArray(data)) return data.map(x => substituteDisplayText(x, depth + 1));
+  if (typeof data === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(data)) out[k] = DISPLAY_SKIP_KEYS.has(k) ? v : substituteDisplayText(v, depth + 1);
+    return out;
+  }
+  return data;
+}
+
 function substituteAllVariables(text, context = {}) {
   if (!text) return text;
 
@@ -7637,11 +6980,28 @@ function substituteAllVariables(text, context = {}) {
     result = result.replace(/\[ChallengeOutcome\]/gi, '');
   }
 
+  // Choice / MiniGame results (parity with the trigger engine — documented in the Variables panel).
+  {
+    const ev = (typeof eventEngine !== 'undefined' && eventEngine?.variables) || {};
+    result = result.replace(/\[Choice\]/gi, () => ev.Choice ?? '');
+    result = result.replace(/\[Segments\]/gi, () => ev.Segments || '');
+    result = result.replace(/\[Segment\]/gi, () => ev.Segment || '');
+    result = result.replace(/\[Roll\]/gi, () => ev.Roll || '');
+    result = result.replace(/\[Slots\]/gi, () => ev.Slots || '');
+  }
   // Character variables — [CharVar:varname] (documented) / [Flow:varname] (legacy alias)
+  // Not set in this session (e.g. the variable was added to the card after the session started)
+  // → the card's own default value, instead of printing the raw tag.
+  let cardVarDefaults = null;
   result = result.replace(/\[(?:CharVar|Flow):(\w+)\]/gi, (match, varName) => {
-    return sessionState.flowVariables?.[varName] !== undefined
-      ? sessionState.flowVariables[varName]
-      : match;
+    if (sessionState.flowVariables?.[varName] !== undefined) return sessionState.flowVariables[varName];
+    if (typeof eventEngine !== 'undefined' && eventEngine?.variables?.[varName] !== undefined) return eventEngine.variables[varName];
+    if (!cardVarDefaults) {
+      cardVarDefaults = {};
+      try { for (const v of (loadActiveCardAndStory().card?.charVariables || [])) if (v?.name) cardVarDefaults[String(v.name).toLowerCase()] = v.value ?? ''; } catch (e) { /* no card */ }
+    }
+    const d = cardVarDefaults[String(varName).toLowerCase()];
+    return d !== undefined ? d : match;
   });
 
   // System config variables (settings.systemVariables, e.g. BulbMax / BikeMax).
@@ -7914,7 +7274,7 @@ function _autosaveSessionNow() {
       gaugeVisible: sessionState.gaugeVisible,
       chatHistory: sessionState.chatHistory,
       chatMemorySummary: sessionState.chatMemorySummary,
-      chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [],
+      chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [], rules: sessionState.rules || null,
       messageInputHistory: sessionState.messageInputHistory,
       flowVariables: sessionState.flowVariables,
       pumpRuntimeTracker: sessionState.pumpRuntimeTracker,
@@ -7965,7 +7325,7 @@ function loadAutosave() {
       sessionState.gaugeVisible = autosaveData.gaugeVisible;
       sessionState.chatHistory = autosaveData.chatHistory || [];
       sessionState.chatMemorySummary = autosaveData.chatMemorySummary || null;
-      sessionState.chatMemorySummaryUpTo = autosaveData.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = autosaveData.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(autosaveData.storyFacts) ? autosaveData.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(autosaveData.storyFactsPinned) ? autosaveData.storyFactsPinned : [];
+      sessionState.chatMemorySummaryUpTo = autosaveData.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = autosaveData.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(autosaveData.storyFacts) ? autosaveData.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(autosaveData.storyFactsPinned) ? autosaveData.storyFactsPinned : []; sessionState.rules = autosaveData.rules || null;
       sessionState.messageInputHistory = (autosaveData.messageInputHistory || []).slice(-100); // trim legacy unbounded buffers
       sessionState.flowVariables = autosaveData.flowVariables || {};
       // DO NOT restore pumpRuntimeTracker - prevents pumps from auto-starting on refresh
@@ -8000,7 +7360,7 @@ function snapshotSessionState() {
     gaugeVisible: sessionState.gaugeVisible,
     chatHistory: sessionState.chatHistory,
     chatMemorySummary: sessionState.chatMemorySummary,
-    chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [],
+    chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [], rules: sessionState.rules || null,
     messageInputHistory: sessionState.messageInputHistory,
     flowVariables: sessionState.flowVariables,
     updatedAt: Date.now(),
@@ -8050,6 +7410,8 @@ function clearSessionContextForSwitch() {
   reminderEngine.resetTimed();
   sessionState.timedState = [];
   sessionState.storyPumpDisabled = null;
+  if ((sessionState.awayMembers || []).length) sessionState.mutedMembers = (sessionState.mutedMembers || []).filter(id => !sessionState.awayMembers.includes(id)); // away ≠ a manual mute
+  sessionState.awayMembers = [];
   sessionState.activeSteers = [];
   sessionState.lastPick = null;
   sessionState.eventPicks = {};
@@ -8104,7 +7466,6 @@ function clearSessionContextForSwitch() {
   sessionState.pendingPumpContext = [];
   sessionState.pumpRuntimeTracker = {};
   sendingWelcomeMessage = false;
-  firstAiMessageFired = false;
 }
 
 // ============================================
@@ -8148,6 +7509,7 @@ function broadcastCharacterDelta(changed, deleted = []) {
 }
 
 function broadcast(type, data) {
+  if (DISPLAY_TEXT_TYPES.has(type) && data) { try { data = substituteDisplayText(data); } catch (e) { /* never block a broadcast */ } }
   // The player's pump mode follows the pump ledger (their pump device in the scene state).
   if (type === 'scene_state_update') {
     const dev = data?.sceneState?.player?.pumpDevice || '';
@@ -8367,7 +7729,6 @@ function handlePumpRuntime({ ip, device, runtimeSeconds, calibrationTime, isReal
   const maxPain = calibratedPains.length > 0 ? Math.max(...calibratedPains) : 10;
   const pain = Math.min(10, Math.round((Math.min(totalCapacity * (PAIN_TOLERANCE_MULT[activePersonaPainTolerance()] || 1), 100) / 100) * maxPain));
 
-  const prevPlayerCapacity = sessionState.capacity;
   sessionState.capacity = totalCapacity;
   sessionState.pain = pain;
 
@@ -8431,8 +7792,6 @@ function handlePumpRuntime({ ip, device, runtimeSeconds, calibrationTime, isReal
   // Fire checkpoint triggers on range boundary crossing. handlePumpRuntime is
   // invoked from a (non-awaiting) event emitter, so guard these async calls.
   Promise.resolve()
-    .then(() => executeCheckpointTriggers('player', prevPlayerCapacity, totalCapacity))
-    .then(() => executePersonaCheckpointTriggers('player', prevPlayerCapacity, totalCapacity))
     .catch(err => console.error('[AutoCapacity] Checkpoint trigger error:', err && err.message ? err.message : err));
 }
 
@@ -8472,17 +7831,12 @@ deviceService.setEventEmitter((eventType, data) => {
   // Phase 3 (Flow→Trigger): fire any per-card device_on/device_off event-bound trees. This is
   // the tree-side equivalent of a flow's device trigger node — device events don't pass through
   // eventEngine.handleEvent, so we dispatch directly off the same sink the broadcasts use.
-  if (eventType === 'device_on' || eventType === 'device_off') {
-    Promise.resolve(runEventTrees(eventType, data))
-      .catch(e => console.error('[EventTrees] device dispatch failed:', e?.message || e));
-  }
 });
 
 // Phase 3 (Flow→Trigger): route the flow engine's state-change detections to event-bound trees.
 // The idle timer (startTreeIdleCheck) is started from the server.listen block instead — its
 // `let treeIdleTimer` is declared later in the file, so it's in the temporal dead zone here at
 // module-load time and calling it now throws "Cannot access 'treeIdleTimer' before initialization".
-eventEngine.setTreeEventSink((eventType, eventData) => runEventTrees(eventType, eventData));
 
 // ============================================
 // Always-on pump safety watchdog
@@ -9037,7 +8391,7 @@ async function sendWelcomeMessage(character, settings) {
 
       const result = await llmService.generate({
         prompt: `${character.name}:`,
-        systemPrompt,
+        systemPrompt: finalizePromptVars({ systemPrompt }).systemPrompt, // the greeting template is inserted raw above
         settings: { ...settings.llm, ...charTokenOverride(character) }
       });
 
@@ -9131,9 +8485,21 @@ async function sendWelcomeMessage(character, settings) {
 }
 
 // Event engine broadcast handler - wrap to create proper message objects with LLM enhancement
+// The trigger engine resolves through the main variable system too, so every variable works in
+// trigger fields (values, conditions, texts) exactly as it does in prompts and card text.
+{
+  const _eeSub = eventEngine.substituteVariables.bind(eventEngine);
+  eventEngine.substituteVariables = (text) => {
+    if (!text) return text;
+    const first = _eeSub(text);
+    return HAS_VAR.test(first) ? substituteAllVariables(first, { isPromptText: true }) : first;
+  };
+}
+
 eventEngine.setBroadcast(async (type, data) => {
   // For ai_message, use LLM enhancement (unless suppressed)
   if (type === 'ai_message') {
+    if (data && typeof data.content === 'string' && HAS_VAR.test(data.content)) data = { ...data, content: substituteAllVariables(data.content, { isPromptText: true }) };
     // Skip blank messages early
     if (isBlankMessage(data.content)) {
       console.log('[EventEngine] Skipping blank ai_message');
@@ -9694,14 +9060,6 @@ STRICT RULES:
   } else if (type === 'character_inflate_stop') {
     console.log('[CharInflation] Deactivate broadcast received');
     stopCharacterInflation();
-  } else if (type === 'fire_trigger_set') {
-    // Flow "Fire Trigger Set" action — fire its trigger blocks, or a whole saved set (legacy).
-    const s = loadData(DATA_FILES.settings) || {};
-    const chars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-    const ch = chars.find(c => c.id === s?.activeCharacterId);
-    if (Array.isArray(data?.blocks) && data.blocks.length) {
-      await fireTriggerBlocks(data.blocks, 'flow', ch, s);
-    }
   } else {
     // For other message types, broadcast normally
     broadcast(type, data);
@@ -9727,7 +9085,7 @@ eventEngine.setStorageHelpers({
   },
   isPerCharActive: isPerCharStorageActive,
   loadFlow: (flowId) => isPerFlowStorageActive() ? loadFlow(flowId) : null,
-  loadAllFlows: () => isPerFlowStorageActive() ? loadAllFlows() : (loadData(DATA_FILES.flows) || []),
+  loadAllFlows: () => [], // flows retired
   isPerFlowActive: isPerFlowStorageActive
 });
 
@@ -10670,90 +10028,31 @@ async function handleWsMessage(ws, type, data) {
     }
 
     case 'tree_select_member_response':
-      // OK carries the picked memberId; Cancel carries null → the whole tree run aborts.
-      await resumeTreeSelectMember(data.memberId || null);
+      rulesEngine.answer('person', data.memberId || null);
       break;
 
     case 'tree_player_input_response':
-      // OK carries values (array aligned with the armed rows); Cancel carries null → tree aborts.
-      await resumeTreePlayerInput(Array.isArray(data.values) ? data.values : null);
+      rulesEngine.answer('input', Array.isArray(data.values) ? data.values : null);
       break;
 
     case 'tree_choose_multi_response':
-      await resumeTreeChooseMulti(data.selectedIds);
+      rulesEngine.answer('multi', data.selectedIds);
       break;
 
     case 'tree_minigame_result':
-      await resumeTreeGame(data.exit, data.winner, data.pick);
+      rulesEngine.answer('game', { exit: data.exit, winner: data.winner });
       break;
 
-    case 'tree_minigame_miss': {
-      // Mid-game miss (game still running — no resume). Fires 'minigame_miss' event bindings AND,
-      // when the Call MiniGame block bound a goto to its 'Miss' exit, SIDE-RUNS the tree from that
-      // label: the game overlay stays open and pendingTreeGame stays armed for the real
-      // Completed/Failed exit. Runs per wrong move (once-nodes inside still fire once per session).
-      await runEventTrees('minigame_miss', {
-        gameId: sessionState.pendingTreeGame?.miniGameId || null,
-        misses: Number(data.misses) || 0,
-        maxMisses: Number(data.maxMisses) || 0
-      });
-      const missPend = sessionState.pendingTreeGame;
-      // Profile-level Miss binding: a library tree bound to the Miss exit REPLACES the Miss goto
-      // (side-run, game stays open — mirrors the goto's semantics; never consumes a round).
-      if (missPend) {
-        const mSettings = loadData(DATA_FILES.settings) || {};
-        const mChars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-        const mCharacter = mChars.find(c => c.id === mSettings?.activeCharacterId) || null;
-        const missGame = (loadMiniGames().games || []).find(g => g.id === missPend.miniGameId)
-          || (mCharacter?.miniGames || []).find(g => g.id === missPend.miniGameId);
-        const missTreeId = missGame?.config?.exitTrees?.Miss || null;
-        if (missTreeId) {
-          try {
-            const mTree = buildTreeIndex(mCharacter).get(missTreeId);
-            if (mTree) {
-              console.log(`[Tree] Miss — firing bound tree '${mTree.name || missTreeId}'`);
-              await runTreeScope(mTree, `gameexit:${missPend.miniGameId}:Miss`, mCharacter, mSettings, { delivery: 'standalone' });
-            } else console.warn(`[Tree] Miss tree '${missTreeId}' not found`);
-          } catch (e) { console.error('[Tree] Miss tree side-run failed:', e?.message || e); }
-          break;
-        }
-      }
-      const missGoto = missPend?.exitGotos?.Miss;
-      if (missGoto && Array.isArray(missPend.rootNodes)) {
-        const missIdx = missPend.rootNodes.findIndex(n => isGotoTarget(n, missGoto));
-        if (missIdx < 0) {
-          console.warn(`[Tree] Miss goto target '${missGoto}' not found at the tree's top level — skipping (place Miss Labels/named Groups at the top level)`);
-        } else {
-          const snap = missPend.ctxSnapshot || {};
-          const settings = loadData(DATA_FILES.settings) || {};
-          const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-          const character = characters.find(c => c.id === settings?.activeCharacterId) || null;
-          const ctx = {
-            character, settings,
-            treeId: snap.treeId, scopeKey: `${snap.scopeKey || 'default'}>miss`, // own once-scope for the side-run
-            depth: snap.childDepth || 0, delivery: 'standalone',
-            source: snap.source || `tree:${snap.treeId}`,
-            visited: new Set(snap.visited || [snap.treeId]),
-            firedSet: sessionState.firedTreeNodes,
-            rootNodes: missPend.rootNodes,
-            labels: new Map()
-          };
-          try {
-            const sig = await runTree(missPend.rootNodes.slice(gotoResumeIndex(missPend.rootNodes, missIdx)), ctx);
-            if (sig?.__control === 'goto') await reenterResumedGoto(sig, ctx);
-          } catch (e) { console.error('[Tree] Miss goto side-run failed:', e?.message || e); }
-        }
-      }
-      break;
-    }
+    case 'tree_minigame_miss':
+      break; // a miss mid-game changes nothing — the result arrives with tree_minigame_result
 
     case 'checkpoint_choice_response':
-      await handleCheckpointChoice(data.choiceId);
+      rulesEngine.answer('choice', data.choiceId);
       break;
 
     case 'scene_state_set': {
       // Live edit from the chat (⚙ → Pump setup): one scene-state field for 'player' | 'base' | memberId.
-      const fld = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId'].includes(data.field) ? data.field : null;
+      const fld = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId', 'pumpTogether'].includes(data.field) ? data.field : null;
       const key = String(data.target || '');
       if (!fld || !key) break;
       ensureSceneState();
@@ -10781,60 +10080,51 @@ async function handleWsMessage(ws, type, data) {
     case 'fire_event_now': {
       // Editor "Fire now" test button — runs a saved event in the live session.
       const fc = loadActiveCardAndStory().card;
-      if (fc && data.eventId) await fireEvent(data.eventId, fc, null, 'manual');
+      if (fc && data.eventId) ;
+      break;
+    }
+
+    case 'rule_button': {
+      await rulesEngine.pressButton(String(data?.ruleId || '')).catch(e => console.error('[Rules] button failed:', e?.message || e));
+      break;
+    }
+    case 'run_steps': {
+      // Steps in the Story Rules format, run once (the chat's automatic pump buttons).
+      rulesEngine.runSteps(Array.isArray(data?.steps) ? data.steps : [], String(data?.name || 'action').slice(0, 60));
+      break;
+    }
+    case 'rule_buttons_request': {
+      rulesEngine.broadcastButtons(true);
       break;
     }
 
     case 'await_input_choose': {
-      // The player tapped one of the demanded words: write their line (saying it) AND open the gate —
-      // the gate no longer depends on the generated line happening to contain the exact word.
-      const pa = sessionState.pendingRangeAwait;
-      if (!pa || pa.kind !== 'input') break;
-      const word = String(data?.word || '').slice(0, 60);
-      sessionState.pendingRangeAwait = null; // claim it so the impersonated line can't double-resume
-      broadcast('await_state', null);
-      const s0 = loadData(DATA_FILES.settings) || {};
-      const { card } = loadActiveCardAndStory();
-      if (card && word) {
-        // The word itself goes in verbatim (the model alone often wrote something else entirely); the
-        // model only adds a short reaction after it.
-        const said = word.charAt(0).toUpperCase() + word.slice(1);
-        await executeTrigger({ type: 'impersonate', prependVerbatim: true, prependText: `"${said}…"`,
-          context: `[Player] has just said "${word}" out loud, giving in to what was demanded. Continue right after it with ONE short in-character sentence — [Player]'s voice, expression or body — and nothing else.`, maxTokens: 70 }, 'await-choice', card, s0)
-          .catch(e => console.error('[AwaitInput] player line failed:', e?.message || e));
+      if (rulesEngine.askingMode() === 'words') {
+        // A rule asked for a word: the player's line says it, then the rule continues.
+        const word = String(data?.word || '').slice(0, 60);
+        const s0 = loadData(DATA_FILES.settings) || {};
+        const { card } = loadActiveCardAndStory();
+        rulesEngine.answer('words', 'said');
+        if (card && word) {
+          const said = word.charAt(0).toUpperCase() + word.slice(1);
+          await executeTrigger({ type: 'impersonate', prependVerbatim: true, prependText: `"${said}…"`,
+            context: `[Player] has just said "${word}" out loud, giving in to what was demanded. Continue right after it with ONE short in-character sentence — [Player]'s voice, expression or body — and nothing else.`, maxTokens: 70 }, 'rule-words', card, s0)
+            .catch(e => console.error('[Rules] word line failed:', e?.message || e));
+        }
+        break;
       }
-      await resumeTriggerSequence(pa).catch(e => console.error('[AwaitInput] resume failed:', e?.message || e));
       break;
     }
 
-    case 'await_input_dismiss': {
-      // Dismiss a non-mandatory demand: drop the wait and the rest of that sequence (its follow-up
-      // only makes sense once the word was said).
-      const pa = sessionState.pendingRangeAwait;
-      if (!pa || pa.kind !== 'input' || pa.mandatory) break;
-      sessionState.pendingRangeAwait = null;
-      broadcast('await_state', null);
-      console.log('[AwaitInput] dismissed by the player');
+    case 'await_input_dismiss':
+      if (rulesEngine.askingMode() === 'words') rulesEngine.answer('words', '__dismiss__');
       break;
-    }
 
-    case 'choice_custom_answer': {
-      // The player typed their own reply instead of tapping a Player Choice: dismiss the scripted
-      // choice (a tree choice aborts like its ✕ Cancel — the player went off-script). Instructor
-      // pre-req choices are mandatory and stay up. The typed chat_message follows separately.
-      if (sessionState.pendingPrereqs) break;
-      if (sessionState.pendingDirectionPick) { if (sessionState.pendingDirectionPick.mandatory) break; sessionState.pendingDirectionPick = null; broadcast('checkpoint_choice_clear', {}); break; }
-      const pt = sessionState.pendingTreeChoice;
-      if (pt && !pt.multi && !pt.selectMember && !pt.playerInput) {
-        await resumeTreeChoice('__cancel__');
-      } else if (sessionState.pendingCheckpointChoice) {
-        sessionState.pendingCheckpointChoice = null;
-        broadcast('checkpoint_choice_clear', {});
-        await tryResumeCapacityGate().catch(() => {});
-      }
-      console.log('[Choice] Custom typed answer — pending choice dismissed');
+    case 'choice_custom_answer':
+      // The player typed their own reply instead of picking: a non-mandatory rule question is dismissed
+      // (the typed chat_message follows separately). Mandatory questions stay up.
+      if (rulesEngine.askingMode() === 'options') rulesEngine.answer('choice', '__cancel__');
       break;
-    }
 
     case 'manual_pump':
       await handleManualPump();
@@ -10894,22 +10184,14 @@ async function handleWsMessage(ws, type, data) {
     }
 
     case 'next_gate_advance': {
-      // Player pressed ">>" (Next) — release the paused message sequence and continue with the next one.
+      if (rulesEngine.nextPressed()) break;
+      // Individual Responses: » releases the next member's reply.
       const pa = sessionState.pendingRangeAwait;
-      if (pa && pa.kind === 'next') {
-        broadcast('next_gate', { active: false });
-        await resumeTriggerSequence(pa).catch(err => console.error('[NextGate] resume failed:', err?.message || err));
-      } else if (pa && pa.kind === 'next-individual') {
+      if (pa && pa.kind === 'next-individual') {
         sessionState.pendingRangeAwait = null;
         broadcast('next_gate', { active: false });
         await resumeIndividualSequence(pa).catch(err => console.error('[NextGate/Individual] resume failed:', err?.message || err));
-      } else if (sessionState.pendingTreeNext) {
-        // Tree (e.g. gated intro) holding between back-to-back standalone messages.
-        await resumeTreeNext().catch(err => console.error('[NextGate/Tree] resume failed:', err?.message || err));
       }
-      // WAIT resolved — fire any queued Fire% gate now that no message gate is open (the gauge also
-      // unfreezes automatically: handlePumpRuntime banks runtime again once isGaugeFrozen() is false).
-      await tryResumeCapacityGate().catch(() => {});
       break;
     }
 
@@ -10917,7 +10199,9 @@ async function handleWsMessage(ws, type, data) {
       // Long-press ">>" (mobile) / the flashing ✕ beside it (desktop): abort every running
       // tree/sequence and clear every pending gate/popup — the Cancel Current sweep, sparing
       // nothing (runFlag null matches no run, so ALL registered runs are cancelled).
-      cancelOtherTreeWork({ runFlag: null });
+      rulesEngine.stopAll(null);
+      broadcast('checkpoint_choice_clear', {}); broadcast('await_state', null); broadcast('next_gate', { active: false });
+      broadcast('tree_player_input_clear', {}); broadcast('tree_select_member_clear', {}); broadcast('tree_minigame_clear', {});
       broadcast('trigger_toast', { text: 'All pending actions cancelled', preset: 'midnight' });
       break;
     }
@@ -10930,24 +10214,10 @@ async function handleWsMessage(ws, type, data) {
       else if (list.has(data.memberId)) list.delete(data.memberId);
       else list.add(data.memberId);
       sessionState.mutedMembers = Array.from(list);
+      sessionState.awayMembers = (sessionState.awayMembers || []).filter(id => id !== data.memberId); // a manual Speak/Mute overrides "left the scene"
       broadcast('member_mute_update', { mutedMembers: sessionState.mutedMembers });
       break;
     }
-
-    case 'execute_button':
-    case 'execute_event':  // Keep for backwards compatibility
-      // Lock the action buttons for the WHOLE button run (its generations, its WAIT/delay, the gaps
-      // between nodes) so a second press can't overlap. Frontend disables on sessionState.actionBusy.
-      sessionState.actionBusy = true;
-      broadcast('action_busy', { active: true });
-      try { await handleExecuteButton(data); }
-      finally { sessionState.actionBusy = false; broadcast('action_busy', { active: false }); }
-      break;
-
-    case 'flow_pause':
-    case 'flow_resume':
-      // Flow engine removed (E3) — stale clients may still send these; ignore.
-      break;
 
     case 'screenplay_pump':
       // Handle pump commands from ScreenPlay viewer
@@ -11609,399 +10879,17 @@ function handleDeleteMessage(data) {
  * Resolve a device key to deviceId and device object
  * Supports: primary_pump, govee:deviceId, tuya:deviceId, ip:childId, ip
  */
-function resolveDeviceKey(deviceKey) {
-  if (!deviceKey) {
-    return { deviceId: null, deviceObj: null };
-  }
 
-  const devices = loadData(DATA_FILES.devices) || [];
-  const settings = loadData(DATA_FILES.settings);
 
-  // Handle primary_pump - look up from settings
-  if (deviceKey === 'primary_pump') {
-    const primaryPumpId = settings?.primaryPump;
-    if (!primaryPumpId) {
-      console.log('[Device] Primary pump not configured in settings');
-      return { deviceId: null, deviceObj: null };
-    }
-    // Recursively resolve the primary pump device
-    return resolveDeviceKey(primaryPumpId);
-  }
 
-  // Handle govee:deviceId format
-  if (deviceKey.startsWith('govee:')) {
-    const deviceId = deviceKey.substring(6);
-    const device = devices.find(d => d.brand === 'govee' && d.deviceId === deviceId);
-    return { deviceId, deviceObj: device || { brand: 'govee', deviceId } };
-  }
 
-  // Handle tuya:deviceId format
-  if (deviceKey.startsWith('tuya:')) {
-    const deviceId = deviceKey.substring(5);
-    const device = devices.find(d => d.brand === 'tuya' && d.deviceId === deviceId);
-    return { deviceId, deviceObj: device || { brand: 'tuya', deviceId } };
-  }
 
-  // Handle ha:entityId format (Home Assistant)
-  if (deviceKey.startsWith('ha:')) {
-    const deviceId = deviceKey.substring(3);
-    const device = devices.find(d => d.brand === 'homeassistant' && d.deviceId === deviceId);
-    return { deviceId, deviceObj: device || { brand: 'homeassistant', deviceId } };
-  }
 
-  // Handle ip:childId format (power strip outlet)
-  if (deviceKey.includes(':') && !deviceKey.startsWith('govee:') && !deviceKey.startsWith('tuya:') && !deviceKey.startsWith('ha:')) {
-    const [ip, childId] = deviceKey.split(':');
-    const device = devices.find(d => d.ip === ip && d.childId === childId);
-    return { deviceId: ip, deviceObj: device || { ip, childId, brand: 'tplink' } };
-  }
 
-  // Handle plain IP (legacy or regular device)
-  const device = devices.find(d => d.ip === deviceKey);
-  return { deviceId: deviceKey, deviceObj: device || { ip: deviceKey, brand: 'tplink' } };
-}
 
-async function handleExecuteButton(data) {
-  const { buttonId, eventId, characterId, personaId, actions } = data;
 
-  if (!actions || !Array.isArray(actions) || actions.length === 0) {
-    console.log('[Button] No actions to execute');
-    return;
-  }
 
-  const sourceType = personaId ? 'persona' : 'character';
-  const sourceId = personaId || characterId;
-  console.log(`[Button] Executing button #${buttonId || eventId} from ${sourceType} ${sourceId} with ${actions.length} actions`);
 
-  // Process each action sequentially
-  for (const action of actions) {
-    try {
-      switch (action.type) {
-        case 'message':
-        case 'send_message':  // Backwards compatibility
-          // Pass both characterId and personaId so message handler can use appropriate context
-          await handleButtonSendMessage(action, characterId, personaId);
-          break;
-
-        case 'turn_on':
-          await handleButtonTurnOn(action);
-          break;
-
-        case 'cycle':
-        case 'start_cycle':  // Backwards compatibility
-          await handleButtonCycle(action);
-          break;
-
-        case 'link_to_flow':
-          await handleButtonLinkToFlow(action, characterId, buttonId || eventId);
-          break;
-
-        case 'run_trigger_set': // retired — migrated to run_tree on startup
-          console.warn('[Button] run_trigger_set is retired (Trigger Sets were removed) — re-save this button');
-          break;
-
-        case 'trigger_blocks':
-          await handleButtonTriggerBlocks(action, characterId);
-          break;
-
-        case 'run_tree':
-          await handleButtonRunTree(action, characterId);
-          break;
-
-        // Legacy action types
-        case 'stop_cycle':
-          await handleButtonStopCycle(action);
-          break;
-
-        case 'adjust_capacity':
-          await handleButtonAdjustCapacity(action);
-          break;
-
-        default:
-          console.log(`[Button] Unknown action type: ${action.type}`);
-      }
-    } catch (error) {
-      console.error(`[Button] Error executing action ${action.type}:`, error);
-    }
-  }
-
-  console.log('[Button] Button execution completed');
-}
-
-// Button "Run Trigger Tree" action: resolve the button's tree ref ({inline}|{treeId}) and run
-// it standalone (ai_message posts immediately, like other button actions). scopeKey btn:<id>#<seq>:
-// each press gets a FRESH once-scope, so `once` still guards loops/re-entry WITHIN a run but a new
-// press re-runs the whole tree. (With a press-stable scope, the editor's default-ON `once` flag made
-// every button tree fire exactly once per session — pressed once, then dead until a new session.)
-async function handleButtonRunTree(action, characterId) {
-  if (sessionState.introActive || sessionState.preFillActive) { console.log('[Button] run_tree blocked — gated intro active'); return; }
-  const ref = action.config?.treeRef || (action.config?.treeId ? { treeId: action.config.treeId } : action.config?.inline ? { inline: action.config.inline } : null);
-  if (!ref) { console.log('[Button] run_tree: no tree ref configured'); return; }
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === (characterId || settings?.activeCharacterId)) || null;
-  const treeIndex = buildTreeIndex(character);
-  const tree = resolveRefTree(ref, treeIndex);
-  if (!tree) { console.log('[Button] run_tree: ref did not resolve to a tree'); return; }
-  sessionState.btnTreeRunSeq = (sessionState.btnTreeRunSeq || 0) + 1;
-  await runTreeScope(tree, `btn:${action.config?.buttonId || action.id || 'x'}#${sessionState.btnTreeRunSeq}`, character, settings, { delivery: 'standalone', treeIndex });
-}
-
-async function handleButtonTriggerBlocks(action, characterId) {
-  const blocks = action.config?.blocks || action.blocks;
-  if (!Array.isArray(blocks) || !blocks.length) { console.log('[Button] No trigger blocks configured'); return; }
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === (characterId || settings?.activeCharacterId));
-  console.log(`[Button] Firing ${blocks.length} trigger block(s)`);
-  await fireTriggerBlocks(blocks, 'button', character, settings);
-}
-
-
-async function handleButtonSendMessage(action, characterId, personaId) {
-  // Use per-char storage if active, otherwise fall back to legacy
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const settings = loadData(DATA_FILES.settings);
-
-  // Use passed characterId, or fall back to active character from settings
-  const effectiveCharacterId = characterId || settings?.activeCharacterId;
-  const character = characters.find(c => c.id === effectiveCharacterId);
-
-  if (!character) {
-    console.log('[Button] Character not found');
-    return;
-  }
-
-  const personas = loadAllPersonas() || [];
-  // Use passed personaId, or fall back to active persona from settings
-  const effectivePersonaId = personaId || settings?.activePersonaId;
-  const activePersona = personas.find(p => p.id === effectivePersonaId);
-  const playerName = activePersona?.displayName || 'the player';
-
-  // Multi-char button targeting: a 'message' action may name the member who speaks.
-  const targetMember = (character.multiChar?.enabled && action.config?.memberId)
-    ? (character.multiChar.characters || []).find(m => m.id === action.config.memberId)
-    : null;
-  const speakerName = targetMember?.name || character.name;
-
-  // Substitute [Player] variable in instruction text
-  let instructionText = action.config?.text || action.params?.message || '';
-  instructionText = instructionText.replace(/\[Player\]/g, playerName);
-
-  // Use LLM enhancement if available
-  const hasLlmConfig = settings?.llm?.llmUrl ||
-    (settings?.llm?.endpointStandard === 'openrouter' && settings?.llm?.openRouterApiKey) ||
-      (settings?.llm?.endpointStandard === 'aihorde');
-  if (hasLlmConfig && instructionText) {
-    // Create placeholder message with "..."
-    const placeholderMessage = {
-      id: uuidv4(),
-      content: '...',
-      sender: 'character',
-      characterId: character.id,
-      characterName: speakerName,
-      // Exclude from the prompt while it's just the "..." placeholder — otherwise buildChatContext
-      // below sees "SpeakerName: ..." as the last turn and primes duplicate/confused output.
-      excludeFromContext: true,
-      ...(targetMember ? { memberId: targetMember.id } : {}),
-      timestamp: Date.now()
-    };
-
-    sessionState.chatHistory.push(placeholderMessage);
-    broadcast('chat_message', placeholderMessage);
-
-    // Notify UI that AI is generating
-    llmState.isGenerating = true;
-    broadcast('generating_start', { characterName: speakerName });
-
-    try {
-      // Roll personality attributes for button-triggered message
-      const attrResult = rollAttributes(character);
-      sessionState.activeAttributes = attrResult.active;
-      await runReplyScopes(character);
-      if (attrResult.rolls.length > 0) broadcast('attribute_rolls', { rolls: attrResult.rolls, source: 'button' });
-      if (await deliverPendingVerbatimReply()) return; // verbatim injection replaces this reply
-
-      // Build context with button instruction
-      const context = buildChatContext(character, settings);
-
-      // Add instruction to BOTH system prompt AND at the end of the prompt for emphasis
-      const instruction = `[YOUR NEXT MESSAGE MUST EXPRESS THIS ACTION: ${instructionText}]`;
-      const soloDirective = targetMember
-        ? `\nRespond ONLY as ${speakerName}. Do NOT write, voice, or narrate any other character — just ${speakerName}.`
-        : '';
-      context.systemPrompt += `\n\n=== CRITICAL INSTRUCTION ===\nYour next response MUST be ${targetMember ? speakerName : 'the character'} performing this specific action: "${instructionText}"\nIgnore previous conversation flow. Do NOT respond to what the player said. Simply perform the action described above.${soloDirective}\n=== END CRITICAL INSTRUCTION ===`;
-
-      // Append instruction to the prompt so it's the last thing before generation
-      context.prompt += `\n\n${instruction}\n${speakerName}:`;
-
-      console.log('[Button] Generating LLM message based on:', instructionText);
-
-      // Generate enhanced response
-      const result = await llmService.generate({
-        prompt: context.prompt,
-        messages: context.messages,
-        systemPrompt: context.systemPrompt,
-        settings: { ...settings.llm, ...charTokenOverride(character) }
-      });
-
-      // Update placeholder message with actual content (apply variable substitution + instructor strip)
-      let guidedText = isInstructor(character)
-        ? stripInstructorRoleplay(substituteAllVariables(result.text))
-        : substituteAllVariables(result.text);
-      if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) guidedText = stripStrayBrackets(guidedText);
-      if (rpFormatOn(settings, character)) guidedText = dedupeReplySentences(enforceRpFormatting(guidedText, character));
-      placeholderMessage.content = guidedText;
-      delete placeholderMessage.excludeFromContext; // now a real reply — include it in future context
-
-      // Find and update message in chat history
-      const msgIndex = sessionState.chatHistory.findIndex(m => m.id === placeholderMessage.id);
-      if (msgIndex !== -1) {
-        sessionState.chatHistory[msgIndex] = placeholderMessage;
-      }
-
-      llmState.isGenerating = false;
-      sessionState.activeAttributes = null;
-      broadcast('generating_stop', {});
-      broadcast('message_updated', placeholderMessage);
-      autosaveSession();
-      await processQueuedFlowMessage();
-
-      console.log(`[Button] Sent LLM-enhanced message from ${character.name}`);
-
-    } catch (error) {
-      console.error('[Button] LLM enhancement failed, sending raw text:', error);
-      sessionState.activeAttributes = null;
-      // Fallback to raw text if LLM fails (apply variable substitution)
-      placeholderMessage.content = substituteAllVariables(instructionText);
-      delete placeholderMessage.excludeFromContext;
-
-      const msgIndex = sessionState.chatHistory.findIndex(m => m.id === placeholderMessage.id);
-      if (msgIndex !== -1) {
-        sessionState.chatHistory[msgIndex] = placeholderMessage;
-      }
-
-      llmState.isGenerating = false;
-      broadcast('generating_stop', {});
-      broadcast('message_updated', placeholderMessage);
-      autosaveSession();
-      await processQueuedFlowMessage();
-    }
-  } else {
-    // No LLM available, send raw text
-    const message = {
-      id: uuidv4(),
-      content: instructionText,
-      sender: 'character',
-      characterId: character.id,
-      characterName: character.name,
-      timestamp: Date.now()
-    };
-    sessionState.chatHistory.push(message);
-    broadcast('new_message', message);
-    autosaveSession();
-
-    console.log(`[Button] Sent raw message from ${character.name}`);
-  }
-}
-
-async function handleButtonTurnOn(action) {
-  const deviceKey = action.config?.device;
-
-  if (!deviceKey) {
-    console.log('[Button] No device specified for turn_on');
-    return;
-  }
-
-  // Resolve device key to actual device
-  const { deviceId, deviceObj } = resolveDeviceKey(deviceKey);
-
-  if (!deviceId) {
-    console.log(`[Button] Could not resolve device key: ${deviceKey}`);
-    return;
-  }
-
-  console.log(`[Button] Turning on device ${deviceId}`);
-  await deviceService.turnOn(deviceId, deviceObj);
-  exemptForcedRun(deviceId); // button press = forced run — banks through any freeze
-}
-
-async function handleButtonCycle(action) {
-  const { device: deviceKey, duration, interval, cycles } = action.config || action.params || {};
-
-  console.log(`[Button] Cycle action received: deviceKey=${deviceKey}, duration=${duration}, interval=${interval}, cycles=${cycles}`);
-
-  if (!deviceKey) {
-    console.log('[Button] No device specified for cycle');
-    return;
-  }
-
-  // Resolve device key to actual device
-  const { deviceId, deviceObj } = resolveDeviceKey(deviceKey);
-
-  if (!deviceId) {
-    console.log(`[Button] Could not resolve device key: ${deviceKey}`);
-    return;
-  }
-
-  console.log(`[Button] Resolved device: id=${deviceId}, brand=${deviceObj?.brand}, deviceId=${deviceObj?.deviceId}`);
-
-  const cycleData = {
-    duration: parseInt(duration) || 5,
-    interval: parseInt(interval) || 2,
-    cycles: parseInt(cycles) || 0
-  };
-
-  console.log(`[Button] Starting cycle on device ${deviceId}: ${JSON.stringify(cycleData)}`);
-  await deviceService.startCycle(deviceId, cycleData, deviceObj);
-  exemptForcedRun(deviceId); // button cycle = forced run
-}
-
-async function handleButtonLinkToFlow(action, characterId, buttonId) {
-  // Flow engine removed (E3). Stale link_to_flow buttons log and do nothing.
-  console.log(`[Button] link_to_flow ignored (flows removed) — button #${buttonId}`);
-}
-
-
-// Legacy handlers for backwards compatibility
-async function handleButtonStopCycle(action) {
-  const device = action.config?.device || action.params?.device;
-
-  if (!device) {
-    console.log('[Button] No device specified for stop_cycle');
-    return;
-  }
-
-  console.log(`[Button] Stopping cycle on device ${device}`);
-  deviceService.stopCycle(device);
-}
-
-async function handleButtonAdjustCapacity(action) {
-  const amount = parseInt(action.config?.amount || action.params?.amount) || 0;
-
-  if (amount === 0) {
-    console.log('[Button] No capacity adjustment amount specified');
-    return;
-  }
-
-  const oldCapacity = sessionState.capacity || 0;
-  sessionState.capacity = Math.max(0, Math.min(100, oldCapacity + amount));
-
-  broadcast('state_update', {
-    capacity: sessionState.capacity
-  });
-
-  // Check for player state change triggers
-  await eventEngine.checkPlayerStateChanges({
-    capacity: sessionState.capacity,
-    pain: sessionState.pain,
-    emotion: sessionState.emotion
-  });
-
-  autosaveSession();
-
-  console.log(`[Button] Adjusted capacity by ${amount}% (${oldCapacity}% → ${sessionState.capacity}%)`);
-}
 
 // ============================================
 // Chat Handling
@@ -12068,28 +10956,66 @@ function stripCrossRoleContent(text, stopSequences = [], isCharacterResponse = t
 // Chat-bubble name for a group card's blended reply: the Group Name if set. Bubble-only (display),
 // so it does NOT touch [Char] substitution. Returns null for single cards (bubble falls back to name).
 function groupBubbleName(character) {
-  return (character?.multiChar?.enabled && character.multiChar.groupName) ? character.multiChar.groupName : null;
+  return (character?.multiChar?.enabled && character.multiChar.groupName) ? substituteAllVariables(character.multiChar.groupName, { isPromptText: true }) : null;
 }
 
 // Compute the speaking order for a group in "Individual Responses" mode (SillyTavern-style natural
 // order, minus talkativeness randomness): members named in the player's latest message speak FIRST
 // (in list order), then everyone else in a ROUND-ROBIN whose lead rotates each turn. All non-muted
 // members speak exactly once. Returns an ordered array of member ids.
+// Who a piece of text speaks TO: the members it names (full name or first name), ordered so the one
+// named LAST comes first — that is who the speaker ended on, so they answer first. With quotedOnly
+// (a character's reply) only names inside "spoken dialogue" count when the text has any, so a
+// narrated "she glances at Mara" doesn't hand Mara the next turn. Returns member ids.
+function addressedMemberIds(text, members, { quotedOnly = false } = {}) {
+  let t = String(text || '');
+  if (quotedOnly) { const q = t.match(/["“][^"”]{2,}["”]/g); if (q && q.length) t = q.join(' \u0000 '); }
+  if (!t.trim()) return [];
+  const wordChar = /[\p{L}\p{N}_]/u;
+  // Only apply a \b boundary where the name's edge is itself a word char — otherwise punctuation,
+  // accented, or non-Latin names (e.g. "Zoë", "Луна", "K.O.") would never match.
+  const lastIndexOfName = (raw) => {
+    raw = String(raw || '').trim();
+    if (raw.length < 2) return -1;
+    const esc = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const left = wordChar.test(raw[0]) ? '\\b' : '';
+    const right = wordChar.test(raw[raw.length - 1]) ? '\\b' : '';
+    let at = -1;
+    try { for (const m of t.matchAll(new RegExp(`${left}${esc}${right}`, 'giu'))) at = m.index; } catch (e) { /* unmatchable name */ }
+    return at;
+  };
+  // A first name shared by two members addresses neither unambiguously — full names only for those.
+  const firstOf = (m) => String(m.name).trim().split(/\s+/)[0];
+  const firstCount = {};
+  for (const m of members) if (m?.name) firstCount[firstOf(m).toLowerCase()] = (firstCount[firstOf(m).toLowerCase()] || 0) + 1;
+  return (members || []).filter(m => m && m.id && m.name)
+    .map(m => ({ id: m.id, at: Math.max(lastIndexOfName(m.name), firstCount[firstOf(m).toLowerCase()] === 1 ? lastIndexOfName(firstOf(m)) : -1) }))
+    .filter(x => x.at >= 0).sort((a, b) => b.at - a.at).map(x => x.id);
+}
+
+// A member the story sent away (auto-muted) is named in the player's message together with a
+// coming-back cue → un-mute them before this turn's speakers are picked.
+const RETURN_CUE = /\b(comes? back|came back|coming back|returns?|returned|walks? (?:back )?in|steps? (?:back )?in|enters?|re-?enters?|arrives?|rejoins?|is back|are back|gets? back|back in(?:to)? the room|call(?:s|ed)? .{0,40}\bback)\b/i;
+function returnAwayMembersNamedIn(text, character) {
+  const away = sessionState.awayMembers || [];
+  if (!away.length || !RETURN_CUE.test(String(text || ''))) return;
+  const back = addressedMemberIds(text, character?.multiChar?.characters || []).filter(id => away.includes(id));
+  if (!back.length) return;
+  sessionState.awayMembers = away.filter(id => !back.includes(id));
+  sessionState.mutedMembers = (sessionState.mutedMembers || []).filter(id => !back.includes(id));
+  broadcast('member_mute_update', { mutedMembers: sessionState.mutedMembers });
+  const names = back.map(id => (character.multiChar.characters || []).find(m => m.id === id)?.name).filter(Boolean).join(', ');
+  broadcast('trigger_toast', { text: `📝 ${names}: back in the scene (speaking)`, preset: 'midnight' });
+  console.log(`[Group] ${names} back in the scene (player message) — un-muted`);
+}
+
 function computeSpeakingOrder(members, mutedSet, playerText) {
   const active = (members || []).filter(m => m && m.id && m.name && !mutedSet.has(m.id));
   if (active.length === 0) return [];
-  const text = String(playerText || '');
-  const wordChar = /[\p{L}\p{N}_]/u;
-  const isMentioned = (m) => {
-    const raw = String(m.name);
-    const esc = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // Only apply a \b boundary where the name's edge is itself a word char — otherwise punctuation,
-    // accented, or non-Latin names (e.g. "Zoë", "Луна", "K.O.") would never match.
-    const left = wordChar.test(raw[0]) ? '\\b' : '';
-    const right = wordChar.test(raw[raw.length - 1]) ? '\\b' : '';
-    try { return new RegExp(`${left}${esc}${right}`, 'iu').test(text); } catch { return false; }
-  };
-  const mentioned = active.filter(isMentioned);
+  // Everyone the player named speaks first — whoever was addressed LAST leads.
+  const addressed = addressedMemberIds(playerText, active);
+  const isMentioned = (m) => addressed.includes(m.id);
+  const mentioned = addressed.map(id => active.find(m => m.id === id)).filter(Boolean);
   const rest = active.filter(m => !isMentioned(m));
   const rot = rest.length ? ((sessionState.groupRotation || 0) % rest.length + rest.length) % rest.length : 0;
   const rotated = rest.slice(rot).concat(rest.slice(0, rot));
@@ -12117,9 +11043,8 @@ function resolveTurnResponseMode(character) {
 // everyone else rolls a ~55% chance, and at least one member (the first in speaking order) replies.
 function pickTurnSpeakers(orderedIds, members, playerText) {
   if (!Array.isArray(orderedIds) || orderedIds.length <= 1) return orderedIds;
-  const text = String(playerText || '').toLowerCase();
-  const named = (m) => !!m?.name && (text.includes(m.name.toLowerCase()) || text.includes(String(m.name).split(' ')[0].toLowerCase()));
-  const picked = orderedIds.filter(id => named(members.find(m => m.id === id)) || Math.random() < 0.55);
+  const addressed = addressedMemberIds(playerText, members);
+  const picked = orderedIds.filter(id => addressed.includes(id) || Math.random() < 0.55);
   const out = picked.length ? picked : [orderedIds[0]];
   console.log(`[Group] Individual turn speakers: ${out.length}/${orderedIds.length}`);
   return out;
@@ -12187,6 +11112,10 @@ async function generateGroupVoiceLocked({ character, baseContext, llmSettings, p
     seg = stripCrossRoleContent(seg, baseContext.stopSequences, true).trim();
     if (seg) parts.push(`${String(m.name).split(' ')[0]}: ${seg}`);
     console.log(`[VoiceLock] part ${i + 1}/${speakers.length} (${m.name}): ${seg.length} chars`);
+    // Spoke to another member who hasn't had their part yet → that member goes next.
+    const toId = addressedMemberIds(seg, members, { quotedOnly: true }).find(id => id !== m.id);
+    const j = toId ? speakers.findIndex((x, k) => k > i && x.id === toId) : -1;
+    if (j > i + 1) { speakers.splice(i + 1, 0, speakers.splice(j, 1)[0]); console.log(`[VoiceLock] ${m.name} spoke to ${speakers[i + 1].name} — they answer next`); }
   }
   return { text: parts.join('\n\n') };
 }
@@ -12491,9 +11420,8 @@ async function handleIndividualResponses(data, activeCharacter, settings, active
   await eventEngine.handleEvent('player_speaks', { content })
     .catch(e => console.error('[Individual] player_speaks failed:', e?.message || e));
   // player_speaks Reactions (same as the blended path — they were never dispatched in Individual mode).
-  await runEventTrees('player_speaks', { content }).catch(e => console.error('[Individual] player_speaks reactions failed:', e?.message || e));
+  await rulesEngine.onPlayerMessage(content).catch(e => console.error('[Rules] player message failed:', e?.message || e));
   // Resolve a player-keyword Await Input checkpoint gate, same as the blended path.
-  await tryResolveAwaitInput(content, 'player').catch(e => console.error('[Individual] awaitInput failed:', e?.message || e));
   // Card-level pump behaviors fire once per player turn, matching the blended path (these are driven by
   // card/checkpoint config, not LLM tags, so they'd otherwise be lost in individual mode).
   await executeAutoPumpPacing(activeCharacter, false).catch(e => console.error('[Individual] autoPumpPacing failed:', e?.message || e));
@@ -12508,14 +11436,9 @@ async function handleIndividualResponses(data, activeCharacter, settings, active
   // dictionary timers, and While beats' per-reply actions. (They were silently skipped before.)
   try {
     tickSteers();
+    await rulesEngine.onReplyTurn().catch(e => console.error('[Rules] reply turn failed:', e?.message || e));
     await prepareMemoryRecall(activeCharacter);
-    await rollRandomStoryItems(activeCharacter);
     reminderEngine.tickTurn();
-    if (!sessionState.introActive && checkpointsEnabledFor(activeCharacter)) {
-      const ti = buildTreeIndex(activeCharacter);
-      await runWhileBeats(activeCharacter, settings, ti);
-      await runRandomEventTrees(activeCharacter, settings, ti); // "random each reply" Reactions
-    }
   } catch (e) { console.error('[Individual] turn basics failed:', e?.message || e); }
 
   // Force the member-name generation primer when there's no player text anchoring the turn:
@@ -12534,7 +11457,7 @@ function hasSpeakableMember(ids, members, muted) {
 // hold behind the ">>" Next gate after each member (same UX as consecutive sequential-trigger messages)
 // so the player reads each girl's reply before the next generates. Resumable: the remaining member ids +
 // last reply are stashed in pendingRangeAwait (kind 'next-individual'), continued by next_gate_advance.
-async function runIndividualSequence(orderedIds, activeCharacter, settings, activePersona, prevLastReply, forcePrimer = false) {
+async function runIndividualSequence(orderedIds, activeCharacter, settings, activePersona, prevLastReply, forcePrimer = false, spokenIds = []) {
   const members = activeCharacter.multiChar?.characters || [];
   const muted = new Set(sessionState.mutedMembers || []);
   const indTokens = clampMaxTokens(Number(activeCharacter.individualResponseTokens) || 150, 150);
@@ -12544,11 +11467,13 @@ async function runIndividualSequence(orderedIds, activeCharacter, settings, acti
   let lastReplyContent = prevLastReply || '';
 
   const queue = Array.isArray(orderedIds) ? [...orderedIds] : [];
+  const spoken = new Set(spokenIds || []); // who has already replied this turn (survives the >> gate)
   while (queue.length) {
     if (eventEngine.aborted) break;
     const memberId = queue.shift();
     const member = members.find(m => m.id === memberId);
     if (!member || !member.name || muted.has(memberId)) continue; // muted girls don't speak
+    spoken.add(memberId);
 
     // Per-member response tokens: this member's own value, else the card's Individual Response
     // Tokens, else the global LLM max. (User: "their member response tokens, or global if blank.")
@@ -12658,10 +11583,22 @@ async function runIndividualSequence(orderedIds, activeCharacter, settings, acti
     followStoryCharPumps(activeCharacter, finalText, settings); // not awaited — must not delay the next member
     lastReplyContent = finalText;
 
+    // Spoke to another member → that member answers next: moved to the front of the queue, or added
+    // if this turn's roll had left them out. Never someone who already replied this turn (no ping-pong).
+    {
+      const toId = addressedMemberIds(finalText, members, { quotedOnly: true }).find(id => id !== memberId && !spoken.has(id) && !muted.has(id));
+      if (toId && queue[0] !== toId) {
+        const at = queue.indexOf(toId);
+        if (at > 0) queue.splice(at, 1);
+        queue.unshift(toId);
+        console.log(`[Individual] ${member.name} spoke to ${members.find(m => m.id === toId)?.name} — they answer next`);
+      }
+    }
+
     // Next gate: hold before the NEXT member's reply until the player hits ">>", mirroring the
     // sequential-trigger next gate. Only pause when a reply just landed and a speakable member remains.
     if (pauseBetween && !eventEngine.aborted && hasSpeakableMember(queue, members, muted)) {
-      sessionState.pendingRangeAwait = { kind: 'next-individual', rest: queue, characterId: activeCharacter.id, lastReplyContent, forcePrimer };
+      sessionState.pendingRangeAwait = { kind: 'next-individual', rest: queue, characterId: activeCharacter.id, lastReplyContent, forcePrimer, spoken: [...spoken] };
       broadcast('next_gate', { active: true });
       console.log('[Individual] Next gate — holding before the next member reply; waiting for player >>');
       return;
@@ -12673,8 +11610,6 @@ async function runIndividualSequence(orderedIds, activeCharacter, settings, acti
   // gates once after the round (individual mode previously fired neither, so ai_speaks-bound trees and
   // checkpoint keyword gates never triggered for group cards in Individual Responses mode).
   if (lastReplyContent) {
-    runEventTrees('ai_speaks', { content: lastReplyContent });
-    await tryResolveAwaitInput(lastReplyContent, 'char').catch(e => console.error('[Individual] awaitInput(char) failed:', e?.message || e));
   }
 }
 
@@ -12687,7 +11622,7 @@ async function resumeIndividualSequence(pending) {
   const character = characters.find(c => c.id === pending.characterId);
   if (!character) return;
   const persona = (loadAllPersonas() || []).find(p => p.id === settings?.activePersonaId);
-  await runIndividualSequence(pending.rest, character, settings, persona, pending.lastReplyContent, !!pending.forcePrimer);
+  await runIndividualSequence(pending.rest, character, settings, persona, pending.lastReplyContent, !!pending.forcePrimer, pending.spoken || []);
 }
 
 async function handleChatMessage(data) {
@@ -12770,6 +11705,9 @@ async function handleChatMessage(data) {
   // Player switched a pump on/off in their message (own or a character's) → follow it before replying.
   if (activeCharacter && sender === 'player' && !isSpeakerRetry) await detectPlayerPumpActions(activeCharacter, content, settings);
 
+  // The player brings back someone the story had sent away ("Delia comes back in") → they can speak again.
+  if (activeCharacter?.multiChar?.enabled && sender === 'player' && !isSpeakerRetry) returnAwayMembersNamedIn(content, activeCharacter);
+
   // 'alternate' rolls this turn's mode (Respond as Group vs Individual Responses) fresh each turn.
   const turnMode = resolveTurnResponseMode(activeCharacter);
   if (sender === 'player'
@@ -12798,7 +11736,7 @@ async function handleChatMessage(data) {
     autosaveSession();
     // player_speaks event bindings: fire on every player message (keyword filter optional —
     // blank keywords = any). Standalone delivery, dispatched before the reply generates.
-    await runEventTrees('player_speaks', { content });
+    await rulesEngine.onPlayerMessage(content).catch(e => console.error('[Rules] player message failed:', e?.message || e));
   }
 
   // Check if message contains a blocking video - parse and set blocking state
@@ -12824,7 +11762,6 @@ async function handleChatMessage(data) {
 
     // #19 Await Input: if a checkpoint sequence is paused waiting on a keyword and the PLAYER said one
     // of the words (and the gate allows Player / Either), resume the gated triggers.
-    await tryResolveAwaitInput(content, 'player');
   }
 
   // Player Impersonate "Suppress auto reply": the message is sent and player_speaks fires above,
@@ -13205,10 +12142,8 @@ async function handleChatMessage(data) {
       // Trigger AI speaks event for flow engine
       const lastMsg = sessionState.chatHistory[sessionState.chatHistory.length - 1];
       await eventEngine.handleEvent('ai_speaks', { content: lastMsg?.content });
-      runEventTrees('ai_speaks', { content: lastMsg?.content }); // Phase 4: ai_speaks event-bound trees
       followStoryCharPumps(activeCharacter, lastMsg?.content, settings);
       // Await Input keyword gate — resolve from the CHARACTER's message (Char / Either gates).
-      await tryResolveAwaitInput(lastMsg?.content, 'char');
 
       // Story Progression: generate player reply suggestions if enabled
       try {
@@ -13587,10 +12522,8 @@ async function generateAIResponseAfterBlocking() {
     // Trigger AI speaks event for flow engine
     const lastMsg = sessionState.chatHistory[sessionState.chatHistory.length - 1];
     await eventEngine.handleEvent('ai_speaks', { content: lastMsg?.content });
-    runEventTrees('ai_speaks', { content: lastMsg?.content }); // Phase 4: ai_speaks event-bound trees
     followStoryCharPumps(activeCharacter, lastMsg?.content, settings);
     // Await Input keyword gate — resolve from the CHARACTER's message (Char / Either gates).
-    await tryResolveAwaitInput(lastMsg?.content, 'char');
 
   } catch (error) {
     console.error('[Media] LLM error after blocking:', error.message);
@@ -14041,7 +12974,7 @@ Keep responses SHORT and focused (2-3 sentences max).
   // Minimal prompt - just the speaker tag (real names for a consistent convention)
   const prompt = isPlayerVoice ? `${playerName}:` : `${character.name}:`;
 
-  return { systemPrompt, prompt };
+  return finalizePromptVars({ systemPrompt, prompt });
 }
 
 // Lean context for enhancing a single line (trigger "Char AI Message", LLM-enhanced
@@ -14076,7 +13009,7 @@ function buildLeanEnhanceContext(character, persona, settings, historyTail = 2) 
   }
   prompt += `${character.name}:`;
 
-  return { systemPrompt, prompt };
+  return finalizePromptVars({ systemPrompt, prompt });
 }
 
 const ATTRIBUTE_PROMPTS = {
@@ -14088,42 +13021,8 @@ const ATTRIBUTE_PROMPTS = {
   sexual: 'Be overtly aroused and flirtatious. Express desire and physical attraction openly.'
 };
 
-function rollPersonaAttributes(persona) {
-  const attributes = persona?.attributes;
-  if (!attributes) return { active: [], rolls: [] };
-  const active = [];
-  const rolls = [];
-  for (const [trait, chance] of Object.entries(attributes)) {
-    if (chance > 0) {
-      const rolled = Math.random() * 100;
-      const passed = rolled < chance;
-      rolls.push({ trait, chance, rolled: Math.round(rolled), passed });
-      if (passed) active.push(trait);
-    }
-  }
-  return { active, rolls };
-}
 
-const PERSONA_ATTRIBUTE_PROMPTS = {
-  dominant: 'Take control of the situation. Be assertive, commanding, and decisive.',
-  submissive: 'Be compliant, yielding, and eager to please. Follow rather than lead.',
-  sadistic: 'Be cruel, teasing, and take pleasure in others\' discomfort.',
-  masochistic: 'Enjoy your own discomfort and pain. Lean into the sensations.',
-  sensual: 'Be tender, intimate, and focused on physical connection.',
-  sexual: 'Be overtly aroused and flirtatious. Express desire openly.'
-};
 
-function buildPersonaAttributeBlock(activeAttributes) {
-  if (!activeAttributes || activeAttributes.length === 0) return '';
-  const labels = activeAttributes.map(t => t.charAt(0).toUpperCase() + t.slice(1));
-  let block = `\n=== PERSONA DRIVE (THIS MESSAGE) ===\nThis response must be noticeably driven by: ${labels.join(', ')}\n`;
-  for (const trait of activeAttributes) {
-    const label = trait.charAt(0).toUpperCase() + trait.slice(1);
-    block += `- ${label}: ${PERSONA_ATTRIBUTE_PROMPTS[trait] || ''}\n`;
-  }
-  block += `=== END PERSONA DRIVE ===\n`;
-  return block;
-}
 
 /**
  * Build persona inflation disposition context for inflating/popping others
@@ -14209,15 +13108,6 @@ function effectiveMemberAttrs(story, memberId) {
   return own ? { ...ma, ...attrOverride(memberId) } : { ...(story?.attributes || {}), ...attrOverride('base'), ...attrOverride(memberId) };
 }
 
-function resolveAttributeStore(story, targetMember) {
-  if (targetMember && targetMember !== 'group' && targetMember !== 'all') {
-    story.memberAttributes = story.memberAttributes || {};
-    story.memberAttributes[targetMember] = story.memberAttributes[targetMember] || {};
-    return story.memberAttributes[targetMember];
-  }
-  story.attributes = story.attributes || {};
-  return story.attributes;
-}
 
 // The sliders are trait STRENGTH now (always-on baseline in buildTraitProfile); the per-reply roll is
 // only an occasional extra push, so its chance is scaled down (slider 100 → ~1 reply in 3).
@@ -14321,6 +13211,7 @@ function buildObsessionLines(name, text, playerName) {
 function buildObsessionBlock(name, text, playerName) {
   const { always, spotlight } = buildObsessionLines(name, text, playerName);
   if (!always) return '';
+  if (spotlight && _turnNotes) { _turnNotes.push(spotlight); return `\n${always}\n`; }
   return `\n${always}${spotlight ? `\n${spotlight}` : ''}\n`;
 }
 
@@ -14339,6 +13230,7 @@ function buildAttributeBlock(activeAttributes) {
     block += `- ${label}: ${ATTRIBUTE_PROMPTS[trait]}\n`;
   }
   block += `=== END EXTRA PUSH ===\n`;
+  if (_turnNotes) { _turnNotes.push(block.trim()); return ''; }
   return block;
 }
 
@@ -14675,18 +13567,7 @@ function buildInflationDispositionContext(character) {
 }
 
 function getActiveCharacterCheckpoint(character) {
-  { const st = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0]; if (st?.characterCheckpointsMigrated) return null; } // now While beats
-  if (!character?.isPumpable) return null;
-  if (!checkpointsEnabledFor(character)) return null; // Enable Checkpoints off → no character stage directions
-  const activeStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
-  const checkpoints = activeStory?.characterCheckpoints;
-  if (!checkpoints) return null;
-
-  const capacity = sessionState.characterCapacity || 0;
-  const rangeKey = capacityRangeKey(capacity);
-  const cp = normalizeCheckpoint(checkpoints[rangeKey]);
-  const text = cp.mainTheme?.trim();
-  return text || null;
+  return null; // RETIRED (Story Rules replaced the checkpoint system)
 }
 
 // Roll the active range's checkpoint injections for THIS generation. Each injection
@@ -14744,67 +13625,7 @@ function applyPendingReplyWraps(text) {
   return out;
 }
 
-// Evaluate ONE Trigger Tree condition against live state. Builds on the existing flow
-// condition logic (event-engine evaluateConditions): SYSTEM vars read from sessionState,
-// FLOW vars read from eventEngine.variables (the canonical map applySetVariable writes).
-// The compare value (and string left sides) pass through eventEngine.substituteVariables so
-// a branch can compare var-vs-var ([Flow:x]/[System:x] resolve). Pure read, never throws out.
-// Cond = { varType:'system'|'flow', variable, operator, value }
-function evalTreeCondition(cond) {
-  if (!cond || !cond.operator) return false;
-  const op = cond.operator;
-  // 1. Left side
-  let left;
-  if (cond.varType === 'system') {
-    switch (cond.variable) {
-      case 'capacity': left = sessionState.capacity ?? 0; break;
-      case 'pain': case 'feeling': left = sessionState.pain ?? 0; break;
-      case 'emotion': left = sessionState.emotion ?? 'neutral'; break;
-      case 'characterCapacity': left = sessionState.characterCapacity ?? 0; break;
-      case 'device_state': {
-        const id = cond.device || 'primary_pump';
-        left = sessionState.executionHistory?.deviceActions?.[id]?.state || 'off';
-        break;
-      }
-      default: left = sessionState[cond.variable];
-    }
-  } else {
-    left = eventEngine.variables[cond.variable]; // 'flow' (custom) map
-  }
-  // 2. empty / notEmpty act on the resolved left, ignore the right
-  const isEmpty = v => v === undefined || v === null || String(v).trim() === '';
-  if (op === 'empty') return isEmpty(left);
-  if (op === 'notEmpty') return !isEmpty(left);
-  // 3. Resolve nested refs: string left + the compare value pass through substituteVariables
-  const leftR = (typeof left === 'string') ? eventEngine.substituteVariables(left) : left;
-  const rightR = eventEngine.substituteVariables(String(cond.value ?? ''));
-  // 4. Numeric compare when BOTH sides parse numeric (mirrors evaluateCondition); else string
-  const ln = parseFloat(leftR), rn = parseFloat(rightR);
-  const bothNum = !isNaN(ln) && !isNaN(rn) && String(leftR).trim() !== '' && String(rightR).trim() !== '';
-  switch (op) {
-    case '==': return bothNum ? ln === rn : String(leftR) == String(rightR);
-    case '!=': return bothNum ? ln !== rn : String(leftR) != String(rightR);
-    case '>': return parseFloat(leftR) > parseFloat(rightR);
-    case '<': return parseFloat(leftR) < parseFloat(rightR);
-    case '>=': return parseFloat(leftR) >= parseFloat(rightR);
-    case '<=': return parseFloat(leftR) <= parseFloat(rightR);
-    case 'contains': return String(leftR ?? '').toLowerCase().includes(String(rightR ?? '').toLowerCase());
-    default: return false;
-  }
-}
 
-// Evaluate a Trigger Tree 'branch' (a child of an 'if'). else:true always passes (must be
-// last). Otherwise AND/OR over its conditions (match:'all' default, 'any' = OR). A non-else
-// branch with no conditions never passes. One bad condition fails its branch, not the walk.
-function evalBranch(branch) {
-  if (!branch) return false;
-  if (branch.params?.else === true || branch.else === true) return true;
-  const conds = branch.params?.conditions || [];
-  if (!conds.length) return false;
-  const match = branch.params?.match === 'any' ? 'any' : 'all';
-  const test = c => { try { return evalTreeCondition(c); } catch (e) { console.error('[runTree] cond failed:', e?.message || e); return false; } };
-  return match === 'any' ? conds.some(test) : conds.every(test);
-}
 
 // Resolve a character's scope tree-refs container ({ sessionStart?, alwaysOn?, ranges? }) —
 // per active checkpoint PROFILE for instructors, per active STORY otherwise. Single source of
@@ -14831,17 +13652,6 @@ function buildTreeIndex(character) {
   return m;
 }
 
-// Resolve a scope ref to a runnable Tree: an inline tree (unchanged path) OR a library {treeId}
-// lookup. Returns null (never throws) on missing/empty so the walker degrades to a skip.
-function resolveRefTree(ref, treeIndex) {
-  if (ref?.inline && Array.isArray(ref.inline.nodes) && ref.inline.nodes.length) return ref.inline;
-  if (ref?.treeId) {
-    const t = (treeIndex || buildTreeIndex()).get(ref.treeId);
-    if (t && Array.isArray(t.nodes) && t.nodes.length) return t;
-    console.warn(`[runTree] scope ref treeId '${ref.treeId}' not in library or empty — skipping`);
-  }
-  return null;
-}
 
 // ============================================
 // Event-Trigger layer (Phase 3 of Flow→Trigger migration)
@@ -14864,20 +13674,6 @@ function getActiveCharacterAndSettings() {
   return { character, settings };
 }
 
-// Numeric comparison for state-change thresholds. Unknown operator => false (never fire).
-function compareEventOp(actual, operator, target) {
-  const a = Number(actual), t = Number(target);
-  if (Number.isNaN(a) || Number.isNaN(t)) return false;
-  switch (operator) {
-    case '>': return a > t;
-    case '>=': return a >= t;
-    case '<': return a < t;
-    case '<=': return a <= t;
-    case '==': return a === t;
-    case '!=': return a !== t;
-    default: return false;
-  }
-}
 
 // "Enable prose pump guidance after Intro" resolver — reads the ACTIVE PROFILE's treeRefs first
 // (where the Intro section now lives/writes), falling back to the legacy story-level flag for old
@@ -14901,52 +13697,6 @@ function resetEventTriggerState() {
 }
 resetEventTriggerState();
 
-// Does a binding's filter match this event payload? Has the side effect of maintaining the
-// fireOnce latch for state-change bindings (arms on condition-false, blocks while true).
-function eventBindingMatches(b, eventType, data) {
-  const f = b.filter || {};
-  switch (eventType) {
-    case 'device_on':
-    case 'device_off': {
-      if (!f.deviceId) return true; // blank = any device
-      const ids = [data.ip, data.device?.ip, data.device?.deviceId, data.device?.id].filter(Boolean);
-      return ids.includes(f.deviceId);
-    }
-    case 'player_state_change':
-    case 'char_state_change': {
-      if (f.stateType && data.stateType !== f.stateType) return false;
-      const cond = compareEventOp(data.newValue, f.operator || '>=', f.value);
-      if (!cond) { if (f.fireOnce) delete sessionState.eventLatch[b.id]; return false; }
-      if (f.fireOnce) {
-        if (sessionState.eventLatch[b.id]) return false; // already fired during this true-period
-        sessionState.eventLatch[b.id] = true;            // latch until the condition flips false
-      }
-      return true;
-    }
-    case 'ai_speaks': {
-      const kw = (f.keywords || '').split(',').map(s => s.trim()).filter(Boolean);
-      if (!kw.length) return true; // any AI message
-      const text = data.content || latestAiText();
-      return reminderEngine._matchKeys(
-        { keys: kw, secondaryKeys: [], caseSensitive: !!f.caseSensitive, matchWholeWords: f.matchWholeWords !== false, logic: 'and_any' },
-        text);
-    }
-    case 'player_speaks': {
-      const kw = (f.keywords || '').split(',').map(s => s.trim()).filter(Boolean);
-      if (!kw.length) return true; // no keywords = fires on ANY player message
-      const text = data.content || latestPlayerText();
-      return reminderEngine._matchKeys(
-        { keys: kw, secondaryKeys: [], caseSensitive: !!f.caseSensitive, matchWholeWords: f.matchWholeWords !== false, logic: 'and_any' },
-        text);
-    }
-    case 'minigame_miss': // any miss in any tree-called minigame (no filter yet)
-      return true;
-    case 'idle':   // gated by the idle timer (per-binding idleSeconds)
-    case 'random': // gated by the per-reply probability roll
-      return true;
-    default: return false;
-  }
-}
 
 // Optional per-binding message cooldown (mirrors the flow player_speaks cooldown): suppress if
 // the binding fired within `cooldown` messages. Message count is the flow engine's shared counter.
@@ -14958,119 +13708,22 @@ function eventBindingCooldownOk(b) {
   return (eventEngine.messageCount || 0) - last >= cd;
 }
 
-// Effective enabled state for a binding: session Event Trigger Toggle overrides (by name, then
-// All) win over the card's own enabled tickbox (default ON when unset).
-function eventBindingEnabled(b) {
-  const ov = sessionState.eventTriggerOverrides;
-  if (ov) {
-    if (b.name && ov.byName && ov.byName[b.name]) return ov.byName[b.name] === 'on';
-    if (ov.all) return ov.all === 'on';
-  }
-  return b.enabled !== false;
-}
 
 // Run one event binding's tree. Stamps the cooldown clock at fire time.
 async function fireEventBinding(b, character, settings, treeIndex, delivery) {
-  if (!checkpointsEnabledFor(character)) return; // Enable Checkpoints off → no event bindings (incl. idle)
-  // Event triggers are IGNORED while session start is still running (incl. a suspended chain) and
-  // during the gated intro/pre-fill (user ruling) — and per-binding enabled/toggles apply.
-  if (sessionState.sessionStartActive || sessionState.pendingIntroStart || sessionState.introActive || sessionState.preFillActive) return;
-  if (!eventBindingEnabled(b)) return;
-  if (!checkpointGroupEnabled('events', null, character)) return; // Events group toggled off (card default or Checkpoint Control) — single choke point for push/idle/every-reply/random dispatch
-  // Reaction → story Event (Beats & Events) and/or its own script.
-  const tree = resolveRefTree(b.ref, treeIndex);
-  if (!tree && !b.eventId) return;
-  sessionState.eventCooldown[b.id] = eventEngine.messageCount || 0;
-  tlRecord('event', { event: b.event, tree: tree?.name || b.ref?.treeId || (b.eventId ? `event:${b.eventId}` : 'inline') });
-  if (b.eventId) await fireEvent(b.eventId, character, settings, `reaction:${b.event}`);
-  if (tree) await runTreeScope(tree, `event:${b.id}`, character, settings, { delivery: delivery || 'standalone', treeIndex });
+  return; // RETIRED (Story Rules replaced the checkpoint system)
 }
 
-// Push-style dispatch for discrete events (device_on/off, player/char_state_change). Resolves the
-// active card's bindings, filters by payload + cooldown, and runs each match. Never throws.
-async function runEventTrees(eventType, eventData = {}, opts = {}) {
-  try {
-    if (sessionState.introActive || sessionState.preFillActive) return; // gated intro blocks event triggers
-    const ctx = opts.character ? opts : getActiveCharacterAndSettings();
-    const character = ctx.character, settings = ctx.settings;
-    if (!character) return;
-    if (!checkpointsEnabledFor(character)) return; // Enable Checkpoints off → no event triggers
-    const bindings = (resolveScopeRefs(character).events || []).filter(b => b && b.event === eventType);
-    if (!bindings.length) return;
-    const treeIndex = opts.treeIndex || buildTreeIndex(character);
-    const delivery = opts.delivery || 'standalone';
 
-    // Priority pass: a binding marked "priority" fires FIRST and, while still eligible, wins the
-    // turn — suppressing the other matching bindings so they don't also fire. A priority binding is
-    // one-shot: once it fires it latches (priorityFired) and permanently steps aside, letting the
-    // conflicting non-priority binding(s) take over on later matches. (Cooldown/match are checked in
-    // order, so a suppressed binding is never match-tested — its fireOnce latch stays untouched.)
-    let priorityFiredThisTurn = false;
-    for (const b of bindings) {
-      if (!b.priority || sessionState.priorityFired?.[b.id]) continue; // not priority, or already spent
-      try {
-        if (!eventBindingEnabled(b)) continue;
-        if (!eventBindingCooldownOk(b)) continue;
-        if (!eventBindingMatches(b, eventType, eventData)) continue;
-        sessionState.priorityFired[b.id] = true; // spent — steps aside on future matches
-        await fireEventBinding(b, character, settings, treeIndex, delivery);
-        priorityFiredThisTurn = true;
-      } catch (e) { console.error(`[runEventTrees] priority binding ${b?.id} (${eventType}) failed:`, e?.message || e); }
-    }
-    // A priority binding fired → it owns this turn; skip the rest.
-    if (priorityFiredThisTurn) return;
-
-    for (const b of bindings) {
-      if (b.priority) continue; // handled (or suppressed) above
-      try {
-        // Cooldown first: it's read-only, so checking it before eventBindingMatches (which mutates
-        // the fireOnce latch) avoids latching a binding we then suppress.
-        if (!eventBindingEnabled(b)) continue;
-        if (!eventBindingCooldownOk(b)) continue;
-        if (!eventBindingMatches(b, eventType, eventData)) continue;
-        await fireEventBinding(b, character, settings, treeIndex, delivery);
-      } catch (e) { console.error(`[runEventTrees] binding ${b?.id} (${eventType}) failed:`, e?.message || e); }
-    }
-  } catch (e) { console.error(`[runEventTrees] ${eventType} dispatch failed:`, e?.message || e); }
-}
-
-// Per-reply random event bindings: roll each one's probability and weave a hit IN-REPLY. Called
-// from runReplyScopes (after always-on) so a hit composes into the same turn like other scopes.
-async function runRandomEventTrees(character, settings, treeIndex) {
-  const bindings = (resolveScopeRefs(character).events || []).filter(b => b && b.event === 'random');
-  for (const b of bindings) {
-    try {
-      const p = Number(b.filter?.probability) || 0;
-      if (!(p > 0) || Math.random() * 100 >= p) continue;
-      if (!eventBindingCooldownOk(b)) continue;
-      await fireEventBinding(b, character, settings, treeIndex, 'inReply');
-    } catch (e) { console.error(`[runRandomEventTrees] binding ${b?.id} failed:`, e?.message || e); }
-  }
-}
 
 // Would an every_reply event binding fire on this turn? Mirrors the fireEventBinding gates
 // (checkpoints master, session-start/intro silence, events group, enabled/override, cooldown,
 // resolvable tree). Used by the Auto Reply gate: an armed every-reply event trigger takes
 // precedence over Auto Reply being off — the turn still generates so the event can deliver.
 function hasEligibleEveryReplyEvent(character) {
-  if (!character || !checkpointsEnabledFor(character)) return false;
-  if (sessionState.sessionStartActive || sessionState.pendingIntroStart || sessionState.introActive || sessionState.preFillActive) return false;
-  if (!checkpointGroupEnabled('events', null, character)) return false;
-  const bindings = (resolveScopeRefs(character).events || []).filter(b => b && b.event === 'every_reply');
-  if (!bindings.length) return false;
-  const treeIndex = buildTreeIndex(character);
-  return bindings.some(b => eventBindingEnabled(b) && eventBindingCooldownOk(b) && (resolveRefTree(b.ref, treeIndex) || b.eventId));
+  return false; // RETIRED (Story Rules replaced the checkpoint system)
 }
 
-// every_reply event bindings — the Always-On replacement. Fire each one's tree IN-REPLY every
-// reply, unconditionally (no filter). Called from runReplyScopes alongside always-on/random.
-async function runEveryReplyEventTrees(character, settings, treeIndex) {
-  const bindings = (resolveScopeRefs(character).events || []).filter(b => b && b.event === 'every_reply');
-  for (const b of bindings) {
-    try { await fireEventBinding(b, character, settings, treeIndex, 'inReply'); }
-    catch (e) { console.error(`[runEveryReplyEventTrees] binding ${b?.id} failed:`, e?.message || e); }
-  }
-}
 
 // Server-side idle timer for idle event bindings (mirrors the dormant eventEngine.idleTimer but
 // is independent of active flows). Fires each idle binding once per idle period: it latches on
@@ -15100,196 +13753,20 @@ function startTreeIdleCheck() {
   }, 5000);
 }
 
-// Run the Always-On tree scope(s) IN-REPLY every reply (recurring ambient guidance/triggers),
-// composed after the range trees. alwaysOn may be a SINGLE ref (legacy) OR an ARRAY of refs
-// (multi-trigger). Each array entry runs under a distinct scopeKey (alwaysOn:i) so their "once"
-// nodes don't collide. Resolves inline OR {treeId} library refs.
-async function runActiveAlwaysOn(character, settings, treeIndex) {
-  const refs = resolveScopeRefs(character).alwaysOn;
-  const list = Array.isArray(refs) ? refs : (refs ? [refs] : []);
-  for (let i = 0; i < list.length; i++) {
-    const tree = resolveRefTree(list[i], treeIndex);
-    if (!tree) continue;
-    const scopeKey = (Array.isArray(refs) && list.length > 1) ? `alwaysOn:${i}` : 'alwaysOn';
-    await runTreeScope(tree, scopeKey, character, settings, { delivery: 'inReply', treeIndex });
-  }
-}
 
-// Run the active Capacity-Range tree scope(s) IN-REPLY (woven/verbatim into this turn).
-// Carry-over matches the legacy roll (nearest DEFINING range <= current capacity; a defining
-// ref = an inline OR {treeId} ref resolving to a non-empty tree). Player axis always; char axis
-// only for pumpable non-instructors.
-async function runActiveRangeTrees(character, settings, treeIndex, opts = {}) {
-  if (!character) return;
-  const ORDER = ['1-10', '11-20', '21-30', '31-40', '41-50', '51-60', '61-70', '71-80', '81-90', '91-100', '100+'];
-  const refs = resolveScopeRefs(character).ranges || {};
 
-  const runAxis = async (prefix, capacity) => {
-    // STRICT range binding (carry-over removed 2026-07-29): a range tree fires ONLY while the
-    // gauge is inside its own band. Trees take ACTIONS (pumps, messages, gotos) — inheriting the
-    // nearest lower tree into empty higher ranges re-fired a 0-10% tree at 11-20%. Checkpoint
-    // THEMES keep their carry-over (guidance persisting is a different contract).
-    const key = capacityToRangeKey(capacity || 0);
-    if (!ORDER.includes(key)) return;
-    if (!checkpointGroupEnabled('range', key, character)) return; // group off → silent band
-    const tree = resolveRefTree(refs[`${prefix}-${key}`], treeIndex);
-    if (!tree) return; // no tree authored for THIS range — nothing inherits
-    await runTreeScope(tree, `range:${prefix}:${key}`, character, settings, { delivery: opts.delivery || 'inReply', treeIndex });
-  };
-
-  await runAxis('player', sessionState.capacity || 0);
-  if (sessionState.pendingTreeChoice) return; // player_choice suspended — don't run the char axis
-  if (!isInstructor(character) && character.isPumpable) await runAxis('char', sessionState.characterCapacity || 0);
-}
-
-// Single per-turn entry point for all IN-REPLY producers. Owns the ONE activeCheckpointInjections
-// reset, then runs each producer in order so they COMPOSE into the same array: legacy random
-// blocks, then the Capacity-Range tree scope, then the Always-On tree scope. The 5 gen-loop
-// call sites await this, then flush any verbatim via deliverPendingVerbatimReply.
-// Random story items: an Event whose Story item has "Random" ticked rolls each reply (20%) and, on a
-// hit, checks the latest messages for an item that would come up naturally ("nothing fits" skips the
-// roll). Not "Recurring" = at most once per session; recurring = again later, never while that person
-// already has an item on, with a few replies between tries.
-const RANDOM_ITEM_CHANCE = 20;
-const RANDOM_ITEM_GAP = 4;
-async function rollRandomStoryItems(character) {
-  try {
-    if (sessionState.introActive || sessionState.preFillActive || sessionState.sessionStartActive) return;
-    const story = character?.stories?.find(x => x.id === character.activeStoryId) || character?.stories?.[0];
-    const evs = (story?.events || []).filter(e => e?.devicePick?.random && e.devicePick.pick && e.devicePick.pick !== 'off');
-    if (!evs.length) return;
-    const hist = sessionState.chatHistory || [];
-    const replyNo = hist.filter(m => m && m.sender === 'character').length;
-    const memo = sessionState.randomItems || (sessionState.randomItems = {});
-    for (const ev of evs) {
-      const dp = ev.devicePick;
-      const st = memo[ev.id] || {};
-      if (st.fired && !dp.recurring) continue;
-      if (st.lastAt != null && replyNo - st.lastAt < RANDOM_ITEM_GAP) continue;
-      const on = dp.on || 'player';
-      if ((sessionState.activeDevices || []).some(d => d.on === on)) continue;
-      if (Math.random() * 100 >= RANDOM_ITEM_CHANCE) continue;
-      let pool = storyDevicesFor(story);
-      if (Array.isArray(dp.deviceIds) && dp.deviceIds.length) pool = pool.filter(d => dp.deviceIds.includes(d.id));
-      if (!pool.length) continue;
-      memo[ev.id] = { ...st, lastAt: replyNo };
-      const last = [...hist].reverse().find(m => m && m.content && m.sender !== 'system');
-      const opts = [...pool.map(d => ({ short: d.name, text: `${d.description || ''}${d.usage ? ` (used: ${d.usage})` : ''}` })),
-        { short: 'Nothing fits', text: 'none of these would come up naturally right now' }];
-      const by = dp.by ? String(substituteAllVariables(String(dp.by), { isPromptText: true }) || dp.by) : '';
-      const idx = dp.pick === 'player' ? null
-        : (await pickByChar(by || character?.name, opts, 1, last ? `${last.characterName || last.sender}: ${String(last.content).slice(-600)}` : ''))[0];
-      if (dp.pick === 'player') { await fireEvent(ev, character, null, 'random-item'); memo[ev.id] = { fired: true, lastAt: replyNo }; break; }
-      if (idx == null || idx >= pool.length) { console.log(`[StoryItems] random '${ev.name}': nothing fits right now`); continue; }
-      useStoryDevice(pool[idx], on, by, dp.replies ?? 3, `random:${ev.id}`, dp.endText || '', dp.roundNotes || '', { soft: true });
-      if (ev.steer?.text) addSteer(substituteAllVariables(ev.steer.text, { isPromptText: true }), ev.steer.replies || 2, `event:${ev.id}:steer`);
-      memo[ev.id] = { fired: true, lastAt: replyNo };
-      console.log(`[StoryItems] random '${ev.name}': ${pool[idx].name} offered (fits the moment)`);
-      break; // at most one new item per reply
-    }
-  } catch (e) { console.warn('[StoryItems] random roll failed:', e?.message || e); }
-}
 async function runReplyScopes(character) {
   sessionState.activeCheckpointInjections = [];
   sessionState.pendingReplyWraps = null; // stale in-reply wraps must never frame a later reply
   sessionState.suppressReplyThisTurn = false; // stale suppression must never eat a later reply
   if (!character) return;
-  const settings = loadData(DATA_FILES.settings) || {};
-  try { await checkPendingTreeResume(); } // tick any deferred pause_resume before this turn's scopes
-  catch (e) { console.error('[runReplyScopes] tree resume failed:', e?.message || e); }
   await reassertLatchedPump(); // keep a latched pump ON every reply until [pump off]
   tickSteers(); // story-direction steers: expire used-up ones, count this reply
+  await rulesEngine.onReplyTurn().catch(e => console.error('[Rules] reply turn failed:', e?.message || e));
   await prepareMemoryRecall(character); // long-term memory: chapters + recalled moments for this reply
-  await rollRandomStoryItems(character); // events with a Random story item: maybe offer one that fits
   reminderEngine.tickTurn(); // dictionary/library timed effects (sticky / cooldown / delay) count replies
-  const treeIndex = buildTreeIndex(character); // one library read per turn; threaded into every scope/fire_tree hop
-  // Gated intro (Part 4): while active it OWNS the turn — run only the intro tree and block every
-  // other scope/event/button until an end_intro action opens the gate.
-  if (sessionState.introActive) {
-    // Suspended on a player_choice or ">>" next-gate: the continuation is stashed and resumes on the
-    // player's pick / >> press. Do NOT restart the intro tree from the top — that re-fires its
-    // messages and re-arms the choice AHEAD of the (non-blocking, in-reply) generations, which is the
-    // out-of-order "choice popped first" bug. (Group Individual mode never hits runReplyScopes, so it
-    // only ran the intro once at session start — that's why it appeared to work there.)
-    if (sessionState.pendingTreeChoice || sessionState.pendingTreeNext) return;
-    try { await runIntroScope(character, settings, treeIndex); }
-    catch (e) { console.error('[runReplyScopes] intro failed:', e?.message || e); }
-    return;
-  }
-  // Enable Checkpoints off → skip ALL checkpoint scopes (range trees, always-on, every-reply, random
-  // events). The latched-pump reassert above is device safety, not a checkpoint, so it stays.
-  if (!checkpointsEnabledFor(character)) return;
-  rollCheckpointRandomTriggers(character); // legacy producer (sync; no longer self-resets)
-  try { await runActiveRangeTrees(character, settings, treeIndex); }
-  catch (e) { console.error('[runReplyScopes] range trees failed:', e?.message || e); }
-  if (sessionState.pendingTreeChoice) return;
-  try { await runWhileBeats(character, settings, treeIndex); } // beat-set While actions / random blocks
-  catch (e) { console.error('[runReplyScopes] while beats failed:', e?.message || e); }
-  if (sessionState.pendingTreeChoice) return; // a player_choice suspended the turn — stop further scopes
-  try { await runActiveAlwaysOn(character, settings, treeIndex); } // legacy alwaysOn refs (back-compat)
-  catch (e) { console.error('[runReplyScopes] always-on failed:', e?.message || e); }
-  if (sessionState.pendingTreeChoice) return;
-  try { await runEveryReplyEventTrees(character, settings, treeIndex); } // every_reply event bindings (Always-On replacement)
-  catch (e) { console.error('[runReplyScopes] every-reply events failed:', e?.message || e); }
-  if (sessionState.pendingTreeChoice) return; // always-on may have suspended — don't roll random events
-  try { await runRandomEventTrees(character, settings, treeIndex); } // Phase 3: per-reply random event bindings
-  catch (e) { console.error('[runReplyScopes] random events failed:', e?.message || e); }
 }
 
-// block-set carries over into higher ranges that define no blocks of their own.
-// ai_message triggers weave into (or verbatim-replace) this reply via the same plumbing
-// injections used; every other trigger fires through executeTrigger.
-function rollCheckpointRandomTriggers(character) {
-  // NOTE: does NOT reset activeCheckpointInjections — runReplyScopes owns the single per-turn
-  // reset so this roller and the range-tree scope compose into one array. Pure co-producer.
-  if (!character) return;
-  const settings = loadData(DATA_FILES.settings) || {};
-  // All card types: random checkpoint triggers come from the active profile (legacy fallback inside).
-  const ct = getActiveProfileRangeTriggers(getActiveCheckpointProfile(character)) || {};
-
-  const budget = sessionState.randomBlockBudget || (sessionState.randomBlockBudget = {});
-  const ORDER = ['1-10', '11-20', '21-30', '31-40', '41-50', '51-60', '61-70', '71-80', '81-90', '91-100', '100+'];
-
-  const deliverMsg = deliverTreeMsg;
-  const fireTrigger = (trg) => {
-    if (!trg || !trg.type) return;
-    if (trg.type === 'ai_message') {
-      deliverMsg(trg.context, trg.llmEnhance);
-    } else {
-      Promise.resolve(executeTrigger(trg, 'random-block', character, settings))
-        .catch(e => console.error('[RandomTriggers] trigger failed:', e?.message || e));
-    }
-  };
-
-  // Roll one capacity axis (player or char). Per-block repeats persist per session (keyed by
-  // block id); carry-over uses the nearest defining range <= current capacity for that axis.
-  const rollAxis = (prefix, capacity) => {
-    const curIdx = ORDER.indexOf(capacityToRangeKey(capacity || 0));
-    let definingRange = null;
-    for (let i = curIdx; i >= 0; i--) {
-      if (!checkpointGroupEnabled('range', ORDER[i], character)) continue; // group off → as if undefined
-      if (normalizeRangeTriggers(ct[`${prefix}-${ORDER[i]}`]).random.length) { definingRange = ORDER[i]; break; }
-    }
-    if (!definingRange) return;
-    for (const block of normalizeRangeTriggers(ct[`${prefix}-${definingRange}`]).random) {
-      if (!block || !block.id) continue;
-      const cap = (block.repeats === undefined || block.repeats === null || Number(block.repeats) < 0) ? Infinity : Number(block.repeats);
-      if ((budget[block.id] || 0) >= cap) continue;
-      const chance = Number(block.chance);
-      if (!(chance > 0) || Math.random() * 100 >= chance) continue;
-      budget[block.id] = (budget[block.id] || 0) + 1;
-      if (block.mode === 'one' || block.mode === 'set') {
-        const trgs = block.triggers || [];
-        if (trgs.length) fireTrigger(trgs[Math.floor(Math.random() * trgs.length)]);
-      } else {
-        for (const t of (block.triggers || [])) fireTrigger(t);
-      }
-    }
-  };
-
-  rollAxis('player', sessionState.capacity || 0);
-  if (!isInstructor(character) && character.isPumpable) rollAxis('char', sessionState.characterCapacity || 0);
-}
 
 // Verbatim injection messages replace the whole reply: post them directly (no LLM) and
 // signal callers to skip normal generation. Returns true if a reply was delivered.
@@ -15328,569 +13805,17 @@ function checkpointInjectionsBlock() {
 // (GC step 6) fireCheckpointInjectionAction + presentCheckpointChoice removed — dead with
 // rollCheckpointInjections; player_choice is now handled by the Trigger Tree walker.
 
-// Resume a suspended Trigger Tree player_choice on the player's pick. Runs the chosen option's
-// body, then the post-choice same-level continuation (`after`) captured at suspend time — both
-// in 'standalone' delivery (post immediately, like the legacy choice response). Clears the armed
-// state FIRST so a nested player_choice in the body can re-arm cleanly and a double-click can't
-// double-fire. Same entry the real WS click takes (via handleCheckpointChoice dispatch).
-// Backward-goto support for resumed trees: a resume continuation is a SLICE of the suspending
-// frame, so every label behind the suspend point is invisible to it — a `goto` targeting one
-// (e.g. "on Failed, jump back and replay the minigame") bubbles out of the frame and used to die
-// silently. When that happens, re-enter the tree's TOP-LEVEL node list (captured at suspend time
-// as pend.rootNodes, threaded through ctx.rootNodes) at the target label and keep running. Loops
-// so label-to-label hops and replay cycles keep working; bounded like MAX_GOTO_ITERS. Labels
-// inside container bodies stay frame-local — only top-level labels are re-enterable after a
-// resume. Returns undefined, or the sentinel of a nested suspend that re-armed mid-re-entry.
-const MAX_RESUME_GOTO_HOPS = 100;
 
-// A Go To target is a Label marker OR a NAMED Group container — jumping to a group runs the
-// group's body, then falls through to whatever follows it.
-function isGotoTarget(n, name) {
-  return !!(n && n.params?.name === name &&
-    ((n.kind === 'action' && n.type === 'label') || (n.kind === 'container' && n.type === 'group')));
-}
-// Where to resume relative to a matched target: AFTER a Label (pure marker), AT a Group (so it executes).
-function gotoResumeIndex(list, idx) {
-  return list[idx]?.kind === 'container' ? idx : idx + 1;
-}
 
-async function reenterResumedGoto(sig, ctx) {
-  for (let hops = 0; sig && sig.__control === 'goto'; hops++) {
-    if (hops >= MAX_RESUME_GOTO_HOPS) { console.warn(`[Tree] resume goto re-entry cap hit at '${sig.name}' — stopping`); return; }
-    if (!sig.name) { console.warn('[Tree] resume goto with empty name — stopping'); return; }
-    const root = Array.isArray(ctx.rootNodes) ? ctx.rootNodes : [];
-    const idx = root.findIndex(n => isGotoTarget(n, sig.name));
-    if (idx < 0) { console.warn(`[Tree] goto target '${sig.name}' not found at the tree's top level after resume — stopping (place jump-back Labels/named Groups at the top level)`); return; }
-    try { sig = await runTree(root.slice(gotoResumeIndex(root, idx)), ctx); }
-    catch (e) { console.error('[Tree] resume goto re-entry failed:', e?.message || e); return; }
-  }
-  return sig;
-}
 
-// ---- Exhaust All Choices (player_choice tickbox) --------------------------------------------
-// Re-present an exhaust-mode Player Choice with its already-played options removed. `replay`
-// carries the remaining options plus the ORIGINAL suspend's ctxSnapshot/after/rootNodes, so the
-// final pick falls through exactly like a normal choice; its own exhaustReplay link is an OUTER
-// cycle to unwind after this one (exhaust nested in exhaust). Armed only when nothing else is
-// pending — a fresh suspend carries the chain instead (runTreeInner capture). Returns true when
-// re-armed (callers skip intro-finalize/capacity-gate: the tree is still suspended).
-function rearmExhaustChoice(replay) {
-  if (!replay || !Array.isArray(replay.choices) || !replay.choices.length) return false;
-  if (sessionState.pendingTreeChoice || sessionState.pendingTreeGame || sessionState.pendingTreeResume || sessionState.pendingTreeNext) return false;
-  sessionState.pendingTreeChoice = {
-    // The MODE carries through the replay: block-level exhaust keeps cycling on every pick,
-    // per-option mode (exhaust false) only cycles again if the next pick is itself exhaustable.
-    exhaust: !!replay.exhaust,
-    exhaustInfo: replay.exhaustInfo || {},
-    exhaustReplay: replay.exhaustReplay || null,
-    choices: replay.choices,
-    ctxSnapshot: replay.ctxSnapshot,
-    after: replay.after ?? null,
-    rootNodes: replay.rootNodes
-  };
-  broadcast('checkpoint_choice', {
-    description: replay.exhaustInfo?.prompt || '',
-    choices: replay.choices.map(c => ({ id: c.id, label: c.label })),
-    tree: true,
-    addRandom: !!replay.exhaustInfo?.addRandom,
-    addCancel: !!replay.exhaustInfo?.addCancel
-  });
-  console.log(`[Tree] Exhaust All Choices — re-presenting with ${replay.choices.length} option(s) left`);
-  return true;
-}
 
-async function resumeTreeChoice(choiceId) {
-  const pend = sessionState.pendingTreeChoice;
-  if (!pend) return;
-  if (pend.multi || pend.selectMember || pend.playerInput) return; // wrong channel — a stray single-choice click must not clear these
-  if (choiceId === '__cancel__') { // the popup's Cancel button — ABORT the whole tree run (body + continuation discarded)
-    sessionState.pendingTreeChoice = null;
-    broadcast('checkpoint_choice_clear', {});
-    console.log('[Tree] Player Choice cancelled — aborting the tree run');
-    await tryResumeCapacityGate().catch(() => {}); // the stall is cleared even though the tree died
-    return;
-  }
-  const chosen = (pend.choices || []).find(c => c.id === choiceId);
-  const after = pend.after, snap = pend.ctxSnapshot || {};
-  sessionState.pendingTreeChoice = null;
-  broadcast('checkpoint_choice_clear', {});
-  if (!chosen) return; // stale/invalid pick — already dismissed
 
-  // Exhaust All Choices: an intermediate pick replays the choice (minus the picked option) after
-  // its body runs; the same-level fall-through waits for the LAST pick. The replay payload rides
-  // ctx.exhaustReplay so a suspend inside the body (next-gate, minigame, nested popup, wait)
-  // carries it and that channel's resume re-presents on completion. pend.exhaustReplay WITHOUT
-  // `exhaust` is an OUTER cycle carried by this nested popup; payloads link via their own
-  // exhaustReplay so exhaust-inside-exhaust unwinds outward.
-  // Cycle when the block-level Exhaust All Choices is on, OR when the picked option is
-  // individually marked Exhaustable (block tickbox off): replays continue until a
-  // non-exhaustable option is picked or every option has been played.
-  const cycling = pend.exhaust || chosen.exhaustable === true;
-  const remaining = cycling ? (pend.choices || []).filter(c => c.id !== chosen.id) : [];
-  const exhaustReplay = remaining.length
-    ? { exhaust: !!pend.exhaust, choices: remaining, exhaustInfo: pend.exhaustInfo || {}, ctxSnapshot: snap, after, rootNodes: pend.rootNodes, exhaustReplay: pend.exhaustReplay || null }
-    : (pend.exhaustReplay || null);
 
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === settings?.activeCharacterId) || null;
-  const ctx = {
-    character, settings,
-    treeId: snap.treeId, scopeKey: snap.scopeKey,
-    depth: snap.childDepth || 0,
-    delivery: snap.delivery || 'standalone',
-    source: snap.source || `tree:${snap.treeId}`,
-    visited: new Set(snap.visited || [snap.treeId]),
-    firedSet: sessionState.firedTreeNodes, // live Set, never serialized
-    rootNodes: pend.rootNodes,
-    labels: new Map(),
-    exhaustReplay
-  };
-  let sig, jumped = false;
-  try { sig = await runTree(chosen.body || [], ctx); }
-  catch (e) { console.error('[resumeTreeChoice] body failed:', e?.message || e); }
-  if (sig?.__control === 'goto') { // body jumped to a label behind the choice — re-enter; skip `after` (the jump repositioned the flow)
-    if (exhaustReplay) console.log('[Tree] Exhaust All Choices — a Goto repositioned the flow; the cycle ends early');
-    jumped = true;
-    await reenterResumedGoto(sig, ctx);
-  } else if (sig) {
-    return; // body re-armed a nested suspend — a pending exhaust replay rides it (runTreeInner capture)
-  } else if (remaining.length) {
-    // Intermediate exhaust pick: re-present with this option removed. An option's "then go to"
-    // replaces fall-through, which only the LAST pick reaches — deferred until then.
-    if (chosen.gotoName) console.log(`[Tree] Exhaust All Choices — option goto '${chosen.gotoName}' waits until this choice is exhausted`);
-    rearmExhaustChoice(exhaustReplay);
-    return; // choice re-armed — the tree is still suspended (no intro finalize / capacity-gate resume)
-  } else if (chosen.gotoName) {
-    // Option's built-in "then go to": resolve at the choice's level (the `after` slice) like the
-    // MiniGame exit gotos; a target BEHIND the choice re-enters the top level. Replaces fall-through.
-    if (exhaustReplay) console.log('[Tree] Exhaust All Choices — option goto repositioned the flow; the outer cycle ends early');
-    jumped = true;
-    const list = Array.isArray(after) ? after : [];
-    const idx = list.findIndex(n => isGotoTarget(n, chosen.gotoName));
-    try {
-      if (idx >= 0) sig = await runTree(list.slice(gotoResumeIndex(list, idx)), ctx);
-      else sig = { __control: 'goto', name: chosen.gotoName };
-      if (sig?.__control === 'goto') await reenterResumedGoto(sig, ctx);
-    } catch (e) { console.error('[resumeTreeChoice] option goto failed:', e?.message || e); }
-  } else if (Array.isArray(after) && after.length) {
-    try { sig = await runTree(after, ctx); } // post-choice fall-through at the choice's own level
-    catch (e) { console.error('[resumeTreeChoice] continuation failed:', e?.message || e); }
-    if (sig?.__control === 'goto') await reenterResumedGoto(sig, ctx);
-  }
-  // A carried OUTER exhaust cycle (this choice lived inside an exhaust option's body) re-presents
-  // once the run truly completed — not after a Goto (flow repositioned) or a fresh suspend (the
-  // chain rides that pend instead).
-  if (!jumped && !sig && exhaustReplay && rearmExhaustChoice(exhaustReplay)) return;
-  // If the intro ended ON this choice (its options have no follow-up and nothing re-armed), the intro
-  // is done — arm the UNLOCK gate. A player_choice with empty option bodies must NOT strand it. force=true:
-  // we ran to the end, so an end_intro on an untaken branch no longer gates us.
-  if (snap.scopeKey === 'intro') finalizeIntroSequence(character, true);
-  await tryResumeCapacityGate().catch(() => {}); // choice stall cleared — fire a queued Fire% gate if met
-}
 
-// Resume a tree paused on the ">>" Next gate between back-to-back standalone messages. Rebuilds the
-// ctx from the snapshot (mirrors resumeTreeChoice) and runs the stashed continuation.
-async function resumeTreeNext() {
-  const pend = sessionState.pendingTreeNext;
-  if (!pend) return;
-  const after = pend.after, snap = pend.ctxSnapshot || {};
-  sessionState.pendingTreeNext = null;
-  broadcast('next_gate', { active: false });
-  if (!Array.isArray(after) || !after.length) {
-    if (!rearmExhaustChoice(pend.exhaustReplay)) await tryResumeCapacityGate().catch(() => {}); // ">>" stall cleared with nothing queued behind it
-    return;
-  }
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === settings?.activeCharacterId) || null;
-  const ctx = {
-    character, settings,
-    treeId: snap.treeId, scopeKey: snap.scopeKey,
-    depth: snap.childDepth || 0,
-    delivery: snap.delivery || 'standalone',
-    source: snap.source || `tree:${snap.treeId}`,
-    visited: new Set(snap.visited || [snap.treeId]),
-    firedSet: sessionState.firedTreeNodes,
-    rootNodes: pend.rootNodes,
-    labels: new Map(),
-    exhaustReplay: pend.exhaustReplay || null // carried Exhaust All Choices cycle — re-chains on a fresh suspend
-  };
-  let sig;
-  try {
-    sig = await runTree(after, ctx);
-    if (sig?.__control === 'goto') await reenterResumedGoto(sig, ctx);
-  }
-  catch (e) { console.error('[resumeTreeNext] continuation failed:', e?.message || e); }
-  // Carried exhaust cycle re-presents once the run completed (not after a goto / fresh suspend).
-  if (!sig && rearmExhaustChoice(pend.exhaustReplay)) return;
-  // If this was the intro sequence and it just finished (nothing new pending), arm the UNLOCK gate.
-  if (snap.scopeKey === 'intro') finalizeIntroSequence(character, true);
-  await tryResumeCapacityGate().catch(() => {}); // ">>" stall cleared — flush a queued Fire% gate / band-entry tree
-}
 
-// Resume a suspended Trigger Tree choose_multi on the player's confirmed selection. Runs EACH
-// picked option's body in author order, then the same-level continuation — all in one shared ctx
-// ('standalone' delivery), mirroring resumeTreeChoice. Clears the armed state FIRST so a nested
-// choice inside a body re-arms cleanly. A suspend/goto bubbling out of any body stops the rest.
-async function resumeTreeChooseMulti(selectedIds) {
-  const pend = sessionState.pendingTreeChoice;
-  if (!pend || !pend.multi) return;
-  const ids = new Set(Array.isArray(selectedIds) ? selectedIds : []);
-  const picked = (pend.choices || []).filter(c => ids.has(c.id));
-  const after = pend.after, snap = pend.ctxSnapshot || {};
-  sessionState.pendingTreeChoice = null;
-  broadcast('checkpoint_choice_clear', {});
-  if (!picked.length) return; // nothing checked — dismissed without firing
 
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === settings?.activeCharacterId) || null;
-  const ctx = {
-    character, settings,
-    treeId: snap.treeId, scopeKey: snap.scopeKey,
-    depth: snap.childDepth || 0,
-    delivery: snap.delivery || 'standalone',
-    source: snap.source || `tree:${snap.treeId}`,
-    visited: new Set(snap.visited || [snap.treeId]),
-    firedSet: sessionState.firedTreeNodes,
-    rootNodes: pend.rootNodes,
-    labels: new Map(),
-    exhaustReplay: pend.exhaustReplay || null // carried Exhaust All Choices cycle — re-chains on a fresh suspend
-  };
-  let jumped = false; // a body's goto re-entered the frame — the jump owns the rest, skip `after`
-  for (const opt of picked) {
-    let sig;
-    try { sig = await runTree(opt.body || [], ctx); }
-    catch (e) { console.error('[resumeTreeChooseMulti] body failed:', e?.message || e); continue; }
-    if (sig?.__control === 'goto') { await reenterResumedGoto(sig, ctx); jumped = true; break; }
-    if (sig) return; // a body re-armed a nested choice — stop here
-  }
-  let contSig = null;
-  if (!jumped && Array.isArray(after) && after.length) {
-    try {
-      contSig = await runTree(after, ctx); // post-selection fall-through at the node's own level
-      if (contSig?.__control === 'goto') await reenterResumedGoto(contSig, ctx);
-    }
-    catch (e) { console.error('[resumeTreeChooseMulti] continuation failed:', e?.message || e); }
-  }
-  // Carried exhaust cycle re-presents once the run completed (not after a goto / fresh suspend).
-  if (!jumped && !contSig && rearmExhaustChoice(pend.exhaustReplay)) return;
-  if (snap.scopeKey === 'intro') finalizeIntroSequence(character, true); // intro finished on this choice → arm UNLOCK
-  await tryResumeCapacityGate().catch(() => {}); // choice stall cleared — fire a queued Fire% gate if met
-}
 
-// Resume a suspended Select Member popup. OK (memberId) → store the member's NAME in
-// sessionState.selectedChar ([SelectedChar]) and run the node's body, then the same-level
-// continuation. Cancel (null/stale id) → ABORT the entire tree run: body + continuation discarded.
-async function resumeTreeSelectMember(memberId) {
-  const pend = sessionState.pendingTreeChoice;
-  if (!pend || !pend.selectMember) return;
-  const chosen = memberId ? (pend.choices || []).find(c => c.id === memberId) : null;
-  const body = pend.body, after = pend.after, snap = pend.ctxSnapshot || {};
-  sessionState.pendingTreeChoice = null;
-  broadcast('tree_select_member_clear', {});
-  if (!chosen) {
-    console.log('[Tree] Select Member cancelled — aborting the tree run');
-    await tryResumeCapacityGate().catch(() => {}); // the stall is cleared even though the tree died
-    return;
-  }
-  sessionState.selectedChar = chosen.label; // member NAME → [SelectedChar] / [CharCapacity:[SelectedChar]]
-  console.log(`[Tree] Select Member → [SelectedChar] = ${chosen.label}`);
 
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === settings?.activeCharacterId) || null;
-  const ctx = {
-    character, settings,
-    treeId: snap.treeId, scopeKey: snap.scopeKey,
-    depth: snap.childDepth || 0,
-    delivery: snap.delivery || 'standalone',
-    source: snap.source || `tree:${snap.treeId}`,
-    visited: new Set(snap.visited || [snap.treeId]),
-    firedSet: sessionState.firedTreeNodes,
-    rootNodes: pend.rootNodes,
-    labels: new Map(),
-    exhaustReplay: pend.exhaustReplay || null // carried Exhaust All Choices cycle — re-chains on a fresh suspend
-  };
-  let sig;
-  try { sig = await runTree(body || [], ctx); }
-  catch (e) { console.error('[resumeTreeSelectMember] body failed:', e?.message || e); }
-  if (sig?.__control === 'goto') { // body jumped behind the suspend point — re-enter; the jump owns the rest
-    await reenterResumedGoto(sig, ctx);
-  } else if (sig) {
-    return; // body re-armed a nested suspend — stop here
-  } else if (Array.isArray(after) && after.length) {
-    try { sig = await runTree(after, ctx); } // post-selection fall-through at the node's own level
-    catch (e) { console.error('[resumeTreeSelectMember] continuation failed:', e?.message || e); }
-    if (sig?.__control === 'goto') await reenterResumedGoto(sig, ctx);
-  }
-  // Carried exhaust cycle re-presents once the run completed (not after a goto / fresh suspend).
-  if (!sig && rearmExhaustChoice(pend.exhaustReplay)) return;
-  if (snap.scopeKey === 'intro') finalizeIntroSequence(character, true);
-  await tryResumeCapacityGate().catch(() => {});
-}
-
-// Resume a suspended Player Input popup. OK (values array, index-aligned with the armed rows)
-// → store each as [PlayerInput:Row#] (sessionState.playerInputs, 1-based) and run the node's
-// body + same-level continuation. Cancel (null) → ABORT the entire tree run.
-async function resumeTreePlayerInput(values) {
-  const pend = sessionState.pendingTreeChoice;
-  if (!pend || !pend.playerInput) return;
-  const body = pend.body, after = pend.after, snap = pend.ctxSnapshot || {}, rows = pend.rows || [];
-  sessionState.pendingTreeChoice = null;
-  broadcast('tree_player_input_clear', {});
-  if (!Array.isArray(values)) {
-    console.log('[Tree] Player Input cancelled — aborting the tree run');
-    await tryResumeCapacityGate().catch(() => {});
-    return;
-  }
-  const stored = {};
-  rows.forEach((r, i) => {
-    let v = values[i];
-    if (r.type === 'num') {
-      const n = parseFloat(v);
-      const fallback = r.def !== '' && r.def != null ? Number(r.def) : r.min;
-      v = Number.isFinite(n) ? Math.max(r.min, Math.min(r.max, n)) : fallback;
-    } else {
-      v = String(v ?? r.def ?? '');
-    }
-    stored[r.n] = v;
-  });
-  sessionState.playerInputs = stored; // whole map replaced per popup — row numbers are per-form
-  // Rows flagged "Store as CharVar" also land in the named variable (via applySetVariable so the
-  // canonical map + sessionState.flowVariables mirror + logging stay consistent).
-  for (const r of rows) {
-    if (r.varName) eventEngine.applySetVariable('custom', r.varName, 'set', String(stored[r.n]));
-  }
-  console.log(`[Tree] Player Input → ${rows.map(r => `[PlayerInput:${r.n}]=${stored[r.n]}${r.varName ? ` (→ [CharVar:${r.varName}])` : ''}`).join(' ')}`);
-
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === settings?.activeCharacterId) || null;
-  const ctx = {
-    character, settings,
-    treeId: snap.treeId, scopeKey: snap.scopeKey,
-    depth: snap.childDepth || 0,
-    delivery: snap.delivery || 'standalone',
-    source: snap.source || `tree:${snap.treeId}`,
-    visited: new Set(snap.visited || [snap.treeId]),
-    firedSet: sessionState.firedTreeNodes,
-    rootNodes: pend.rootNodes,
-    labels: new Map(),
-    exhaustReplay: pend.exhaustReplay || null // carried Exhaust All Choices cycle — re-chains on a fresh suspend
-  };
-  let sig;
-  try { sig = await runTree(body || [], ctx); }
-  catch (e) { console.error('[resumeTreePlayerInput] body failed:', e?.message || e); }
-  if (sig?.__control === 'goto') { // body jumped behind the suspend point — re-enter; the jump owns the rest
-    await reenterResumedGoto(sig, ctx);
-  } else if (sig) {
-    return; // body re-armed a nested suspend — stop here
-  } else if (Array.isArray(after) && after.length) {
-    try { sig = await runTree(after, ctx); }
-    catch (e) { console.error('[resumeTreePlayerInput] continuation failed:', e?.message || e); }
-    if (sig?.__control === 'goto') await reenterResumedGoto(sig, ctx);
-  }
-  // Carried exhaust cycle re-presents once the run completed (not after a goto / fresh suspend).
-  if (!sig && rearmExhaustChoice(pend.exhaustReplay)) return;
-  if (snap.scopeKey === 'intro') finalizeIntroSequence(character, true);
-  await tryResumeCapacityGate().catch(() => {});
-}
-
-// Resume a suspended Trigger Tree call_minigame on the played exit (Phase 5). Sets the GameResult /
-// GameWinner Flow vars, then runs the same-level continuation captured at suspend time. If the fired
-// exit is bound to a goto label, the continuation is sliced to resume AFTER that label (reusing the
-// engine's "jump to label in this list" semantics); an unbound exit just falls through. Clears the
-// armed state FIRST so a nested suspend in the continuation can re-arm cleanly.
-async function resumeTreeGame(firedExit, winner, pick) {
-  const pend = sessionState.pendingTreeGame;
-  if (!pend) return;
-  const after = pend.after, snap = pend.ctxSnapshot || {}, exitGotos = pend.exitGotos || {};
-
-  // Expose the outcome to the continuation/branches via [CharVar:GameResult] / [CharVar:GameWinner],
-  // plus [CharVar:GamePick] = what the PLAYER chose (coin call / RPS throw) so a player-impersonation
-  // or the character's reaction knows their move, not just the outcome. (Blank for no-choice games.)
-  // Set per ROUND too, so a per-exit tree can read this round's result before the next replay.
-  try {
-    eventEngine.applySetVariable('custom', 'GameResult', 'set', firedExit || '');
-    eventEngine.applySetVariable('custom', 'GameWinner', 'set', winner || '');
-    eventEngine.applySetVariable('custom', 'GamePick', 'set', pick || '');
-  } catch (e) { console.error('[resumeTreeGame] set vars failed:', e?.message || e); }
-
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === settings?.activeCharacterId) || null;
-
-  const game = (loadMiniGames().games || []).find(g => g.id === pend.miniGameId)
-    || (character?.miniGames || []).find(g => g.id === pend.miniGameId);
-  // Per-exit binding (game profile): an exit fires EITHER its Call-block goto OR this library tree.
-  const exitTreeId = game?.config?.exitTrees?.[firedExit] || null;
-  const runExitTree = async () => {
-    if (!exitTreeId) return;
-    const eTree = buildTreeIndex(character).get(exitTreeId);
-    if (!eTree) { console.warn(`[resumeTreeGame] exit tree '${exitTreeId}' for '${firedExit}' not found`); return; }
-    console.log(`[resumeTreeGame] exit '${firedExit}' — firing bound tree '${eTree.name || exitTreeId}'`);
-    try { await runTreeScope(eTree, `gameexit:${pend.miniGameId}:${firedExit}`, character, settings, { delivery: 'standalone' }); }
-    catch (e) { console.error('[resumeTreeGame] exit tree failed:', e?.message || e); }
-  };
-
-  // ---- Multi-round series: a terminal exit with rounds remaining fires the exit's TREE (gotos are
-  // deferred to the final round), then re-opens the same game. pendingTreeGame stays armed so the
-  // continuation/after capture survives the whole series. Conceding ends the series immediately. ----
-  if (firedExit !== 'Conceded' && (pend.roundsLeft || 1) > 1) {
-    pend.roundsLeft -= 1;
-    const roundNo = (pend.roundsTotal || 1) - pend.roundsLeft + 1; // the round about to START
-    await runExitTree(); // returns on completion OR first suspend — the replay must not deadlock on a popup
-    if (!sessionState.pendingTreeGame) return; // the exit tree cancelled/cleared the game — series over
-    broadcast('tree_minigame_clear', {});
-    broadcast('tree_minigame', { gameId: pend.miniGameId, type: game?.type, name: game?.name, config: game?.config || {}, round: roundNo, rounds: pend.roundsTotal });
-    console.log(`[resumeTreeGame] round ${roundNo - 1}/${pend.roundsTotal} ended (${firedExit}) — re-opening for round ${roundNo}`);
-    return;
-  }
-
-  sessionState.pendingTreeGame = null;
-  broadcast('tree_minigame_clear', {});
-
-  // Concede: the game's optional "custom concede action" fires its configured tree ALONGSIDE the
-  // clean exit (standalone run, own scope) — the Conceded goto/continuation below still runs too.
-  if (firedExit === 'Conceded') {
-    try {
-      const cTreeId = game?.config?.concedeCustom ? game?.config?.concedeTreeId : null;
-      if (cTreeId) {
-        const cTree = buildTreeIndex(character).get(cTreeId);
-        if (cTree) {
-          console.log(`[resumeTreeGame] Conceded — firing custom concede tree '${cTree.name || cTreeId}'`);
-          await runTreeScope(cTree, `concede:${pend.miniGameId}`, character, settings, { delivery: 'standalone' });
-        } else {
-          console.warn(`[resumeTreeGame] custom concede tree '${cTreeId}' not found`);
-        }
-      }
-    } catch (e) { console.error('[resumeTreeGame] custom concede action failed:', e?.message || e); }
-  }
-
-  // Final (or only) round: a bound exit tree fires and REPLACES the exit's goto; fall-through continues.
-  await runExitTree();
-
-  const ctx = {
-    character, settings,
-    treeId: snap.treeId, scopeKey: snap.scopeKey,
-    depth: snap.childDepth || 0,
-    delivery: snap.delivery || 'standalone',
-    source: snap.source || `tree:${snap.treeId}`,
-    visited: new Set(snap.visited || [snap.treeId]),
-    firedSet: sessionState.firedTreeNodes,
-    rootNodes: pend.rootNodes,
-    labels: new Map(),
-    exhaustReplay: pend.exhaustReplay || null // carried Exhaust All Choices cycle — re-chains on a fresh suspend
-  };
-
-  let list = Array.isArray(after) ? after : [];
-  let sig = null;
-  const gotoName = exitTreeId ? null : exitGotos[firedExit]; // a bound exit tree replaces the goto
-  if (gotoName) {
-    const idx = list.findIndex(n => isGotoTarget(n, gotoName));
-    if (idx >= 0) list = list.slice(gotoResumeIndex(list, idx)); // resume AFTER a bound Label / AT a named Group (same-level only — like choice resume)
-    else { sig = { __control: 'goto', name: gotoName }; list = null; } // target sits BEHIND the call node (e.g. a replay loop) — re-enter the top level
-  }
-  try {
-    if (list) sig = await runTree(list, ctx);
-    if (sig?.__control === 'goto') await reenterResumedGoto(sig, ctx);
-  }
-  catch (e) { console.error('[resumeTreeGame] continuation failed:', e?.message || e); }
-  // Carried exhaust cycle re-presents once the run completed (not after an exit goto / fresh suspend).
-  if (!gotoName && !sig && rearmExhaustChoice(pend.exhaustReplay)) return;
-  if (snap.scopeKey === 'intro') finalizeIntroSequence(character, true); // intro finished on this minigame → arm UNLOCK
-  await tryResumeCapacityGate().catch(() => {}); // game stall cleared — fire a queued Fire% gate if met
-}
-
-// Tick a pending pause_resume down by one reply turn; when it reaches zero, run the deferred body
-// then the same-level continuation (standalone delivery), mirroring the choice resumes. Called once
-// at the top of each reply turn (runReplyScopes) so a pause armed this turn first ticks next turn.
-async function checkPendingTreeResume() {
-  const pend = sessionState.pendingTreeResume;
-  if (!pend) return;
-  if (--pend.remaining > 0) return; // still waiting
-  const body = pend.body, after = pend.after, snap = pend.ctxSnapshot || {};
-  sessionState.pendingTreeResume = null;
-  // (fixed) this used to also clear pendingTreeGame — a Wait resolving would silently dismiss an
-  // armed MiniGame (its UI stayed open but the resume found nothing → dead buttons). They are
-  // independent channels; never cross-clear.
-
-  const settings = loadData(DATA_FILES.settings) || {};
-  const characters = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-  const character = characters.find(c => c.id === settings?.activeCharacterId) || null;
-  const ctx = {
-    character, settings,
-    treeId: snap.treeId, scopeKey: snap.scopeKey,
-    depth: snap.childDepth || 0,
-    delivery: snap.delivery || 'standalone',
-    source: snap.source || `tree:${snap.treeId}`,
-    visited: new Set(snap.visited || [snap.treeId]),
-    firedSet: sessionState.firedTreeNodes,
-    rootNodes: pend.rootNodes,
-    labels: new Map(),
-    exhaustReplay: pend.exhaustReplay || null // carried Exhaust All Choices cycle — re-chains on a fresh suspend
-  };
-  let sig;
-  try { sig = await runTree(body || [], ctx); }
-  catch (e) { console.error('[checkPendingTreeResume] body failed:', e?.message || e); }
-  if (sig?.__control === 'goto') { // body jumped behind the suspend point — re-enter; the jump owns the rest
-    await reenterResumedGoto(sig, ctx);
-  } else if (sig) {
-    return; // body re-armed a pause/choice — stop here
-  } else if (Array.isArray(after) && after.length) {
-    try { sig = await runTree(after, ctx); } // post-pause fall-through at the node's own level
-    catch (e) { console.error('[checkPendingTreeResume] continuation failed:', e?.message || e); }
-    if (sig?.__control === 'goto') await reenterResumedGoto(sig, ctx);
-  }
-  // Carried exhaust cycle re-presents once the run completed (not after a goto / fresh suspend).
-  if (!sig) rearmExhaustChoice(pend.exhaustReplay);
-}
-
-// Resolve a checkpoint player-choice pick: fire the choice's pump action and queue its
-// response to be injected on the NEXT generation. Pre-req sequences are routed first.
-async function handleCheckpointChoice(choiceId) {
-  if (sessionState.pendingPrereqs) return handlePrereqChoice(choiceId);
-  if (sessionState.pendingDirectionPick) {
-    const dp = sessionState.pendingDirectionPick;
-    sessionState.pendingDirectionPick = null;
-    broadcast('checkpoint_choice_clear', {});
-    if (choiceId === '__cancel__') return;
-    const ch = loadActiveCardAndStory().card;
-    const ev = ch ? findStoryEvent(ch, dp.eventId) : null;
-    const opt = (dp.options || []).find(o => o.id === choiceId);
-    if (dp.kind === 'device') {
-      const dev = (loadData(DATA_FILES.storyDevices) || []).find(d => d.id === choiceId);
-      if (ev && dev) useStoryDevice(dev, ev.devicePick?.on || 'player', ev.devicePick?.by || '', ev.devicePick?.replies ?? 3, `event:${ev.id}`);
-      return;
-    }
-    if (ev && opt) {
-      await applyDirectionChoices(ev, [opt], pickerNameFor(ch, 'player'), { card: ch, depth: dp.depth || 0 });
-      if (dp.thenEventId) await fireEvent(dp.thenEventId, ch, null, `then:${ev.id}`, (dp.depth || 0) + 1);
-    }
-    return;
-  }
-  if (sessionState.pendingTreeChoice) return resumeTreeChoice(choiceId); // Trigger Tree player_choice resume
-  const pending = sessionState.pendingCheckpointChoice;
-  if (!pending) return;
-  const choice = (pending.choices || []).find(c => c.id === choiceId);
-  sessionState.pendingCheckpointChoice = null;
-  sessionState.pendingTreeChoice = null;
-  broadcast('checkpoint_choice_clear', {});
-  if (!choice) return;
-  if (choice.action?.type === 'pump') {
-    await firePrimaryPump(choice.action).catch(err => console.error('[Checkpoint] choice pump failed:', err?.message || err));
-  }
-  if (choice.setVar?.variable) {
-    eventEngine.applySetVariable(choice.setVar.varType || 'custom', choice.setVar.variable, choice.setVar.operation || 'set', choice.setVar.value);
-  }
-  // Choice response fires immediately as a reply (verbatim or LLM-enhanced), not next turn.
-  const resp = injMsg(choice.response);
-  if (resp.text) {
-    await eventEngine.broadcast('ai_message', { content: resp.text, suppressLlm: resp.llmEnhance === false });
-  }
-}
 
 // ===== Instructor pre-req sequence =====
 // Ordered, mandatory player-choice steps shown before inflation. Each choice may set
@@ -15914,17 +13839,7 @@ function applyInstructorInitVars(character) {
 // gate and (in runReplyScopes) blocks ALL other scopes/events/buttons until an `end_intro` action
 // fires — which opens the gate and optionally loads a checkpoint profile, dropping into normal play.
 function getIntroTree(character, treeIndex) {
-  if (!checkpointsEnabledFor(character)) return null; // Enable Checkpoints off → no intro either
-  const activeStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
-  const scopeRefs = resolveScopeRefs(character);
-  // "Enable Intro" toggle (per profile, legacy story fallback): when explicitly OFF, the intro —
-  // and therefore its pre-inflation gating — is disabled entirely. Default ON for back-compat.
-  const introEnabled = (scopeRefs?.introEnabled ?? activeStory?.treeRefs?.introEnabled) !== false;
-  if (!introEnabled) return null;
-  // Intro is now PER-PROFILE (active checkpoint profile's treeRefs.intro); fall back to the legacy
-  // card-level treeRefs.intro for un-migrated cards.
-  const ref = scopeRefs?.intro || activeStory?.treeRefs?.intro;
-  return resolveRefTree(ref, treeIndex);
+  return null; // RETIRED (Story Rules replaced the checkpoint system)
 }
 function hasIntroTree(character) { return !!getIntroTree(character); }
 // Set + broadcast the intro-active flag so the frontend can show "Intro - Pump Locked Off" on the
@@ -15935,144 +13850,7 @@ function setIntroActive(val) {
   // intro" tickbox) — the frontend only shows the UNLOCK overlay/notice when it does.
   broadcast('intro_state', { introActive: !!val, introUnlockFlow: sessionState.introUnlockFlow === true });
 }
-// Enter the gated intro at session start (opening line posted standalone). Returns true if started.
-// welcomePosted: when true, the intro's first standalone message waits behind the ">>" gate so the
-// player reads the welcome message first.
-async function startIntroScope(character, settings, treeIndex, welcomePosted = false) {
-  const tree = getIntroTree(character, treeIndex);
-  if (!tree) { setIntroActive(false); return false; }
-  // "Press READY/UNLOCK to exit intro" (intro-section checkbox) — computed BEFORE setIntroActive
-  // so the intro_state broadcast carries whether this intro uses the UNLOCK flow at all.
-  const introStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
-  const readyExit = !!(resolveScopeRefs(character)?.introReadyExit ?? introStory?.treeRefs?.introReadyExit);
-  sessionState.introUnlockFlow = readyExit;
-  setIntroActive(true);
-  sessionState.preInflationGateMet = false; // no pumping during the gated intro
-  sessionState.prosePumpGuidanceOff = true; // no pump-prose guidance/reinforcement during the intro
-  if (readyExit) {
-    sessionState.awaitingGoRelease = true;
-    sessionState.releaseButtonLabel = 'READY!';
-    broadcast('gate_release_state', { awaitingGoRelease: true, releaseButtonLabel: 'READY!' });
-  }
-  try { await runTreeScope(tree, 'intro', character, settings, { delivery: 'standalone', treeIndex, gateFirstMsg: welcomePosted }); }
-  catch (e) { console.error('[Intro] start failed:', e?.message || e); }
-  finalizeIntroSequence(character); // no-WAIT case: the whole sequence ran here → arm UNLOCK now
-  return true;
-}
-// Does the intro tree contain an explicit end_intro action anywhere (incl. nested blocks)?
-function treeHasEndIntro(tree) {
-  if (!tree || !Array.isArray(tree.nodes)) return false;
-  const scan = (arr) => Array.isArray(arr) && arr.some(n => n && (
-    (n.kind === 'action' && n.type === 'end_intro') ||
-    scan(n.children) || scan(n.nodes) || scan(n.then) || scan(n.else) || scan(n.blocks)));
-  return scan(tree.nodes);
-}
-// Called when a gated intro's STANDALONE tree run finishes. A pure message-sequence intro (no explicit
-// end_intro) would otherwise leave introActive stuck true and the UNLOCK gate never armed — so once the
-// last message has posted (nothing pending), arm the manual-release gate so UNLOCK lights up.
-function finalizeIntroSequence(character, force = false) {
-  if (!sessionState.introActive) { console.log('[Intro] finalize skip — not active'); return; } // already ended via end_intro
-  // NOTE: do NOT early-return on awaitingGoRelease. The "Press UNLOCK to exit intro" option arms
-  // awaitingGoRelease at intro START (while introActive is still true) — bailing here would leave
-  // introActive stuck true forever, so UNLOCK (ready = awaitingGoRelease && !introActive) never lit.
-  // We MUST fall through to clear introActive on completion even when the gate was pre-armed.
-  if (sessionState.pendingTreeNext || sessionState.pendingTreeChoice || sessionState.pendingTreeResume || sessionState.pendingTreeGame) {
-    console.log('[Intro] finalize deferred — still pending', { next: !!sessionState.pendingTreeNext, choice: !!sessionState.pendingTreeChoice, resume: !!sessionState.pendingTreeResume, game: !!sessionState.pendingTreeGame });
-    return; // genuinely mid-sequence (>> / choice / minigame armed) — wait for it
-  }
-  // `force`: a suspended node (choice/next/minigame) just resolved and the sequence ran to its end
-  // WITHOUT firing end_intro. We've empirically hit the end, so arm UNLOCK even if an end_intro sits on
-  // some OTHER, untaken branch (it can never fire now). Only startIntroScope's initial standalone pass
-  // (force=false) still defers to a tree that owns an end_intro (keyword-gated / weave-style ends).
-  if (!force && treeHasEndIntro(getIntroTree(character))) {
-    console.log('[Intro] finalize deferred — tree owns an end_intro elsewhere (relying on it to fire)');
-    return;
-  }
-  setIntroActive(false);
-  const introStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
-  sessionState.prosePumpGuidanceOff = prosePumpAfterIntroOff(character, introStory);
-  // The UNLOCK hold is OPT-IN: only when the card's "Press UNLOCK to exit intro" tickbox
-  // (treeRefs.introReadyExit) is on — or the gate was already pre-armed (GO!/READY paths).
-  // Unticked cards previously got an UNLOCK button they never asked for, stranding the pump
-  // gate closed behind a UI element.
-  const readyExit = !!(resolveScopeRefs(character)?.introReadyExit ?? introStory?.treeRefs?.introReadyExit);
-  if (readyExit || sessionState.awaitingGoRelease) {
-    sessionState.preInflationGateMet = false;           // still gated until UNLOCK is pressed
-    sessionState.awaitingGoRelease = true;
-    sessionState.releaseButtonLabel = 'UNLOCK';
-    broadcast('gate_release_state', { awaitingGoRelease: true, releaseButtonLabel: 'UNLOCK' });
-    broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: false });
-    console.log(`[Intro] sequence complete${force ? ' (forced after a node resolved)' : ''} → armed UNLOCK gate`);
-  } else {
-    sessionState.preInflationGateMet = true;            // no UNLOCK tickbox → gate opens with the intro's end
-    sessionState.awaitingGoRelease = false;
-    sessionState.releaseButtonLabel = null;
-    broadcast('gate_release_state', { awaitingGoRelease: false, releaseButtonLabel: null });
-    broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: true });
-    console.log(`[Intro] sequence complete${force ? ' (forced after a node resolved)' : ''} → pump gate OPEN (no UNLOCK tickbox)`);
-  }
-}
-// Re-run the intro tree each reply while active (weaves guidance in-reply; its keyword/choice gates
-// fire end_intro when the player meets the condition).
-// Gated-intro deferral: when the Session Start tree SUSPENDS (choice/wait/>>/game/input), its
-// runTreeScope returns immediately with the continuation parked — the intro must NOT start until
-// that whole chain completes (the reported bug: intro talking over an unfinished session start).
-// A light watcher beats instrumenting every resume path: it waits until the chain is provably
-// quiet, then starts the intro (or the legacy Pre-Fill fallback). Session resets null
-// pendingIntroStart, which self-clears the timer.
-//
-// "Busy" is deliberately scope-key-AGNOSTIC: during the pre-intro phase everything on screen
-// belongs to the session-start chain — fired sub-trees, game-exit trees, checkpoint sequences
-// (triggerChainDepth), popups, ">>" gates, await-input gates, and in-flight generations all hold
-// the intro. pendingCapacityGate and pendingRangeAwait 'pump' are EXCLUDED: they wait
-// indefinitely on capacity/pumping, and the gated intro forbids pumping — blocking on them would
-// deadlock the session.
-function sessionStartChainBusy() {
-  return isGaugeFrozen() || !!sessionState.pendingTreeResume || llmState.isGenerating;
-}
-let _deferredIntroTimer = null;
-function deferIntroUntilSessionStartCompletes(welcomePosted) {
-  sessionState.pendingIntroStart = { welcomePosted };
-  if (_deferredIntroTimer) clearInterval(_deferredIntroTimer);
-  // Debounce: a single poll can land in the ms-wide yield gap between a resume clearing its gate
-  // and the next generation flipping isGenerating (the reported bug: the intro's player choice
-  // popping mid-chain on a lucky tick). Require several CONSECUTIVE quiet polls before starting.
-  let quietTicks = 0;
-  _deferredIntroTimer = setInterval(async () => {
-    const d = sessionState.pendingIntroStart;
-    if (!d) { clearInterval(_deferredIntroTimer); _deferredIntroTimer = null; return; }
-    if (sessionStartChainBusy()) { quietTicks = 0; return; }
-    if (++quietTicks < 3) return; // ~1.5s of provable quiet
-    clearInterval(_deferredIntroTimer); _deferredIntroTimer = null;
-    sessionState.pendingIntroStart = null;
-    sessionState.sessionStartActive = false; // chain complete — events may fire again (unless the intro gates them)
-    try {
-      const { character, settings } = getActiveCharacterAndSettings();
-      if (!character) return;
-      console.log('[SessionStart] chain complete — starting the deferred gated intro');
-      const treeIndex = buildTreeIndex(character);
-      const introStarted = await startIntroScope(character, settings, treeIndex, d.welcomePosted);
-      if (!introStarted) startPreFill(character);
-    } catch (e) { console.error('[SessionStart] deferred intro start failed:', e?.message || e); }
-  }, 500);
-}
 
-async function runIntroScope(character, settings, treeIndex) {
-  const tree = getIntroTree(character, treeIndex);
-  if (!tree) {
-    // Intro vanished mid-session (e.g. Enable Checkpoints/Enable Intro toggled OFF while a gated intro
-    // was live). Reopen the pre-inflation gate so pump control isn't stranded closed.
-    if (sessionState.introActive) {
-      sessionState.preInflationGateMet = true;
-      sessionState.prosePumpGuidanceOff = false;
-      broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: true });
-    }
-    setIntroActive(false);
-    return;
-  }
-  try { await runTreeScope(tree, 'intro', character, settings, { delivery: 'inReply', treeIndex }); }
-  catch (e) { console.error('[Intro] run failed:', e?.message || e); }
-}
 // Hard "no pumping" directive injected every turn while the gated intro is active OR while the
 // session is holding on a manual "GO!" release (intro finished, but the player hasn't pressed GO!).
 function introBlock(character) {
@@ -16096,17 +13874,6 @@ function getPreFillConfig(character) {
   return steps.length ? { steps } : null;
 }
 
-// Enter pre-fill at session start (all card types). Closes the inflation gate.
-function startPreFill(character) {
-  const pf = getPreFillConfig(character);
-  if (!pf) { sessionState.preFillActive = false; sessionState.preFillStepId = null; return false; }
-  sessionState.preFillActive = true;
-  sessionState.preFillStepId = pf.steps[0].id;
-  sessionState.preFillNote = null;
-  sessionState.preInflationGateMet = false; // strict: no pumping during pre-fill
-  console.log(`[PreFill] Started (${pf.steps.length} step(s)) — gate closed`);
-  return true;
-}
 
 function getPreFillStep(character) {
   if (!sessionState.preFillActive) return null;
@@ -16196,87 +13963,14 @@ function finishPrereqs() {
   broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: true });
 }
 
-async function handlePrereqChoice(choiceId) {
-  const p = sessionState.pendingPrereqs;
-  if (!p) return;
-  const step = p.steps[p.index];
-  const choice = (step?.choices || []).find(c => c.id === choiceId);
-  if (choice) {
-    if (choice.setVar?.variable) {
-      eventEngine.applySetVariable('custom', choice.setVar.variable, choice.setVar.operation, choice.setVar.value);
-    }
-    if (choice.loadProfileId) {
-      sessionState.activeCheckpointProfileId = choice.loadProfileId;
-      // Changing the active profile may flip the pump mode (auto/electric <-> manual/bulb/bike).
-      const s = loadData(DATA_FILES.settings) || {};
-      const chars = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
-      const ch = chars.find(c => c.id === s.activeCharacterId);
-      if (ch) applyActivePumpType(ch);
-    }
-    // Optional pump run when an automatic profile is loaded (timed or cycle).
-    if (choice.pump) {
-      await firePrimaryPump({ mode: choice.pump.mode, duration: choice.pump.duration, cycles: choice.pump.cycles })
-        .catch(err => console.error('[Prereq] pump action failed:', err?.message || err));
-    }
-    // Per-choice instructor response (verbatim or LLM-enhanced), fired immediately.
-    const resp = injMsg(choice.response);
-    if (resp.text) {
-      await eventEngine.broadcast('ai_message', { content: resp.text, suppressLlm: resp.llmEnhance === false });
-    }
-  }
-  p.index++;
-  if (p.index >= p.steps.length) finishPrereqs();
-  else presentPrereqStep();
-}
 
 /**
  * Get active persona checkpoint for player's own inflation
  */
-function getPersonaCheckpoint(persona, capacity) {
-  const checkpoints = persona?.checkpoints;
-  if (!checkpoints) return null;
-
-  let rangeKey;
-  if (capacity <= 0) rangeKey = '0';
-  else if (capacity <= 10) rangeKey = '1-10';
-  else if (capacity <= 20) rangeKey = '11-20';
-  else if (capacity <= 30) rangeKey = '21-30';
-  else if (capacity <= 40) rangeKey = '31-40';
-  else if (capacity <= 50) rangeKey = '41-50';
-  else if (capacity <= 60) rangeKey = '51-60';
-  else if (capacity <= 70) rangeKey = '61-70';
-  else if (capacity <= 80) rangeKey = '71-80';
-  else if (capacity <= 90) rangeKey = '81-90';
-  else if (capacity <= 100) rangeKey = '91-100';
-  else rangeKey = '100+';
-
-  return checkpoints[rangeKey]?.trim() || null;
-}
 
 /**
  * Get active persona checkpoint for reacting to character's inflation
  */
-function getPersonaCharacterCheckpoint(persona) {
-  const checkpoints = persona?.characterCheckpoints;
-  if (!checkpoints) return null;
-
-  const capacity = sessionState.characterCapacity || 0;
-  let rangeKey;
-  if (capacity <= 0) rangeKey = '0';
-  else if (capacity <= 10) rangeKey = '1-10';
-  else if (capacity <= 20) rangeKey = '11-20';
-  else if (capacity <= 30) rangeKey = '21-30';
-  else if (capacity <= 40) rangeKey = '31-40';
-  else if (capacity <= 50) rangeKey = '41-50';
-  else if (capacity <= 60) rangeKey = '51-60';
-  else if (capacity <= 70) rangeKey = '61-70';
-  else if (capacity <= 80) rangeKey = '71-80';
-  else if (capacity <= 90) rangeKey = '81-90';
-  else if (capacity <= 100) rangeKey = '91-100';
-  else rangeKey = '100+';
-
-  return checkpoints[rangeKey]?.trim() || null;
-}
 
 // Normalize a checkpoint value: a legacy plain string becomes { mainTheme, injections: [] }.
 function normalizeCheckpoint(val) {
@@ -16361,11 +14055,6 @@ function getActiveProfileRanges(profile) {
   for (const [k, r] of Object.entries(ranges)) out[k] = { ...(r || {}), mainTheme: '', injections: [] };
   return out;
 }
-function getActiveProfileRangeTriggers(profile) {
-  if (profile?.migratedToBeats) return {};
-  const rs = getActiveRangeSet(profile);
-  return rs ? (rs.checkpointTriggers || {}) : (profile?.checkpointTriggers || {});
-}
 function getActiveProfileRangeTreeRefs(profile) {
   if (profile?.migratedToBeats) return {};
   const rs = getActiveRangeSet(profile);
@@ -16375,12 +14064,6 @@ function getActiveCheckpointProfileRanges(character) {
   return getActiveProfileRanges(getActiveCheckpointProfile(character));
 }
 
-// Instructor-specific wrappers retained for existing call sites — now thin aliases over the
-// generalized resolver (instructors always have profiles, so behavior is identical).
-function getInstructorActiveProfileRanges(character) {
-  if (!isInstructor(character)) return null;
-  return getActiveCheckpointProfileRanges(character);
-}
 function getInstructorActiveProfile(character) {
   if (!isInstructor(character)) return null;
   const activeStory = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
@@ -16456,23 +14139,7 @@ async function handleManualPump() {
   broadcast('pump_vars_update', { bulbCurrent: sessionState.bulbCurrent, bikeCurrent: sessionState.bikeCurrent });
   // Fire checkpoint triggers if this press crossed into a new capacity range (mirrors the
   // auto-capacity path so manual pumping reaches checkpoints just like electric does).
-  await executeCheckpointTriggers('player', before, sessionState.capacity)
-    .catch(err => console.error('[ManualPump] checkpoint triggers failed:', err?.message || err));
-  await executePersonaCheckpointTriggers('player', before, sessionState.capacity)
-    .catch(err => console.error('[ManualPump] persona checkpoint triggers failed:', err?.message || err));
 
-  // Advance a pending Await Pump Amount gate (#20). Done AFTER checkpoint triggers so that if this
-  // press crossed into a new populated range, that range's #21 abort takes precedence.
-  if (sessionState.pendingRangeAwait?.kind === 'pump') {
-    const pa = sessionState.pendingRangeAwait;
-    pa.count = (pa.count || 0) + 1;
-    if (pa.count >= pa.target) {
-      console.log(`[ManualPump] Await Pump Amount satisfied (${pa.count}/${pa.target}) — resuming sequence`);
-      await resumeTriggerSequence(pa).catch(err => console.error('[ManualPump] await resume failed:', err?.message || err));
-    } else {
-      broadcast('await_state', { kind: 'pump', target: pa.target, count: pa.count });
-    }
-  }
   autosaveSession();
 }
 
@@ -16506,28 +14173,12 @@ async function handleGateRelease() {
   broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: true });
   autosaveSession();
   console.log(`[GateRelease] ${wasReady ? 'READY! pressed → intro exited' : 'GO! pressed'} → pump gate open${profId ? `, loaded profile ${profId}` : ''}`);
-  // Checkpoints engage on the press (this is where a manual-release exit actually opens the gate
-  // and loads the stashed profile): fire the active range tree(s) for the current gauge now.
-  try {
-    const { character, settings } = getActiveCharacterAndSettings();
-    if (character && checkpointsEnabledFor(character)) {
-      await runActiveRangeTrees(character, settings, buildTreeIndex(character), { delivery: 'standalone' });
-    }
-  } catch (e) { console.error('[GateRelease] range-tree fire failed:', e?.message || e); }
 }
 
-// The "Enable Checkpoints" tickbox (base story) gates the WHOLE checkpoint system — intro, session
-// start, welcome pre-inflation, range themes/triggers, always-on, and event triggers — not just the
-// capacity-range triggers. Off = none of it fires.
-function checkpointsEnabledFor(character) {
-  const story = character?.stories?.find(s => s.id === character.activeStoryId) || character?.stories?.[0];
-  return story?.checkpointsEnabled !== false;
-}
 
 // Gated by "Enable Checkpoints" — use for NARRATIVE content (themes, pre-inflation, stage directions).
 function getActiveCheckpoint(character, capacity) {
-  if (!checkpointsEnabledFor(character)) return null;
-  return getActiveCheckpointRaw(character, capacity);
+  return null; // RETIRED (Story Rules replaced the checkpoint system)
 }
 
 // UN-gated resolver — returns the active range regardless of the tickbox. Used by device pump PACING
@@ -17183,7 +14834,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
   // Guidance as the FINAL message so chat-completion endpoints see it at depth 0.
   if (guidanceDirective) messages.push({ role: 'user', content: guidanceDirective.trim() });
 
-  return { systemPrompt, prompt, stopSequences, messages, playerName, characterName: character.name };
+  return finalizePromptVars({ systemPrompt, prompt, stopSequences, messages, playerName, characterName: character.name });
 }
 
 // Build system prompt for multi-character cards
@@ -17235,6 +14886,8 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
   }
   const activeChars = chars.filter(c => !muted.has(c.id));
   const silentChars = chars.filter(c => muted.has(c.id));
+  // Muted because they LEFT the scene (auto-tracker) — worded as absent, not as present-but-quiet.
+  const awaySet = new Set((sessionState?.awayMembers || []).filter(id => (sessionState?.mutedMembers || []).includes(id)));
   // If every member is muted, fall back to all (avoid an empty cast) — but NOT in solo mode, where a
   // single speaker is the whole point.
   const speakable = (activeChars.length || soloId) ? activeChars : chars;
@@ -17246,7 +14899,7 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
   for (const c of chars) {
     const pron = genderPronoun(c.gender);
     const silent = muted.has(c.id) && speakable !== chars;
-    prompt += `- ${c.name}${pron ? ` (${pron})` : ''}${silent ? ' [PRESENT BUT SILENT THIS TURN]' : ''}: ${substituteAllVariables(c.description || '', { playerName, characterName: c.name, isPromptText: true })}\n`;
+    prompt += `- ${c.name}${pron ? ` (${pron})` : ''}${silent ? (awaySet.has(c.id) ? ' [NOT IN THE SCENE RIGHT NOW — has left]' : ' [PRESENT BUT SILENT THIS TURN]') : ''}: ${substituteAllVariables(c.description || '', { playerName, characterName: c.name, isPromptText: true })}\n`;
     if (c.personality) {
       prompt += `  Personality: ${substituteAllVariables(c.personality || '', { playerName, characterName: c.name, isPromptText: true })}\n`;
     }
@@ -17256,7 +14909,10 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
       if (tl.length && !silent) prompt += `  Nature: ${tl.join(' ')}\n`;
       // Obsessions: base member uses the card's field, others their own.
       const ob = buildObsessionLines(c.name, c.id === chars[0]?.id ? (character.obsessions || c.obsessions) : c.obsessions, playerName);
-      if (ob.always && !silent) prompt += `  ${ob.always}${ob.spotlight ? ` ${ob.spotlight}` : ''}\n`;
+      if (ob.always && !silent) {
+        if (ob.spotlight && _turnNotes) { _turnNotes.push(ob.spotlight); prompt += `  ${ob.always}\n`; }
+        else prompt += `  ${ob.always}${ob.spotlight ? ` ${ob.spotlight}` : ''}\n`;
+      }
     }
     // Interactions (card-level): how this member relates to / addresses / treats each other member and the player.
     {
@@ -17276,7 +14932,8 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
     const active = sessionState?.multiCharAttributes?.[c.id] || [];
     if (active.length && !silent) {
       const labels = active.map(t => t.charAt(0).toUpperCase() + t.slice(1));
-      prompt += `  THIS TURN ${c.name} leans harder into ${labels.join(', ')}: ${active.map(t => ATTRIBUTE_PROMPTS[t]).filter(Boolean).join(' ')}\n`;
+      const pushLine = `THIS TURN ${c.name} leans harder into ${labels.join(', ')}: ${active.map(t => ATTRIBUTE_PROMPTS[t]).filter(Boolean).join(' ')}`;
+      if (_turnNotes) _turnNotes.push(pushLine); else prompt += `  ${pushLine}\n`;
     }
     // Per-member Hard Instruct voice, tied to the member right in the cast list (the depth-0
     // VOICE note repeats it by name). Base member falls back to the card field.
@@ -17298,7 +14955,10 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
   prompt += `\nRULES:\n`;
   prompt += `- Write ONLY for ${names}. NEVER write dialogue or actions for ${playerName}.\n`;
   if (silentChars.length && speakable !== chars) {
-    prompt += `- Do NOT write dialogue or actions for ${silentChars.map(c => c.name).join(', ')} this turn — they are present in the scene but silent.\n`;
+    const goneChars = silentChars.filter(c => awaySet.has(c.id));
+    const quietChars = silentChars.filter(c => !awaySet.has(c.id));
+    if (quietChars.length) prompt += `- Do NOT write dialogue or actions for ${quietChars.map(c => c.name).join(', ')} this turn — they are present in the scene but silent.\n`;
+    if (goneChars.length) prompt += `- ${goneChars.map(c => c.name).join(', ')} ${goneChars.length === 1 ? 'has' : 'have'} LEFT and ${goneChars.length === 1 ? 'is' : 'are'} not in the scene: do NOT write dialogue or actions for them, and nobody can see, hear or touch them until they come back.\n`;
   }
   prompt += `- Attribute dialogue and actions to characters by name.\n`;
   prompt += `- NEVER restate, list, or summarize the CHARACTERS section above — no cast introductions, no "*Name:* description" lines. Begin INSIDE the scene with action or dialogue.\n`;
@@ -17640,41 +15300,6 @@ function ensureDefaultDictionary() {
   console.log('[Startup] Seeded default dictionary group: Inflation Tools');
 }
 
-// One-time migration: fold the retired system-wide settings.globalReminders into a Dictionary
-// group ("Migrated Reminders") so the lore survives. The always-on Dictionary then injects them
-// for all cards, preserving prior behavior. Constant (keyless) reminders stay always-on; keyworded
-// ones keep their keys. Guarded by settings.migratedGlobalReminders so it runs exactly once.
-function migrateGlobalRemindersToDictionary() {
-  const settings = loadData(DATA_FILES.settings) || {};
-  if (settings.migratedGlobalReminders) return;
-  const reminders = Array.isArray(settings.globalReminders) ? settings.globalReminders : [];
-  if (reminders.length) {
-    const data = loadDictionary();
-    if (!Array.isArray(data.groups)) data.groups = [];
-    const GROUP_ID = 'dict-migrated-reminders';
-    if (!data.groups.some(g => g.id === GROUP_ID)) {
-      const terms = reminders.map((r, i) => {
-        const keys = Array.isArray(r.keys) ? r.keys
-          : (typeof r.keys === 'string' ? r.keys.split(',').map(s => s.trim()).filter(Boolean) : []);
-        return {
-          id: `migrem-${r.id || i}`,
-          term: r.name || r.title || `Reminder ${i + 1}`,
-          definition: r.text || r.content || r.definition || '',
-          keys,
-          constant: r.constant === true || keys.length === 0, // keyless reminder => always-on
-          enabled: r.enabled !== false,
-        };
-      }).filter(t => t.definition);
-      if (terms.length) {
-        data.groups.push({ id: GROUP_ID, name: 'Migrated Reminders', enabled: true, terms });
-        saveDictionary(data);
-        console.log(`[Startup] Migrated ${terms.length} global reminder(s) -> Dictionary group "Migrated Reminders"`);
-      }
-    }
-  }
-  settings.migratedGlobalReminders = true;
-  saveData(DATA_FILES.settings, settings);
-}
 
 // Ships-with-the-app manual pump Trigger Trees. Flow: Player Input (pump count) → Select
 // Member(s) → var math (ml → % of the 8000ml max capacity) → Char Capacity inc → verbatim
@@ -17836,6 +15461,12 @@ ensureDefaultDictionary();
 // migrateGlobalRemindersToDictionary();
 
 function buildChatContext(character, settings, opts = {}) {
+  // Instructors have no depth-0 state note to carry deferred lines, so they keep everything inline.
+  _turnNotes = isInstructor(character) ? null : [];
+  try { return buildChatContextInner(character, settings, opts); }
+  finally { _turnNotes = null; }
+}
+function buildChatContextInner(character, settings, opts = {}) {
   const personas = loadAllPersonas() || [];
   const activePersona = personas.find(p => p.id === settings?.activePersonaId);
   const playerName = activePersona?.displayName || 'the player';
@@ -17980,7 +15611,19 @@ function buildChatContext(character, settings, opts = {}) {
     systemPrompt += buildCharacterInflationContext(character);
     systemPrompt += buildSceneStateBlock(character, playerLabel);
 
-    systemPrompt += `${playerLabel} emotionally feels ${sessionState.emotion}.\n`;
+    if (_turnNotes) _turnNotes.push(`${playerLabel} emotionally feels ${sessionState.emotion}.`);
+    // Group reply written in one go: whoever the player spoke to last answers first. (Individual and
+    // voice-locked turns get the same thing from the speaking order itself.)
+    if (_turnNotes && character?.multiChar?.enabled && !sessionState.soloSpeaker) {
+      const lastMsg = [...(sessionState.chatHistory || [])].reverse().find(m => m && m.content && m.sender !== 'system' && !m.streaming);
+      if (lastMsg?.sender === 'player') {
+        const mutedA = new Set(sessionState.mutedMembers || []);
+        const mmA = character.multiChar.characters || [];
+        const fm = mmA.find(m => m.id === addressedMemberIds(lastMsg.content, mmA).find(id => !mutedA.has(id)));
+        if (fm?.name) _turnNotes.push(`${playerLabel} just spoke to ${fm.name} — ${fm.name} answers FIRST in this reply.`);
+      }
+    }
+    else systemPrompt += `${playerLabel} emotionally feels ${sessionState.emotion}.\n`;
 
     // Add recent challenge result if available
     if (sessionState.lastChallengeResult) {
@@ -18201,7 +15844,8 @@ function buildChatContext(character, settings, opts = {}) {
     const hardInstructText = String(character.hardInstruct || '').trim();
     if (hardInstructText) hardInstructNote = hiNote(`${character.name} MUST speak this way for the whole reply: "${substituteVars(hardInstructText)}"`);
   }
-  const statePreface = (isInstructor(character) ? '' : buildStatePreface(playerLabel, character.name, character) + buildNarrationDriftNote(character)) + hardInstructNote;
+  const turnNotesText = (_turnNotes && _turnNotes.length) ? `[Right now, this turn:\n${_turnNotes.join('\n')}\n]\n` : '';
+  const statePreface = (isInstructor(character) ? '' : buildStatePreface(playerLabel, character.name, character) + turnNotesText + buildNarrationDriftNote(character)) + hardInstructNote;
 
   if (character.multiChar?.enabled) {
     // Analyze recent speaker frequency to encourage diversity (skip in solo mode — the quiet-member
@@ -18272,7 +15916,7 @@ function buildChatContext(character, settings, opts = {}) {
   // Final state preface as a system-style instruction at depth 0 (right before generation).
   if (statePreface) messages.push({ role: 'user', content: statePreface.trim() });
 
-  return { systemPrompt, prompt, stopSequences, messages, playerName: playerLabel, characterName: character.name };
+  return finalizePromptVars({ systemPrompt, prompt, stopSequences, messages, playerName: playerLabel, characterName: character.name });
 }
 
 /**
@@ -18281,7 +15925,7 @@ function buildChatContext(character, settings, opts = {}) {
  * Returns the same shape ({systemPrompt, prompt, stopSequences, messages, ...}).
  */
 function applyCharacterGuidance(context, character, guidanceText) {
-  if (!guidanceText) return context;
+  if (!guidanceText) return finalizePromptVars(context);
 
   const isMulti = character.multiChar?.enabled;
   const primer = isMulti ? '[Characters]:' : `${character.name}:`;
@@ -18330,7 +15974,7 @@ function applyCharacterGuidance(context, character, guidanceText) {
   context.systemPrompt += instructor
     ? `\n[MANDATORY director's note — the next reply must explicitly carry out: ${guidanceText}]\nRespond ONLY as the instructor speaking aloud: direct commands, corrections, and answers. No "quoted dialogue", no *asterisk actions*, no narration, no prose.`
     : `\n[MANDATORY director's note — the next reply must explicitly act out: ${guidanceText}]`;
-  return context;
+  return finalizePromptVars(context);
 }
 
 // ============================================
@@ -18675,7 +16319,7 @@ app.post('/api/settings', async (req, res) => {
         sessionState.gaugeVisible = snap.gaugeVisible;
         sessionState.chatHistory = snap.chatHistory;
         sessionState.chatMemorySummary = snap.chatMemorySummary || null;
-        sessionState.chatMemorySummaryUpTo = snap.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = snap.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(snap.storyFacts) ? snap.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(snap.storyFactsPinned) ? snap.storyFactsPinned : [];
+        sessionState.chatMemorySummaryUpTo = snap.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = snap.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(snap.storyFacts) ? snap.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(snap.storyFactsPinned) ? snap.storyFactsPinned : []; sessionState.rules = snap.rules || null;
         sessionState.flowVariables = snap.flowVariables || {};
         eventEngine.variables = { ...(snap.flowVariables || {}) }; // keep the canonical [CharVar:] map in step with the restore
         switchRestored = true;
@@ -19009,7 +16653,7 @@ app.post('/api/personas/quickgen', async (req, res) => {
       return res.status(400).json({ error: 'Name and pronouns are required' });
     }
 
-    const settings = loadSettings();
+    const settings = loadData(DATA_FILES.settings) || {};
 
     // Check if LLM is configured
     if (!settings.llm || !settings.llm.provider || !hasApiKey(settings.llm)) {
@@ -19134,23 +16778,7 @@ app.delete('/api/personas/:id', (req, res) => {
   res.json({ success: true });
 });
 
-// Trigger Sets are retired: their actions were inlined into whatever used them (startup migration).
-// A block entry is an inline trigger object; a leftover {setId, triggerId} reference resolves to nothing.
-function resolveBlockTrigger(t) {
-  return t && t.type ? t : null;
-}
 
-// ===== Trigger Tree walker (step 2: see plan typed-dazzling-nygaard.md) =====
-// One recursive walker for the nested-block scripting model. Re-entrant-safe beside the
-// checkpoint loop: it READS live sessionState/eventEngine state and only PRODUCES into the
-// shared reply sinks (activeCheckpointInjections push / pendingVerbatimReply append) via
-// deliverTreeMsg — it NEVER resets those sinks and never touches firedCheckpointTriggers.
-// runNode/runTree return undefined in step 2; the `if (sig) return sig` plumbing reserves a
-// control sentinel ({__control:...}) so step-3 player_choice/label/goto slot in with no refactor.
-const MAX_TREE_DEPTH = 64;
-const MAX_GOTO_ITERS = 10000; // per-frame cap so a pathological goto-loop can't spin forever
-const MAX_LOOP_ITERS = 1000; // hard cap on a `repeat` container's iterations
-const TREE_STUB_TYPES = new Set(); // (repeat now implemented; fire_tree/fire_flow shipped earlier)
 
 // ---- Cancel Current support ----
 // Every TOP-LEVEL runTree entry (a scope start OR a resume continuation) registers a shared
@@ -19158,34 +16786,7 @@ const TREE_STUB_TYPES = new Set(); // (repeat now implemented; fire_tree/fire_fl
 // inherit the same object. A cancel_current block marks every OTHER registered flag cancelled —
 // each run then aborts at its next node boundary (a node mid-LLM-generation finishes first).
 const activeTreeRuns = new Set(); // Set<{cancelled, treeId, scopeKey}>
-let triggerSeqEpoch = 0; // bumped by cancel_current; an executing checkpoint sequence re-checks it per step
 
-// The cancel_current tree block: abort every OTHER in-flight tree run and executing checkpoint
-// sequence, void every suspended continuation (choice/multi/select-member/input/minigame/wait/
-// ">>"/await/Fire%), and dismiss their blocking popups. The run that contains the block
-// (ctx.runFlag) survives and continues.
-function cancelOtherTreeWork(ctx) {
-  let aborted = 0;
-  for (const flag of activeTreeRuns) {
-    if (flag !== ctx.runFlag && !flag.cancelled) { flag.cancelled = true; aborted++; }
-  }
-  triggerSeqEpoch++; // executing fireTriggerSequenceInner loops stop at their next step
-  sessionState.pendingTreeChoice = null;
-  sessionState.pendingTreeResume = null;
-  sessionState.pendingTreeGame = null;
-  sessionState.pendingTreeNext = null;
-  sessionState.pendingCheckpointChoice = null;
-  sessionState.pendingRangeAwait = null;
-  sessionState.pendingCapacityGate = null;
-  sessionState.pendingRangeTreeEntry = null;
-  sessionState.pendingDirectionPick = null;
-  broadcast('checkpoint_choice_clear', {}); // dismisses choice/multi/select-member/input popups
-  broadcast('tree_minigame_clear', {});     // closes an open tree-called minigame
-  broadcast('next_gate', { active: false });
-  broadcast('await_state', null);
-  broadcast('capacity_gate', { active: false });
-  console.log(`[Tree] Cancel Current — aborted ${aborted} other run(s); all pending gates/popups cleared`);
-}
 
 // "Is anything queued or running?" — drives the mobile » / desktop ✕ visibility (shown only while
 // there's something to advance or cancel). Polled + broadcast on change: the inputs are set from
@@ -19206,749 +16807,21 @@ setInterval(() => {
   } catch (e) { /* never let the poller throw */ }
 }, 500);
 
-// A tree hit a suspension point (choice/popup/wait/game/next) whose single channel is already
-// armed by ANOTHER run. The new suspension can't arm, so the rest of that branch is dropped when
-// the suspend bubbles out with nothing to capture it. This used to be completely silent — now
-// the author sees it in the console AND as an on-screen toast, so "my tree just stopped" is
-// diagnosable. Returns the suspend sentinel so guard sites stay one-liners.
-function suspendCollision(kind, ctx) {
-  const msg = `Tree '${ctx.treeId}' (${ctx.scopeKey}) hit a ${kind} while another is already active — that branch stopped there.`;
-  console.warn(`[Tree] SUSPEND COLLISION: ${msg}`);
-  try { broadcast('trigger_toast', { text: `⚠ ${msg}`, preset: 'amber' }); } catch (e) { /* pre-broadcast boot */ }
-  return { __control: 'suspend', reason: kind };
-}
 
-function treeOnceKey(node, ctx) { return `${ctx.treeId}::${ctx.scopeKey}::${node.id}`; }
-function treeChildCtx(ctx) { return { ...ctx, depth: ctx.depth + 1 }; }
-// Mark a once-node as fired, but only when it has an id (id-less once nodes stay recurring).
-function markTreeOnce(node, ctx) { if (node.once && node.id) ctx.firedSet.add(treeOnceKey(node, ctx)); }
-// Enter a container's body: returns the depth-bumped child ctx, or null if the body would
-// exceed MAX_TREE_DEPTH. When too deep we abort WITHOUT consuming the node's once (its effect —
-// running its children — did not happen, so it retries next turn). Marks once only on real entry.
-// Routing random's single-child descent through here also bounds runNode->runNode recursion.
-function enterChild(node, ctx) {
-  const child = treeChildCtx(ctx);
-  if (child.depth > MAX_TREE_DEPTH) {
-    console.warn(`[runTree] max depth exceeded at node ${node.id} (${node.type}) — aborting subtree, once not consumed`);
-    return null;
-  }
-  markTreeOnce(node, ctx);
-  return child;
-}
 
-// Latest player/user message text (for keyword gates). Empty string if none yet.
-function latestPlayerText() {
-  const hist = sessionState.chatHistory || [];
-  for (let i = hist.length - 1; i >= 0; i--) {
-    const m = hist[i];
-    if (m && (m.sender === 'user' || m.sender === 'player')) return m.content || m.text || '';
-  }
-  return '';
-}
 
-// Sibling of latestPlayerText for ai_speaks event bindings (Phase 4): the AI's last output.
-function latestAiText() {
-  const hist = sessionState.chatHistory || [];
-  for (let i = hist.length - 1; i >= 0; i--) {
-    const m = hist[i];
-    if (m && (m.sender === 'ai' || m.sender === 'assistant' || m.sender === 'character')) return m.content || m.text || '';
-  }
-  return '';
-}
 
-// Match a keyword-gate/keyword-event node against the latest player message using the
-// reminder-engine matcher. Closed (no match) when no keys are defined.
-function treeKeywordMatches(node) {
-  const keys = node.params?.keys || [];
-  if (!keys.length) return false;
-  const entry = {
-    keys,
-    secondaryKeys: node.params?.secondaryKeys || [],
-    caseSensitive: !!node.params?.caseSensitive,
-    matchWholeWords: node.params?.matchWholeWords !== false,
-    logic: node.params?.logic || 'and_any'
-  };
-  // Who has to say the keyword: player (default), character (the AI's last message), or either.
-  const who = node.params?.speaker || 'player';
-  const hitPlayer = (who === 'player' || who === 'either') && reminderEngine._matchKeys(entry, latestPlayerText());
-  const hitChar = (who === 'char' || who === 'character' || who === 'either') && reminderEngine._matchKeys(entry, latestAiText());
-  return !!(hitPlayer || hitChar);
-}
 
-// Run a single Trigger Tree node. Returns a control sentinel (reserved) or undefined.
-async function runNode(node, ctx) {
-  // once SKIP gate (the .add happens per-kind once the node is known to run its effect)
-  if (node.once) {
-    if (!node.id) console.warn(`[runTree] once node missing id (type '${node.type}') — treating as recurring`);
-    else if (ctx.firedSet.has(treeOnceKey(node, ctx))) return;
-  }
 
-  const type = node.type;
-  if (TREE_STUB_TYPES.has(type)) {
-    console.log(`[runTree] node type '${type}' not yet implemented (later step) — skipping`);
-    return;
-  }
 
-  // ----- Control-flow leaves (scope-local label/goto) — before the generic action path -----
-  if (type === 'label') return; // pure marker; a goto in the same list targets it. No effect, no once.
-  if (type === 'goto') return { __control: 'goto', name: node.params?.name }; // runTree repositions to the label
-  if (type === 'goto_if') { // conditional jump — sugar for If → branch → Go To in one leaf
-    if (!node.params?.name) return;
-    let pass = false;
-    try { pass = evalTreeCondition(node.params?.condition); }
-    catch (e) { console.error('[runTree] goto_if condition failed:', e?.message || e); }
-    if (!pass) return; // condition false → fall through, no once consumed (keeps re-checking like a gate)
-    if (node.once) markTreeOnce(node, ctx); // jumping IS the effect; a once goto_if jumps once per session
-    return { __control: 'goto', name: node.params.name };
-  }
 
-  // ----- fire_tree: run another library tree as a subroutine (cycle-guarded recursion) -----
-  if (type === 'fire_tree') {
-    const targetId = node.params?.treeId;
-    if (!targetId) { console.warn(`[runTree] fire_tree node ${node.id} has no treeId`); return; }
-    if (ctx.visited.has(targetId)) { console.warn(`[runTree] fire_tree cycle: '${targetId}' already on the stack — skipping`); return; } // skip, do not consume once
-    const target = (ctx.treeIndex || buildTreeIndex(ctx.character)).get(targetId);
-    if (!target || !Array.isArray(target.nodes) || !target.nodes.length) { console.warn(`[runTree] fire_tree target '${targetId}' missing/empty — skipping`); return; }
-    if (ctx.depth + 1 > MAX_TREE_DEPTH) { console.warn(`[runTree] fire_tree '${targetId}' exceeds max depth — skipping`); return; }
-    markTreeOnce(node, ctx); // firing IS the effect — a once fire_tree fires once per scope
-    const child = {
-      ...ctx,
-      treeId: target.id, // re-root: the fired tree's once-keys live under ITS id
-      scopeKey: `${ctx.scopeKey}>fire:${target.id}`, // nested per call-site -> independent once-sets
-      depth: ctx.depth + 1, // CONTINUE depth (shared 64 budget bounds acyclic fan-out)
-      visited: new Set([...ctx.visited, target.id]), // copy = DFS stack (A>B>A blocked; A>B then A>C allowed)
-      source: `tree:${target.id}`,
-      rootNodes: target.nodes, // re-root the resume-goto anchor too — the fired tree's own top level
-      labels: new Map() // labels are scope-local — fired tree gets a fresh frame
-    };
-    return await runTree(target.nodes, child); // inherits delivery/character/settings/firedSet; sentinels bubble
-  }
 
-  // ----- fire_flow: RETIRED (flow engine removed, E3). Legacy trees may still carry the node —
-  // warn-skip so they keep running; the editor shows a retirement hint on these blocks. -----
-  if (type === 'fire_flow') {
-    console.warn(`[runTree] fire_flow node ${node.id} skipped — the flow engine was removed; rebuild as a trigger tree`);
-    return;
-  }
 
-  // ----- call_minigame: suspend the tree to play a MiniGame, resume on the fired exit (Phase 5) -----
-  // Leaf action (no option bodies): the player plays the game, then GameResult/GameWinner Flow vars
-  // are set and the bound goto (if any) repositions in the same-level continuation. Mirrors the
-  // player_choice suspend plumbing but on its own pendingTreeGame channel (resume: resumeTreeGame).
-  if (type === 'call_minigame') {
-    if (sessionState.pendingTreeGame || sessionState.pendingTreeChoice) return suspendCollision('call_minigame', ctx);
-    const gameId = node.params?.miniGameId;
-    // Master list first (live edits win on the author's machine), then the card's baked copies
-    // (character.miniGames — how an imported card's games resolve without touching the master list).
-    const game = gameId
-      ? ((loadMiniGames().games || []).find(g => g.id === gameId) || (ctx.character?.miniGames || []).find(g => g.id === gameId))
-      : null;
-    if (!game) { console.warn(`[runTree] call_minigame node ${node.id}: miniGameId '${gameId}' not found — skipping`); return; } // no game -> clean fall-through, no once
-    markTreeOnce(node, ctx); // presenting the game IS the effect
-    const roundsTotal = Math.max(1, parseInt(game.config?.rounds, 10) || 1);
-    sessionState.pendingTreeGame = {
-      miniGameId: gameId,
-      exitGotos: node.params?.exitGotos || {},
-      roundsTotal, roundsLeft: roundsTotal, // >1 → terminal exits re-open the game until the series ends
-      ctxSnapshot: {
-        // childDepth = ctx.depth (NOT +1): the continuation runs at the call node's OWN level.
-        treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth,
-        delivery: 'standalone', source: ctx.source, visited: Array.from(ctx.visited || [])
-      },
-      after: null // innermost sibling tail, filled by runTree as the suspend bubbles
-    };
-    tlRecord('game', { name: game.name });
-    broadcast('tree_minigame', { gameId, type: game.type, name: game.name, config: game.config || {}, round: 1, rounds: roundsTotal });
-    return { __control: 'suspend', reason: 'call_minigame' };
-  }
-
-  // ----- wait: a sequence "spacer" — defer the rest of this branch N reply turns, then continue.
-  // Reuses the pause_resume channel with an EMPTY body (no children), so after the wait only the
-  // captured same-level continuation runs. Lets an author force a gap between triggers. -----
-  if (type === 'wait') {
-    if (sessionState.pendingTreeResume) return suspendCollision('wait', ctx);
-    const n = Math.max(1, Number(node.params?.messages ?? 1) || 1);
-    markTreeOnce(node, ctx);
-    sessionState.pendingTreeResume = {
-      remaining: n,
-      body: [], // no body — only the same-level continuation resumes
-      ctxSnapshot: {
-        treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth,
-        delivery: ctx.delivery || 'inReply', source: ctx.source, visited: Array.from(ctx.visited || [])
-      },
-      after: null
-    };
-    return { __control: 'suspend', reason: 'wait' };
-  }
-
-  // ----- next_button: force a ">>" (Next) hold at this point — everything after this block waits
-  // until the player presses Next. Rides the same pendingTreeNext channel as the auto-gate between
-  // back-to-back generated messages, so the >> button lights and next_gate_advance resumes; the
-  // suspend handler in runTree captures the continuation + rootNodes for backward gotos. -----
-  if (type === 'next_button') {
-    if (sessionState.pendingTreeNext) return suspendCollision('next-button', ctx);
-    markTreeOnce(node, ctx);
-    sessionState.pendingTreeNext = {
-      ctxSnapshot: {
-        treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth,
-        delivery: 'standalone', // resumes OUTSIDE a generation — inReply would have nothing to weave into
-        source: ctx.source, visited: Array.from(ctx.visited || [])
-      }
-    };
-    broadcast('next_gate', { active: true });
-    console.log('[Tree] Next Button block — holding until the player presses >>');
-    return { __control: 'suspend', reason: 'next-button' };
-  }
-
-  // ----- cancel_current: abort every OTHER running trigger tree / checkpoint sequence and close
-  // their popups (Player Choice, Player Input, Select Member, MiniGame, ">>"/await/Fire% gates).
-  // THIS tree keeps running — place it first so the tree claims the session before doing its work. -----
-  if (type === 'cancel_current') {
-    markTreeOnce(node, ctx);
-    cancelOtherTreeWork(ctx);
-    return;
-  }
-
-  // ----- checkpoint_control: session-scoped on/off for a checkpoint range group, the Event
-  // Triggers group, or All. Overrides the card's saved toggles until session reset — so a
-  // long-running endgame tree can silence range/event interference (or re-arm it later).
-  // Turning a group OFF also drops any await/Fire% sequence that group left pending. -----
-  if (type === 'checkpoint_control') {
-    markTreeOnce(node, ctx);
-    const mode = node.params?.mode === 'on' ? 'on' : 'off';
-    const target = node.params?.target || 'all';
-    const cc = sessionState.checkpointControl = sessionState.checkpointControl || { ranges: {}, events: null };
-    if (target === 'all') {
-      for (const k of CHECKPOINT_RANGE_KEYS) cc.ranges[k] = mode;
-      cc.events = mode;
-    } else if (target === 'events') {
-      cc.events = mode;
-    } else if (CHECKPOINT_RANGE_KEYS.includes(target)) {
-      cc.ranges[target] = mode;
-    } else {
-      console.warn(`[Tree] checkpoint_control: unknown target '${target}' — skipping`);
-      return;
-    }
-    if (mode === 'off') {
-      // Kill in-flight interference from the silenced group(s): a paused await gate or queued
-      // Fire% sequence whose source range is now off must not resume later.
-      const hits = (src) => target === 'all' || (target !== 'events' && rangeKeyOfSource(src) === target);
-      const pa = sessionState.pendingRangeAwait;
-      if (pa && hits(pa.source)) {
-        sessionState.pendingRangeAwait = null;
-        broadcast('await_state', null);
-        if (pa.kind === 'next' || pa.kind === 'next-individual') broadcast('next_gate', { active: false });
-        console.log(`[Tree] Checkpoint Control — dropped the pending await gate from ${pa.source}`);
-      }
-      const cg = sessionState.pendingCapacityGate;
-      if (cg && hits(cg.source)) {
-        sessionState.pendingCapacityGate = null;
-        broadcast('capacity_gate', { active: false });
-        console.log(`[Tree] Checkpoint Control — dropped the queued Fire% sequence from ${cg.source}`);
-      }
-    }
-    console.log(`[Tree] Checkpoint Control — ${target === 'all' ? 'ALL groups' : target === 'events' ? 'Event Triggers' : `range ${target}`} → ${mode.toUpperCase()} (session override)`);
-    return;
-  }
-
-  // ----- event_toggle: session-scoped on/off for ONE named event trigger or All of them.
-  // Overrides the bindings' own enabled tickboxes until session reset (mirror of
-  // checkpoint_control, but per-binding by the author-given event name). -----
-  if (type === 'event_toggle') {
-    markTreeOnce(node, ctx);
-    const mode = node.params?.mode === 'on' ? 'on' : 'off';
-    const target = String(node.params?.target || 'all').trim();
-    const ov = sessionState.eventTriggerOverrides = sessionState.eventTriggerOverrides || { all: null, byName: {} };
-    if (!target || target.toLowerCase() === 'all') {
-      ov.all = mode;
-      ov.byName = {}; // an All ruling supersedes earlier per-name overrides
-    } else {
-      ov.byName[target] = mode;
-    }
-    console.log(`[Tree] Event Trigger Toggle — ${!target || target.toLowerCase() === 'all' ? 'ALL event triggers' : `'${target}'`} → ${mode.toUpperCase()} (session override)`);
-    return;
-  }
-
-  // ----- end_intro: leave the gated intro phase, open the pump gate, optionally load a profile (Part 4) -----
-  if (type === 'end_intro') {
-    markTreeOnce(node, ctx);
-    setIntroActive(false); // intro is logically done (stop re-running its tree)
-    // Prose pump guidance after the intro: on unless the card opted out ("Enable prose pump
-    // guidance after Intro" unchecked). Applies once the gate actually opens (incl. after GO!).
-    const introStory = ctx.character?.stories?.find(s => s.id === ctx.character.activeStoryId) || ctx.character?.stories?.[0];
-    sessionState.prosePumpGuidanceOff = prosePumpAfterIntroOff(ctx.character, introStory);
-    const profId = node.params?.loadProfileId || '';
-    // Manual-release ("GO!") gate: keep the pump gate CLOSED and wait for a player button press
-    // before opening it / loading the profile / entering checkpoints. Prevents premature pumping
-    // during long buildups if the wrong keywords land. The stashed profile loads on the GO! press.
-    if (node.params?.manualRelease) {
-      sessionState.preInflationGateMet = false;
-      sessionState.awaitingGoRelease = true;
-      sessionState.pendingGoProfileId = profId || null;
-      broadcast('gate_release_state', { awaitingGoRelease: true });
-      broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: false });
-      console.log('[Intro] end_intro (manual) → awaiting GO! press before opening the pump gate');
-      return;
-    }
-    sessionState.preInflationGateMet = true;
-    if (profId) {
-      sessionState.activeCheckpointProfileId = profId; // jump straight into this checkpoint profile
-      try { applyActivePumpType(ctx.character); } catch (e) { /* best-effort */ }
-    }
-    broadcast('capacity_update', { capacity: sessionState.capacity, preInflationGateMet: true });
-    console.log(`[Intro] end_intro → gate open${profId ? `, loaded profile ${profId}` : ''}`);
-    // Checkpoints engage NOW, not on the next reply: fire the active range tree(s) for the current
-    // gauge (post-profile-load, so a loaded profile's range fires). Delivery inherits this run's —
-    // a standalone intro posts instantly; an in-reply end_intro weaves into the same turn.
-    if (checkpointsEnabledFor(ctx.character)) {
-      try { await runActiveRangeTrees(ctx.character, ctx.settings, ctx.treeIndex || buildTreeIndex(ctx.character), { delivery: ctx.delivery || 'standalone' }); }
-      catch (e) { console.error('[Intro] end_intro range-tree fire failed:', e?.message || e); }
-    }
-    return;
-  }
-
-  // ----- Actions (leaves) -----
-  if (node.kind === 'action') {
-    markTreeOnce(node, ctx); // an action always runs its effect
-    const p = node.params || {};
-    try {
-      if (type === 'ai_message') {
-        // Delivery depends on context. In-reply (default, mid-turn): weave/verbatim into the
-        // reply being built. Standalone (e.g. Session Start, before any reply turn): post
-        // immediately like the welcome — executeTrigger's ai_message case handles verbatim
-        // (post as-typed) vs enhanced (generate then post). Avoids a double-post mid-turn.
-        if (ctx.delivery === 'standalone') {
-          await executeTrigger({ type, ...p }, ctx.source, ctx.character, ctx.settings);
-        } else {
-          deliverTreeMsg(p.context, p.llmEnhance, p);
-        }
-      } else if (type === 'set_variable') {
-        eventEngine.applySetVariable(p.varType || 'custom', p.variable, p.operation || 'set', p.value); // mirrors fireCheckpointInjectionAction
-      } else {
-        await executeTrigger({ type, ...p }, ctx.source, ctx.character, ctx.settings);
-      }
-    } catch (e) {
-      console.error(`[runTree] action '${type}' (node ${node.id}) failed:`, e?.message || e);
-    }
-    return;
-  }
-
-  // ----- Containers -----
-  if (node.kind === 'container') {
-    switch (type) {
-      case 'group': {
-        const child = enterChild(node, ctx);
-        if (!child) return;
-        return await runTree(node.children || [], child);
-      }
-
-      case 'chance': {
-        const pct = Number(node.params?.chance);
-        const pass = pct >= 100 ? true : pct <= 0 ? false : (Math.random() * 100 < pct);
-        if (!pass) return; // failed roll does NOT consume once — a once+chance keeps rolling until it hits
-        const child = enterChild(node, ctx);
-        if (!child) return;
-        return await runTree(node.children || [], child);
-      }
-
-      case 'random': {
-        const kids = node.children || [];
-        if (!kids.length) return; // nothing to pick — do not consume once
-        const child = enterChild(node, ctx);
-        if (!child) return;
-        const pick = kids[Math.floor(Math.random() * kids.length)];
-        return await runNode(pick, child); // single child: its own once/kind/children apply
-      }
-
-      case 'if': {
-        for (const br of node.children || []) {
-          if (!br || br.type !== 'branch') continue;
-          if (evalBranch(br)) {
-            const child = enterChild(node, ctx); // once on the 'if' consumed only when a branch matched
-            if (!child) return;
-            return await runTree(br.children || [], child); // first match wins, then fall through
-          }
-        }
-        return; // no branch matched — run nothing, fall through to next sibling
-      }
-
-      case 'switch': {
-        // Switch/Case: resolve the switch VALUE (substitutions collapse first — [CharVar:x],
-        // [SelectedChar], [Capacity], …), then run the FIRST case whose match value equals it:
-        // numeric compare when both sides parse numeric, else case-insensitive trimmed string
-        // (mirrors evalTreeCondition '=='). A case flagged default catches everything a literal
-        // case didn't, wherever it sits. No match and no default → run nothing, fall through.
-        const cases = (node.children || []).filter(c => c && c.type === 'case');
-        if (!cases.length) return;
-        // A bare name (no brackets) means a CharVar — lets authors switch on a variable that
-        // doesn't exist yet. Unset CharVars leave the tag unresolved → no literal case matches
-        // → the Default case (if any) catches it.
-        const rawVal = String(node.params?.value ?? '').trim();
-        const expr = rawVal && !rawVal.includes('[') ? `[CharVar:${rawVal}]` : rawVal;
-        const valR = String(eventEngine.substituteVariables(expr)).trim();
-        const vn = parseFloat(valR);
-        const hit = cases.find(c => {
-          if (c.params?.default === true) return false; // literal cases win over the default
-          const m = String(eventEngine.substituteVariables(String(c.params?.match ?? ''))).trim();
-          const mn = parseFloat(m);
-          const bothNum = !isNaN(vn) && !isNaN(mn) && valR !== '' && m !== '';
-          return bothNum ? vn === mn : valR.toLowerCase() === m.toLowerCase();
-        }) || cases.find(c => c.params?.default === true);
-        if (!hit) return; // once not consumed — the switch retries next walk
-        const child = enterChild(node, ctx); // once on the switch consumed only when a case runs
-        if (!child) return;
-        return await runTree(hit.children || [], child); // sentinels (suspend/goto) bubble
-      }
-
-      case 'keyword_gate': {
-        if (!treeKeywordMatches(node)) return;
-        if (node.params?.suppressReply === true) sessionState.suppressReplyThisTurn = true; // tree owns this turn — no AI auto-response // closed gate does not consume once
-        const child = enterChild(node, ctx);
-        if (!child) return;
-        return await runTree(node.children || [], child);
-      }
-
-      case 'player_choice': {
-        // Re-entrancy guard: if a tree choice is already armed (the walker may re-run before the
-        // click), suspend again without clobbering it.
-        if (sessionState.pendingTreeChoice) return suspendCollision('player_choice', ctx);
-        const opts = (node.children || [])
-          .filter(c => c && c.kind === 'container' && c.type === 'choice' && c.params?.label)
-          .slice(0, 4);
-        if (!opts.length) return; // nothing to present — clean fall-through, do not consume once/suspend
-        markTreeOnce(node, ctx); // presenting IS the effect; a once choice presents once per session
-        sessionState.pendingTreeChoice = {
-          // gotoName: the option's built-in "then go to" — resolved in resumeTreeChoice after the body runs
-          // exhaust: "Exhaust All Choices" tickbox — every pick runs its option then re-presents the
-          // choice minus that option; the fall-through waits for the LAST pick (rearmExhaustChoice).
-          // Per-option variant (block tickbox OFF): options marked `exhaustable` replay the same way
-          // when picked; a pick of a non-exhaustable option ends the cycle and falls through.
-          exhaust: !!node.params?.exhaustAll,
-          exhaustInfo: { prompt: node.params?.prompt || '', addRandom: !!node.params?.addRandom, addCancel: !!node.params?.addCancel },
-          choices: opts.map(c => ({ id: c.id, label: c.params.label, body: c.children || [], gotoName: c.params?.gotoName || null, exhaustable: !!c.params?.exhaustable })),
-          ctxSnapshot: {
-            treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth + 1,
-            delivery: 'standalone', source: ctx.source, visited: Array.from(ctx.visited || [])
-          },
-          after: null // innermost sibling tail, filled by runTree as the suspend bubbles
-        };
-        broadcast('checkpoint_choice', {
-          description: node.params?.prompt || '',
-          choices: opts.map(c => ({ id: c.id, label: c.params.label })),
-          tree: true,
-          addRandom: !!node.params?.addRandom, // popup shows a "Random" button that picks one option as if clicked
-          addCancel: !!node.params?.addCancel  // popup shows a "Cancel" button that aborts the whole tree run
-        });
-        return { __control: 'suspend', reason: 'player_choice' };
-      }
-
-      case 'choose_multi': {
-        // Multi-select sibling of player_choice: the player checks any subset; on confirm EVERY
-        // picked option's body runs (in author order), then the same-level fall-through. Reuses
-        // the pendingTreeChoice suspend plumbing (marked multi) so the scope-blocking + after-
-        // capture machinery is shared; resume routes to resumeTreeChooseMulti.
-        if (sessionState.pendingTreeChoice) return suspendCollision('choose_multi', ctx);
-        const opts = (node.children || [])
-          .filter(c => c && c.kind === 'container' && c.type === 'choice' && c.params?.label)
-          .slice(0, 8);
-        if (!opts.length) return; // nothing to present — clean fall-through, do not consume once/suspend
-        markTreeOnce(node, ctx); // presenting IS the effect
-        sessionState.pendingTreeChoice = {
-          multi: true,
-          choices: opts.map(c => ({ id: c.id, label: c.params.label, body: c.children || [] })),
-          ctxSnapshot: {
-            treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth + 1,
-            delivery: 'standalone', source: ctx.source, visited: Array.from(ctx.visited || [])
-          },
-          after: null
-        };
-        broadcast('tree_choose_multi', { description: node.params?.prompt || '', choices: opts.map(c => ({ id: c.id, label: c.params.label })) });
-        return { __control: 'suspend', reason: 'choose_multi' };
-      }
-
-      case 'select_member': {
-        // Popup member picker — GROUP MODE ONLY. Suspends the tree; OK stores the pick's NAME in
-        // [SelectedChar] and runs the body + same-level continuation, Cancel ABORTS the entire
-        // tree run (body and continuation are discarded). Single mode: skip silently (children
-        // too, once not consumed) — [SelectedChar] already resolves to the base char there.
-        const smAll = ctx.character?.multiChar?.characters || [];
-        if (!(ctx.character?.multiChar?.enabled && smAll.length > 1)) return;
-        const smList = (node.params?.pumpableOnly ? smAll.filter(m => m?.isPumpable) : smAll).filter(m => m?.name);
-        if (!smList.length) { console.warn(`[runTree] select_member node ${node.id}: no eligible members — skipping`); return; }
-        if (node.params?.pumpableOnly && smList.length === 1) {
-          // Exactly one eligible pick — no popup: auto-select it and run the body inline, no suspend.
-          const child = enterChild(node, ctx); // consumes once, depth-bumps for the body
-          if (!child) return;
-          sessionState.selectedChar = smList[0].name;
-          console.log(`[Tree] Select Member auto-pick (single pumpable member) → [SelectedChar] = ${smList[0].name}`);
-          return await runTree(node.children || [], child);
-        }
-        if (sessionState.pendingTreeChoice) return suspendCollision('select_member', ctx);
-        markTreeOnce(node, ctx); // presenting IS the effect
-        sessionState.pendingTreeChoice = {
-          selectMember: true,
-          choices: smList.map(m => ({ id: m.id, label: m.name })),
-          body: node.children || [],
-          ctxSnapshot: {
-            treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth + 1,
-            delivery: 'standalone', source: ctx.source, visited: Array.from(ctx.visited || [])
-          },
-          after: null // innermost sibling tail, filled by runTree as the suspend bubbles
-        };
-        broadcast('tree_select_member', {
-          prompt: node.params?.prompt || '',
-          members: smList.map(m => ({ id: m.id, name: m.name, portrait: m.portrait || null }))
-        });
-        return { __control: 'suspend', reason: 'select_member' };
-      }
-
-      case 'player_input': {
-        // Popup form: one input row per configured row (label + numbox/text). Suspends the tree;
-        // OK stores each row's value as [PlayerInput:Row#] and runs the body + continuation,
-        // Cancel ABORTS the entire tree run. Rides the pendingTreeChoice channel like
-        // select_member (same scope-blocking + after-capture machinery).
-        if (sessionState.pendingTreeChoice) return suspendCollision('player_input', ctx);
-        const piRows = (node.params?.rows || []).filter(r => r && typeof r === 'object');
-        if (!piRows.length) { console.warn(`[runTree] player_input node ${node.id}: no rows configured — skipping`); return; }
-        markTreeOnce(node, ctx); // presenting IS the effect
-        sessionState.pendingTreeChoice = {
-          playerInput: true,
-          rows: piRows.map((r, i) => ({
-            n: i + 1,
-            label: r.label || `Value ${i + 1}`,
-            type: r.type === 'text' ? 'text' : 'num',
-            min: Number(r.min ?? 0), max: Number(r.max ?? 100),
-            def: r.def ?? '',
-            varName: (r.storeVar && (r.varName || '').trim()) ? r.varName.trim() : null // also store as this CharVar
-          })),
-          body: node.children || [],
-          ctxSnapshot: {
-            treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth + 1,
-            delivery: 'standalone', source: ctx.source, visited: Array.from(ctx.visited || [])
-          },
-          after: null // innermost sibling tail, filled by runTree as the suspend bubbles
-        };
-        broadcast('tree_player_input', { prompt: node.params?.prompt || '', rows: sessionState.pendingTreeChoice.rows });
-        return { __control: 'suspend', reason: 'player_input' };
-      }
-
-      case 'pause_resume': {
-        // Defer the rest of THIS tree for N reply turns, then run this node's body + the same-level
-        // continuation. Non-blocking: uses pendingTreeResume (NOT pendingTreeChoice) so other scopes
-        // keep running this turn. checkPendingTreeResume ticks it down at the top of each reply.
-        if (sessionState.pendingTreeResume) return suspendCollision('pause_resume', ctx);
-        const n = Math.max(1, Number(node.params?.resumeAfterValue ?? 4) || 4);
-        markTreeOnce(node, ctx);
-        sessionState.pendingTreeResume = {
-          remaining: n,
-          body: node.children || [],
-          ctxSnapshot: {
-            treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth + 1,
-            delivery: 'standalone', source: ctx.source, visited: Array.from(ctx.visited || [])
-          },
-          after: null
-        };
-        return { __control: 'suspend', reason: 'pause_resume' };
-      }
-
-      case 'repeat': {
-        const child = enterChild(node, ctx);
-        if (!child) return;
-        const mode = node.params?.mode === 'until' ? 'until' : 'fixed';
-        const body = node.children || [];
-        const cap = Math.min(Number(node.params?.maxIterations ?? node.params?.iterations ?? 1) || 0, MAX_LOOP_ITERS);
-        for (let i = 0; i < (mode === 'until' ? MAX_LOOP_ITERS : cap); i++) {
-          if (mode === 'until' && node.params?.condition && evalTreeCondition(node.params.condition)) break; // stop once the condition holds
-          const sig = await runTree(body, child);
-          if (sig) return sig; // a suspend/goto inside the loop bubbles out and stops it
-          if (mode === 'until' && node.params?.maxIterations && i + 1 >= Number(node.params.maxIterations)) break;
-        }
-        return;
-      }
-
-      default:
-        console.log(`[runTree] unknown container type '${type}' (node ${node.id}) — skipping`);
-        return;
-    }
-  }
-
-  // ----- Events (step-2 partial: only 'keyword' is wired) -----
-  if (node.kind === 'event') {
-    if (type === 'keyword') {
-      if (!treeKeywordMatches(node)) return;
-      if (node.params?.suppressReply === true) sessionState.suppressReplyThisTurn = true; // tree owns this turn — no AI auto-response
-      const child = enterChild(node, ctx);
-      if (!child) return;
-      return await runTree(node.children || [], child);
-    }
-    console.log(`[runTree] unhandled event type '${type}' (node ${node.id}) — skipping children`);
-    return;
-  }
-
-  console.log(`[runTree] unknown node kind '${node.kind}' type '${type}' — skipping`);
-}
-
-// Walk a node LIST top-to-bottom (sequence = drag order). One bad node degrades to a skip;
-// siblings still run. Index-based so control sentinels can re-position:
-//  - {__control:'goto',name}: jump to a 'label' marker IN THIS list (resume after it); if the
-//    label isn't here, bubble up to an enclosing frame. Per-frame loop cap via MAX_GOTO_ITERS.
-//  - {__control:'suspend'}: a player_choice suspended the turn. Capture THIS list's remaining
-//    siblings as the post-choice continuation (innermost frame only — `after == null` guard),
-//    then bubble to runTreeScope so the turn ends.
-// A tree node that posts a generated AI message (the kind worth gating between back-to-back).
-function isTreeMsgNode(n) {
-  return !!(n && n.kind === 'action' && (n.type === 'ai_message' || n.type === 'ai_message_member' || n.type === 'impersonate'));
-}
-
-// Cancellation wrapper: nested frames of a live run pass straight through (their flag is already
-// registered); a top-level entry — runTreeScope, every resume path, a goto re-entry — registers a
-// fresh flag so cancel_current can reach it. The finally-dispose keeps the registry leak-free.
-async function runTree(nodes, ctx) {
-  if (ctx.runFlag && activeTreeRuns.has(ctx.runFlag)) return runTreeInner(nodes, ctx);
-  const flag = { cancelled: false, treeId: ctx.treeId, scopeKey: ctx.scopeKey };
-  ctx.runFlag = flag;
-  activeTreeRuns.add(flag);
-  try { return await runTreeInner(nodes, ctx); }
-  finally { activeTreeRuns.delete(flag); }
-}
-
-async function runTreeInner(nodes, ctx) {
-  if (ctx.depth > MAX_TREE_DEPTH) { console.warn('[runTree] max depth exceeded — aborting subtree'); return; }
-  if (!Array.isArray(nodes)) return;
-  let i = 0, gotoBudget = 0;
-  while (i < nodes.length) {
-    // A cancel_current in another tree marked this run — abort the whole frame stack. The
-    // 'cancelled' sentinel bubbles like any non-goto/non-suspend sentinel: every enclosing
-    // frame returns it unchanged, and the resume paths treat it as a hard stop.
-    if (ctx.runFlag?.cancelled) {
-      console.log(`[Tree] '${ctx.treeId}' (${ctx.scopeKey}) aborted — Cancel Current fired`);
-      return { __control: 'cancelled' };
-    }
-    const node = nodes[i];
-    if (!node || typeof node !== 'object') { i++; continue; }
-
-    // WAIT before the FIRST auto-generated (standalone) message — so the player reads the welcome
-    // message before the intro's opening message generates. One-shot (ctx.gateFirstMsg is only set on
-    // the intro's initial standalone run); any non-message nodes before it (variable-sets, etc.) run
-    // first, then the whole remaining tree from this message on is stashed and replays on ">>".
-    if (ctx.gateFirstMsg && ctx.delivery === 'standalone' && isTreeMsgNode(node)) {
-      ctx.gateFirstMsg = false;
-      sessionState.pendingTreeNext = {
-        ctxSnapshot: { treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth, delivery: ctx.delivery, source: ctx.source, visited: Array.from(ctx.visited || []) },
-        after: nodes.slice(i),
-        rootNodes: ctx.rootNodes || nodes
-      };
-      broadcast('next_gate', { active: true });
-      console.log('[Tree] Next gate — holding the intro before its first message (player reads the welcome first); waiting for >>');
-      return { __control: 'suspend', reason: 'next-gate-first' };
-    }
-
-    let sig;
-    try { sig = await runNode(node, ctx); }
-    catch (e) { console.error(`[runTree] node ${node?.id}(${node?.type}) failed:`, e?.message || e); i++; continue; }
-
-    // Auto Next-gate: after a just-posted STANDALONE message, if the NEXT node is also a message,
-    // hold on the ">>" button so the player reads each before the next generates (same UX as the
-    // sequential-trigger and individual-reply next gates). Only standalone delivery posts separate
-    // bubbles worth gating; inReply weaves everything into one reply. The suspend handler below stashes
-    // the continuation (nodes.slice(i+1)) into pendingTreeNext.after; next_gate_advance resumes it.
-    if (!sig && ctx.delivery === 'standalone' && isTreeMsgNode(node) && isTreeMsgNode(nodes[i + 1])) {
-      sessionState.pendingTreeNext = {
-        ctxSnapshot: { treeId: ctx.treeId, scopeKey: ctx.scopeKey, childDepth: ctx.depth, delivery: ctx.delivery, source: ctx.source, visited: Array.from(ctx.visited || []) }
-      };
-      broadcast('next_gate', { active: true });
-      console.log('[Tree] Next gate — holding before the next back-to-back message; waiting for player >>');
-      sig = { __control: 'suspend', reason: 'next-gate' };
-    }
-
-    if (sig) {
-      if (sig.__control === 'goto') {
-        if (!sig.name) { console.warn('[runTree] goto with empty name — skipping'); i++; continue; } // never match a blank label
-        const target = nodes.findIndex(n => isGotoTarget(n, sig.name));
-        if (target >= 0) {
-          if (++gotoBudget > MAX_GOTO_ITERS) { console.warn(`[runTree] goto loop cap hit for '${sig.name}' — aborting frame`); return; }
-          i = gotoResumeIndex(nodes, target); // AFTER a Label marker; AT a named Group (so it executes)
-          continue;
-        }
-        return sig; // target not in THIS list — bubble up to an enclosing frame
-      }
-      if (sig.__control === 'suspend') {
-        // Capture the innermost same-level continuation for post-resume fall-through. A choice/
-        // choose_multi fills pendingTreeChoice; a pause_resume fills pendingTreeResume; a
-        // call_minigame fills pendingTreeGame. Also stash the tree's TOP-LEVEL list: the sliced
-        // continuation loses every label behind the suspend point, so backward gotos (e.g. a
-        // "replay the minigame" loop) re-enter rootNodes after the resume.
-        const pend = sessionState.pendingTreeChoice || sessionState.pendingTreeResume || sessionState.pendingTreeGame || sessionState.pendingTreeNext;
-        if (pend && pend.after == null) {
-          pend.after = nodes.slice(i + 1);
-          pend.rootNodes = ctx.rootNodes || nodes;
-          // A pending Exhaust All Choices replay rides the fresh suspend: the owning resume path
-          // re-presents the choice once its run completes (rearmExhaustChoice at each resume tail).
-          if (ctx.exhaustReplay && pend.exhaustReplay == null) pend.exhaustReplay = ctx.exhaustReplay;
-        }
-        return sig;
-      }
-      return sig; // any other sentinel bubbles unchanged
-    }
-    i++;
-  }
-}
-
-// Entry point: run a tree for a given scope. Builds the per-run ctx (firedSet references the
-// session once-set so 'once' persists across runs within a session). opts.delivery controls
-// ai_message: 'inReply' (default, weave/verbatim into the current reply) or 'standalone'
-// (post immediately — used by Session Start, which runs before any reply turn).
-async function runTreeScope(tree, scopeKey, character, settings, opts = {}) {
-  if (!tree || !Array.isArray(tree.nodes)) return;
-  // [SelectedChar] resets at the start of EVERY tree run (back to "resolves to the base char"),
-  // so trees can reference it unconditionally without inheriting a stale pick from a prior tree.
-  // A Select Member node inside this run (or a resume of this run's suspend) re-fills it.
-  sessionState.selectedChar = null;
-  const treeId = tree.id || `inline:${scopeKey || 'default'}`;
-  tlRecord('tree', { tree: tree.name || treeId, scope: scopeKey || 'default' });
-  const ctx = {
-    character, settings,
-    treeId,
-    scopeKey: scopeKey || 'default',
-    depth: 0,
-    delivery: opts.delivery || 'inReply',
-    source: `tree:${treeId}`,
-    visited: new Set([treeId]), // DFS stack for the fire_tree cycle guard
-    treeIndex: opts.treeIndex || null, // per-turn library index for fire_tree hops (null -> lazy buildTreeIndex)
-    firedSet: sessionState.firedTreeNodes,
-    gateFirstMsg: !!opts.gateFirstMsg, // one-shot: hold the ">>" gate BEFORE the tree's first standalone
-                                       // message (used by the intro so the player reads the welcome first)
-    rootNodes: tree.nodes, // the tree's TOP-LEVEL list — resume paths re-enter it on backward gotos
-    labels: new Map() // scope-local label/goto frame
-  };
-  try {
-    const sig = await runTree(tree.nodes, ctx);
-    // A goto that bubbled out of the top frame names a label that isn't at the tree's top level —
-    // a typo or a label buried in a container body. Silent before; surface it for the author.
-    if (sig?.__control === 'goto') console.warn(`[runTree] goto label '${sig.name}' not found anywhere up the frame stack of tree '${treeId}' — nothing to jump to`);
-  }
-  catch (e) { console.error('[runTree] scope failed:', e?.message || e); }
-}
-
-// Fire an ordered list of trigger blocks. Sequential blocks fire all their triggers in order;
-// random blocks fire exactly one trigger picked at random. Shared by buttons + the flow node.
-async function fireTriggerBlocks(blocks, source, character, settings) {
-  if (!Array.isArray(blocks)) return;
-  for (const block of blocks) {
-    if (!block) continue;
-    let toFire = (block.triggers || []).map(t => resolveBlockTrigger(t)).filter(Boolean);
-    if (block.type === 'random' && toFire.length) toFire = [toFire[Math.floor(Math.random() * toFire.length)]];
-    for (const trg of toFire) {
-      try { await executeTrigger(trg, source, character, settings); }
-      catch (e) { console.error('[TriggerBlocks] trigger failed:', e?.message || e); }
-    }
-  }
-}
 
 
 // --- Import Character Card (V2/V3/SwellD PNG) ---
 // ---- Character-card import (E1: extracted to lib/card-import.js) ----
-require('./lib/card-import')({ app, cardUpload, cleanupUpload, characterConverter, saveCharacterAsync, saveData, loadData, DATA_FILES, isPerCharStorageActive, broadcastCharacterDelta, writeCharMediaFile, uuidv4 });
+require('./lib/card-import')({ app, cardUpload, cleanupUpload, characterConverter, saveCharacterAsync, saveData, loadData, DATA_FILES, isPerCharStorageActive, broadcastCharacterDelta, writeCharMediaFile, uuidv4, llmService });
 
 
 // Convert a V2/V3/SwellD character-card file to a SwellD character WITHOUT persisting it.
@@ -19994,6 +16867,7 @@ app.post('/api/convert/character-card', cardUpload.single('file'), async (req, r
         ? characterConverter.convertV3ToSwellD(characterData)
         : characterConverter.convertV2ToSwellD(characterData);
       if (avatarData) convertedCharacter.avatar = avatarData;
+      await require('./lib/card-enrich').enrichImportedCharacter(convertedCharacter, { llmService, settings: loadData(DATA_FILES.settings) || {} });
     }
     res.json({ success: true, character: convertedCharacter, format: isSwellDImport ? 'swelld' : (characterConverter.detectFormat(characterData) || 'v2') });
   } catch (error) {
@@ -22115,6 +18989,16 @@ app.post('/api/release-button/press', async (req, res) => {
 const memKeyOrFail = (res) => { const k = memoryKey(); if (!k) { res.status(400).json({ error: 'no active character' }); return null; } return k; };
 // Story Facts + the running summary — viewable and editable (chat 🧠 panel). Pinned facts are the
 // player's own: the background updater never rewrites or drops them.
+// Story Rules library (shared rules; cards link them via story.linkedRules).
+app.get('/api/rules-library', (req, res) => { const d = loadData(DATA_FILES.rulesLibrary); res.json({ rules: Array.isArray(d?.rules) ? d.rules : [] }); });
+app.put('/api/rules-library', (req, res) => {
+  const rules = Array.isArray(req.body?.rules) ? req.body.rules.filter(r => r && r.id && r.when) : null;
+  if (!rules) return res.status(400).json({ error: 'rules array required' });
+  saveData(DATA_FILES.rulesLibrary, { rules });
+  res.json({ rules });
+});
+app.get('/api/rules/status', (req, res) => res.json(rulesEngine.status()));
+
 app.get('/api/story-facts', (req, res) => res.json({ facts: sessionState.storyFacts || [], pinned: sessionState.storyFactsPinned || [], summary: sessionState.chatMemorySummary || '' }));
 app.put('/api/story-facts', (req, res) => {
   const clean = (a) => (Array.isArray(a) ? a : []).map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 300)).filter(Boolean).slice(0, 40);
@@ -23298,6 +20182,30 @@ app.post('/api/community/import', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message || 'Community import failed' }); }
 });
 
+// ---- Card Browser: search public card sites, import through the normal V2/V3 importer ----
+// (services/card-browser.js — our own code against each site's public endpoints; no extension code.)
+const cardBrowser = require('./services/card-browser');
+app.get('/api/card-browser/sources', (req, res) => res.json({ sources: cardBrowser.listSources() }));
+app.get('/api/card-browser/search', async (req, res) => {
+  try {
+    res.json(await cardBrowser.search(String(req.query.source || ''), {
+      q: String(req.query.q || ''), page: req.query.page, sort: String(req.query.sort || ''), nsfw: req.query.nsfw === 'true',
+    }));
+  } catch (e) { res.status(502).json({ error: e.message || 'Search failed' }); }
+});
+app.post('/api/card-browser/import', async (req, res) => {
+  try {
+    const { source, id, avatar } = req.body || {};
+    const { buffer, filename } = await cardBrowser.download(String(source || ''), { id, avatar });
+    const form = new FormData();
+    form.append('file', new Blob([buffer], { type: 'image/png' }), filename || 'card.png');
+    const r = await fetch(`http://127.0.0.1:${process.env.PORT || 8889}/api/import/character-card`, { method: 'POST', body: form });
+    const out = await r.json().catch(() => ({}));
+    console.log(`[CardBrowser] ${source}:${id} → import ${r.status}${out?.character?.name ? ` "${out.character.name}"` : ''}`);
+    res.status(r.status).json(out);
+  } catch (e) { res.status(502).json({ error: e.message || 'Import failed' }); }
+});
+
 // ---- Card/persona/backup transfer (E1: extracted to lib/card-transfer.js — export/import/backup routes + withBakedMiniGames) ----
 require('./lib/card-transfer')({ app, DATA_FILES, EXPORT_VERSION, _jsonCache, broadcast, broadcastCharacterDelta, cardUpload, characterExporter, cleanupUpload, imageStorage, isLocalRequest, isPerCharStorageActive, isPerFlowStorageActive, loadAllCharacters, loadAllPersonas, loadCharacter, loadData, loadFlows, loadFlowsIndex, loadMiniGames, runDataMigrations, saveCharacter, saveData, saveFlow, savePersonaAsync, listCharMedia, charMediaDir, uuidv4 });
 
@@ -23486,8 +20394,6 @@ app.post('/api/session/reset', async (req, res) => {
 
   // Reset welcome message lock and first message flag
   sendingWelcomeMessage = false;
-  firstAiMessageFired = false;
-  console.log('[Session Reset] Reset firstAiMessageFired to false');
 
   // Reset event engine state (clears "Only Once" conditions, flow states, etc.)
   eventEngine.cleanup();
@@ -23567,54 +20473,13 @@ app.post('/api/session/reset', async (req, res) => {
 
     // Send welcome message first
     if (activeCharacter) {
-      // Session Start tree (ALL card types). Resolved BEFORE the welcome so its "Override
-      // Character Welcome Message" tickbox can suppress the built-in welcome. resolveScopeRefs
-      // reads the active checkpoint profile for instructors, the active story otherwise.
-      const isInstr = isInstructor(activeCharacter);
-      const aStory = activeCharacter.stories?.find(s => s.id === activeCharacter.activeStoryId) || activeCharacter.stories?.[0];
-      const ssTreeIndex = buildTreeIndex(activeCharacter);
-      // Session Start is now PER-PROFILE (active checkpoint profile's treeRefs.sessionStart — the
-      // default profile at session open). Falls back to the legacy card-level ref for un-migrated cards.
-      // Pick this session's welcome variant FIRST — a linked checkpoint profile must be active
-      // before the Session Start / Intro scopes resolve from it.
+      // Session start: this session's greeting variant, the greeting, instructor setup variables, then
+      // every Story Rule with When = "Session starts" (they replaced Session Start / Intro scripts).
       pickWelcomeVariantForSession(activeCharacter);
-      const cpEnabled = checkpointsEnabledFor(activeCharacter); // Enable Checkpoints off → no session-start/intro
-      const ssRef = resolveScopeRefs(activeCharacter)?.sessionStart || aStory?.treeRefs?.sessionStart;
-      const ssTree = cpEnabled ? resolveRefTree(ssRef, ssTreeIndex) : null; // inline OR {treeId} library ref
-      const overrideWelcome = !!(ssRef?.overrideWelcome && ssTree);
-
-      sessionState.sessionStartActive = true; // event triggers stay silent until the whole session-start chain completes
-      if (!overrideWelcome) await sendWelcomeMessage(activeCharacter, settings);
-      // Order: Welcome → Session Start → Pre-Fill (per plan). The Session Start tree runs
-      // (after instructor setup vars) BEFORE Pre-Fill starts, so it can set the pump type / swap
-      // the checkpoint profile that Pre-Fill and the gate then build on.
-      if (isInstr) applyInstructorInitVars(activeCharacter); // seed session-start setup variables (instructor)
-      // Standalone delivery: ai_message posts immediately, like the welcome.
-      if (ssTree) await runTreeScope(ssTree, 'sessionStart', activeCharacter, settings, { delivery: 'standalone', treeIndex: ssTreeIndex });
-      // Gated intro: prefer the Intro TREE scope; fall back to legacy Pre-Fill if no intro tree.
-      // Either closes the gate and blocks other scopes until it completes.
-      // welcomePosted (!overrideWelcome) → the intro's first message waits behind ">>" so the player
-      // reads the welcome first.
-      // If the Session Start tree SUSPENDED (or a crossing-fired checkpoint chain is still
-      // executing), the intro must wait for the whole chain — defer to the quiet-poll watcher.
-      const ssStillPending = sessionStartChainBusy();
-      let introStarted;
-      if (ssStillPending) {
-        console.log('[SessionStart] Session Start tree suspended — deferring the gated intro until it completes');
-        deferIntroUntilSessionStartCompletes(!overrideWelcome); // the watcher clears sessionStartActive when done
-        introStarted = true; // gates the Pre-Fill/prereq fallbacks exactly like a live intro
-      } else {
-        sessionState.sessionStartActive = false; // chain ran to completion inline
-        introStarted = await startIntroScope(activeCharacter, settings, ssTreeIndex, !overrideWelcome);
-      }
-      const preFillStarted = introStarted ? false : startPreFill(activeCharacter);
-      if (isInstr) {
-        // Legacy modal pre-reqs only run when Pre-Fill is NOT in use — and NOT if the Session
-        // Start tree already suspended on a player_choice (avoid two choice families armed at once).
-        if (!preFillStarted && !sessionState.pendingTreeChoice && (aStory?.prereqTiming || 'session_start') === 'session_start') {
-          startInstructorPrereqs(activeCharacter);
-        }
-      }
+      sessionState.sessionStartActive = false;
+      await sendWelcomeMessage(activeCharacter, settings);
+      if (isInstructor(activeCharacter)) applyInstructorInitVars(activeCharacter);
+      await rulesEngine.onSessionStart().catch(e => console.error('[Rules] session start failed:', e?.message || e));
       // Set the session pump mode from the card's default pump type (instructors additionally
       // overlay the active checkpoint profile's pumpType inside applyActivePumpType). Runs for
       // ALL card types so the Character/MultiChar Pump Type dropdown takes effect.
@@ -23666,7 +20531,7 @@ app.post('/api/sessions/save', (req, res) => {
     capacityOffset: sessionState.capacityOffset || 0,
     pumpRuntimeTracker: sessionState.pumpRuntimeTracker,
     chatMemorySummary: sessionState.chatMemorySummary || null,
-    chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo || 0, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [],
+    chatMemorySummaryUpTo: sessionState.chatMemorySummaryUpTo || 0, historyWindowStart: sessionState.historyWindowStart || 0, storyFacts: sessionState.storyFacts || [], storyFactsPinned: sessionState.storyFactsPinned || [], rules: sessionState.rules || null,
     createdAt: Date.now(),
     updatedAt: Date.now()
   };
@@ -23741,7 +20606,7 @@ app.post('/api/sessions/:id/load', (req, res) => {
   sessionState.gaugeVisible = session.gaugeVisible;
   sessionState.capacityOffset = session.capacityOffset || 0;
   sessionState.chatMemorySummary = session.chatMemorySummary || null;
-  sessionState.chatMemorySummaryUpTo = session.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = session.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(session.storyFacts) ? session.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(session.storyFactsPinned) ? session.storyFactsPinned : [];
+  sessionState.chatMemorySummaryUpTo = session.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = session.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(session.storyFacts) ? session.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(session.storyFactsPinned) ? session.storyFactsPinned : []; sessionState.rules = session.rules || null;
   sessionState.pendingTreeChoice = null;
   sessionState.pendingTreeResume = null;
   sessionState.pendingTreeGame = null;
