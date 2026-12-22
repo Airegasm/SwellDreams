@@ -234,6 +234,8 @@
 }
 
 /* Modal Footer */
+.char-header-mobile-actions { display: none; }
+
 .character-modal-footer {
   display: flex;
   justify-content: flex-end;

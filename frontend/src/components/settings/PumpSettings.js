@@ -73,12 +73,12 @@ function PumpSettings() {
       )}
       {/* Player volume at 100% — fixed, so cc / manual-pump squeezes line up with the calibration. */}
       <div className="character-control-row sub-control" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
-        title="Your belly's volume at 100% capacity. Calibration is the seconds your pump takes to reach 100%, so this ties cc to pump time: a bulb squeeze (50cc) or bike stroke (200cc) runs the pump for exactly its share. Past 100% is over-inflation.">
+        title="Your belly's volume at 100% capacity. Calibration is the seconds your pump takes to reach 100%, so this ties cc to pump time: a bulb squeeze (40cc) or bike stroke (200cc) runs the pump for exactly its share. Past 100% is over-inflation.">
         <label className="control-inline-label">Player volume at 100%:</label>
         <input type="number" min="1000" max="30000" step="500" className="control-number-input"
           value={cc.playerVolumeAt100 || 8000}
           onChange={(e) => update('playerVolumeAt100', Math.max(1000, parseInt(e.target.value, 10) || 8000))} />
-        <span className="control-inline-hint">cc (bulb squeeze = 50cc, bike stroke = 200cc)</span>
+        <span className="control-inline-hint">cc (bulb squeeze = 40cc, bike stroke = 200cc)</span>
       </div>
       {/* 2. Max On Duration (only when the master switch is on) */}
       {master && (

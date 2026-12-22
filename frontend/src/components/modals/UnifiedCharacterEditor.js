@@ -1240,6 +1240,14 @@ Write only the scenario description itself, no explanations.`;
                         <span>Restraint</span>
                         <input type="text" placeholder="blank = free, e.g. wrists cuffed behind her back" value={v.restraint || ''} onChange={(e) => setSS(r.key, 'restraint', e.target.value)} />
                       </label>
+                      {!r.isPlayer && isGroup && (
+                        <label className="ss-field" title="Starts the session muted: no turns or lines until a rule (Scene → Muted) or the member menu un-mutes them">
+                          <span>Speaks at start</span>
+                          <select value={v.muted ? 'muted' : ''} onChange={(e) => setSS(r.key, 'muted', e.target.value === 'muted')}>
+                            <option value="">Speaks</option><option value="muted">Muted</option>
+                          </select>
+                        </label>
+                      )}
                       {r.pumpable && (<>
                         <label className="ss-field">
                           <span>Nozzle at start</span>
@@ -1336,6 +1344,15 @@ Write only the scenario description itself, no explanations.`;
         {/* ---- Header: name + Instructor Mode + Version CRUD ---- */}
         <div className="character-modal-header">
           <h3>{character ? 'Edit Character' : 'New Character'} <span className="section-hint">(SwellD unified)</span></h3>
+          {/* Phones: the footer's actions live up here (the footer covered the bottom of every tab). × = Cancel. */}
+          <div className="char-header-mobile-actions">
+            {isDefaultReadOnly
+              ? <button type="button" className="btn btn-primary btn-sm" onClick={handleDuplicateToEdit}>Duplicate to Edit</button>
+              : <>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowBackups(v => !v)} title="Backups">💾{versions.length ? ` ${versions.length}` : ''}</button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleSave}>Save</button>
+                </>}
+          </div>
           <button className="modal-close" onClick={onClose}>×</button>
         </div>
 
@@ -2226,6 +2243,14 @@ Write only the scenario description itself, no explanations.`;
               libraryRules={libraryRules}
               linkedIds={activeStory.linkedRules || []}
               onLinkedChange={(ids) => updateStoryField('linkedRules', ids)}
+              onSendToLibrary={async (copy) => {
+                try {
+                  const next = [...libraryRules, copy];
+                  await apiFetch(`${API_BASE}/api/rules-library`, { method: 'PUT', body: JSON.stringify({ rules: next }) });
+                  setLibraryRules(next);
+                  window.alert(`“${copy.name}” is in the Rule Library. Turn it on under “From the library” in any card.`);
+                } catch (e) { window.alert(`Could not add to the library: ${e?.message || e}`); }
+              }}
               ctx={{
                 items: storyItems,
                 games: [...(formData.miniGames || []), ...ruleGames.filter(g => !(formData.miniGames || []).some(x => x.id === g.id))],

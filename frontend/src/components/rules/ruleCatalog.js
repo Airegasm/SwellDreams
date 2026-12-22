@@ -144,6 +144,7 @@ export const SCENE_FIELDS = [
   { value: 'painTolerance', label: 'Pain tolerance' },
   { value: 'canInflate', label: 'Can be inflated' },
   { value: 'gauge', label: 'Readable gauge' },
+  { value: 'muted', label: 'Muted (group member)' },
 ];
 export const TRAITS = ['dominant', 'submissive', 'sadistic', 'psychopathic', 'sensual', 'sexual'];
 export const DESIRES = [
@@ -167,7 +168,7 @@ export function whoName(key, people) {
 export function summarizeWhen(w, people = []) {
   if (!w) return '';
   switch (w.type) {
-    case 'capacity_reaches': return `${whoName(w.who, people)} ${w.direction === 'down' ? 'drops to' : 'reaches'} ${w.percent ?? 0}%`;
+    case 'capacity_reaches': return `${whoName(w.who, people)} ${w.direction === 'down' ? 'drops to' : 'reaches'} ${w.percent ?? 0}%${w.percentAlt !== '' && w.percentAlt != null ? ` or ${w.percentAlt}% (one, at random)` : ''}`;
     case 'capacity_within': return `${whoName(w.who, people)} is at ${w.from ?? 0}–${w.to ?? 100}%`;
     case 'session_start': return 'The session starts';
     case 'player_says': return w.keywords ? `Player says “${q(w.keywords, 40)}”` : 'Player says… (no keywords yet)';

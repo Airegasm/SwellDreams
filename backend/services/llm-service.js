@@ -2080,9 +2080,11 @@ function buildLlamaCppRequest(prompt, settings) {
       body.dry_base = settings.dryBase || 1.75;
       body.dry_allowed_length = settings.dryAllowedLength || 2;
       // llama.cpp semantics differ from KoboldCpp: 0 DISABLES dry there (kobold
-      // scans the whole context on 0). Translate 0/unset to -1 (= full context)
-      // so profiles written against kobold behave the same on llama-server.
-      body.dry_penalty_last_n = settings.dryPenaltyLastN > 0 ? settings.dryPenaltyLastN : -1;
+      // scans the whole context on 0). Translate 0/unset to a long window so profiles
+      // written against kobold behave the same on llama-server. Not -1: current
+      // llama-server rejects negative values (HTTP 400), and not INT_MAX: it sizes a
+      // buffer by this number. 32768 tokens covers the whole context up to 32K.
+      body.dry_penalty_last_n = settings.dryPenaltyLastN > 0 ? settings.dryPenaltyLastN : 32768;
       if (settings.drySequenceBreakers && settings.drySequenceBreakers.length > 0) {
         body.dry_sequence_breakers = settings.drySequenceBreakers;
       }

@@ -37,7 +37,7 @@ export function AutoPumpRows() {
       <button type="button"
         className={`apr-btn ${!manual && playerPumpOn ? 'on' : ''}`}
         onClick={() => (manual ? sendWsMessage('manual_pump', {}) : sendWsMessage(playerPumpOn ? 'primary_pump_off' : 'primary_pump_on', {}))}
-        title={manual ? `One ${sessionState.pumpType === 'bike' ? 'stroke of the bike pump (200cc)' : 'squeeze of the bulb (50cc)'}` : (playerPumpOn ? 'Your pump is running — click to stop' : 'Start your pump')}>
+        title={manual ? `One ${sessionState.pumpType === 'bike' ? 'stroke of the bike pump (200cc)' : 'squeeze of the bulb (40cc)'}` : (playerPumpOn ? 'Your pump is running — click to stop' : 'Start your pump')}>
         {manual ? (sessionState.pumpType === 'bike' ? 'STROKE' : 'SQUEEZE') : (playerPumpOn ? 'PUMP OFF' : 'PUMP ON')}
       </button>
     </div>

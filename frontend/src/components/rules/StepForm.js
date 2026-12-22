@@ -185,7 +185,7 @@ export default function StepForm({ step: s, onChange, ctx }) {
           </>)}
           {(st === 'on' || st === 'off') && <Field label="Worked by (optional)"><Sel value={s.by} onChange={(v) => set({ by: v })} placeholder="— nobody in particular —" options={[...people.map(p => ({ value: p.key, label: p.name })), { value: 'story', label: 'A supporting character' }]} /></Field>}
           {st === 'manual' && (<>
-            <Field label="Pump"><Seg value={s.device || 'bulb'} onChange={(v) => set({ device: v })} options={[{ value: 'bulb', label: 'Bulb (50cc)' }, { value: 'bike', label: 'Bike (200cc)' }]} small /></Field>
+            <Field label="Pump"><Seg value={s.device || 'bulb'} onChange={(v) => set({ device: v })} options={[{ value: 'bulb', label: 'Bulb (40cc)' }, { value: 'bike', label: 'Bike (200cc)' }]} small /></Field>
             <Field label="Count" hint="Variables allowed, e.g. [PlayerInput:1]"><Txt value={s.count ?? 1} onChange={(v) => set({ count: v })} /></Field>
           </>)}
           {st === 'release' && (<>
@@ -211,6 +211,7 @@ export default function StepForm({ step: s, onChange, ctx }) {
         : f === 'pumpDevice' ? <Sel value={s.value} onChange={(v) => set({ value: v })} options={PUMP_DEVICE_OPTIONS.map(o => ({ value: o.value, label: o.label }))} />
         : f === 'pumpFluid' ? <Sel value={s.value} onChange={(v) => set({ value: v })} options={PUMP_FLUID_OPTIONS} />
         : f === 'painTolerance' ? <Sel value={s.value} onChange={(v) => set({ value: v })} options={['very_low', 'low', 'normal', 'high', 'very_high'].map(x => ({ value: x, label: x.replace('_', ' ') }))} />
+        : f === 'muted' ? <Seg value={s.value === 'off' ? 'off' : 'on'} onChange={(v) => set({ value: v })} options={[{ value: 'on', label: 'Muted' }, { value: 'off', label: 'Speaks' }]} small />
         : f === 'canInflate' || f === 'gauge' ? <Seg value={s.value === 'off' ? 'off' : 'on'} onChange={(v) => set({ value: v })} options={[{ value: 'on', label: f === 'gauge' ? 'Visible' : 'Yes' }, { value: 'off', label: f === 'gauge' ? 'Hidden' : 'No' }]} small />
         : f === 'pumpOperator' ? <Sel value={s.value} onChange={(v) => set({ value: v })} placeholder="— nobody —" options={[{ value: 'self', label: 'Themselves' }, ...people.map(p => ({ value: p.key === 'player' ? '[Player]' : p.name, label: p.name }))]} />
         : <Txt value={s.value} onChange={(v) => set({ value: v })} placeholder={f === 'outfit' ? 'nude · a hospital gown' : f === 'restraint' ? 'blank = free · wrists cuffed' : ''} />;

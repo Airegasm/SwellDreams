@@ -235,6 +235,20 @@ function createRulesEngine(deps) {
       }
       case 'scene': {
         if (s.field === 'gauge') { await ex({ type: 'set_gauge_visible', enabled: s.value === 'on' || s.value === true }); return; }
+        if (s.field === 'muted') {
+          // Mute / un-mute group members (no turns, no lines). 'base' = member 0; 'all' = everyone.
+          const mm = card?.multiChar?.enabled ? (card.multiChar.characters || []) : [];
+          if (mm.length < 2) { log('[Rules] Scene → Muted only applies to group members — skipped'); return; }
+          const who = s.who || 'base';
+          const ids = (who === 'all' || who === 'all_chars') ? mm.map(m => m.id) : [who === 'base' ? mm[0]?.id : who].filter(id => mm.some(m => m.id === id));
+          const list = new Set(sessionState.mutedMembers || []);
+          const mute = !(s.value === 'off' || s.value === false);
+          for (const id of ids) { if (mute) list.add(id); else list.delete(id); }
+          sessionState.mutedMembers = [...list];
+          sessionState.awayMembers = (sessionState.awayMembers || []).filter(id => !ids.includes(id));
+          broadcast('member_mute_update', { mutedMembers: sessionState.mutedMembers });
+          return;
+        }
         if (s.field === 'canInflate') { await ex({ type: 'pump_connected', who: s.who || 'player', enabled: s.value === 'on' || s.value === true }); return; }
         await ex({ type: 'set_scene_state', who: s.who || 'player', field: s.field || 'emotion', value: s.value ?? '' });
         return;
@@ -501,9 +515,15 @@ function createRulesEngine(deps) {
     for (const rule of allRules()) {
       const w = rule.when || {};
       if (w.type === 'capacity_reaches') {
-        const pct = Number(w.percent) || 0;
-        const down = w.direction === 'down';
         const rs = ruleState(rule.id);
+        // "or at": two points — each session picks ONE at random, and only that one fires.
+        const alt = w.percentAlt === '' || w.percentAlt == null ? null : Number(w.percentAlt);
+        if (alt !== null && Number.isFinite(alt) && rs.pickPct === undefined) {
+          rs.pickPct = Math.random() < 0.5 ? (Number(w.percent) || 0) : alt;
+          log(`[Rules] "${rule.name || rule.id}": this session it comes at ${rs.pickPct}%`);
+        }
+        const pct = alt !== null && Number.isFinite(alt) ? rs.pickPct : (Number(w.percent) || 0);
+        const down = w.direction === 'down';
         for (const k of keysFor(w.who)) {
           const cap = capacityOf(k, card);
           const reached = down ? cap <= pct : cap >= pct;

@@ -28,7 +28,7 @@ const useIsPhone = () => {
 };
 
 // Deep helpers over a step tree --------------------------------------------------------------------
-const cloneWithNewIds = (x) => {
+export const cloneWithNewIds = (x) => {
   if (Array.isArray(x)) return x.map(cloneWithNewIds);
   if (x && typeof x === 'object') {
     const o = {};
@@ -39,7 +39,7 @@ const cloneWithNewIds = (x) => {
 };
 
 // ============================================================================
-export default function RulesEditor({ rules = [], onChange, people = [], ctx = {}, greetings = [], libraryRules = [], linkedIds = null, onLinkedChange = null, title = 'Story rules' }) {
+export default function RulesEditor({ rules = [], onChange, people = [], ctx = {}, greetings = [], libraryRules = [], linkedIds = null, onLinkedChange = null, onSendToLibrary = null, title = 'Story rules' }) {
   const phone = useIsPhone();
   const [selId, setSelId] = useState(null);
   const [filter, setFilter] = useState('');
@@ -138,7 +138,8 @@ export default function RulesEditor({ rules = [], onChange, people = [], ctx = {
 
   const detail = sel ? (
     <RuleDetail key={sel.id} rule={sel} phone={phone} people={people} greetings={greetings} ctx={fullCtx}
-      onChange={(next) => setRule(sel.id, next)} onBack={() => setSelId(null)} onDelete={() => delRule(sel.id)} onDuplicate={() => dupRule(sel.id)} />
+      onChange={(next) => setRule(sel.id, next)} onBack={() => setSelId(null)} onDelete={() => delRule(sel.id)} onDuplicate={() => dupRule(sel.id)}
+      onSendToLibrary={onSendToLibrary ? () => onSendToLibrary({ ...cloneWithNewIds(sel), id: uid('rule'), name: sel.name || 'Rule' }) : null} />
   ) : (
     <div className="re-placeholder">
       <Icon name="timeline" size={34} />
@@ -237,7 +238,7 @@ function NewRuleSheet({ onPick, onClose }) {
 // ============================================================================
 // One rule
 // ============================================================================
-function RuleDetail({ rule, phone, people, greetings, ctx, onChange, onBack, onDelete, onDuplicate }) {
+function RuleDetail({ rule, phone, people, greetings, ctx, onChange, onBack, onDelete, onDuplicate, onSendToLibrary }) {
   const set = (patch) => onChange({ ...rule, ...patch });
   const setWhen = (patch) => set({ when: { ...rule.when, ...patch } });
   const setIf = (patch) => set({ onlyIf: { ...(rule.onlyIf || {}), ...patch } });
@@ -251,6 +252,7 @@ function RuleDetail({ rule, phone, people, greetings, ctx, onChange, onBack, onD
         <input className="re-title" value={rule.name || ''} placeholder="Name this rule" onChange={(e) => set({ name: e.target.value })} aria-label="Rule name" />
         <Switch on={rule.enabled !== false} onChange={(v) => set({ enabled: v })} label={rule.enabled === false ? 'Off' : 'On'} />
         <button type="button" className="re-icon" onClick={onDuplicate} title="Duplicate" aria-label="Duplicate rule"><Icon name="copy" size={18} /></button>
+        {onSendToLibrary && <button type="button" className="re-icon" onClick={onSendToLibrary} title="Send a copy to the Rule Library (then any card can use it)" aria-label="Send to library"><Icon name="library" size={18} /></button>}
         <button type="button" className="re-icon danger" onClick={onDelete} title="Delete" aria-label="Delete rule"><Icon name="trash" size={18} /></button>
       </div>
 
@@ -264,6 +266,7 @@ function RuleDetail({ rule, phone, people, greetings, ctx, onChange, onBack, onD
           {(w.type === 'capacity_reaches' || w.type === 'capacity_within') && <Field label="Whose capacity"><WhoSel value={w.who || 'player'} onChange={(v) => setWhen({ who: v })} people={people} any /></Field>}
           {w.type === 'capacity_reaches' && (<>
             <Field label="Reaches"><Num value={w.percent} onChange={(v) => setWhen({ percent: v })} min={0} max={200} suffix="%" /></Field>
+            <Field label="Or at" hint="Optional · each session picks one of the two at random"><Num value={w.percentAlt ?? ''} onChange={(v) => setWhen({ percentAlt: v })} min={0} max={200} suffix="%" /></Field>
             <Field label="Direction"><Seg small value={w.direction || 'up'} onChange={(v) => setWhen({ direction: v })} options={[{ value: 'up', label: 'Filling' }, { value: 'down', label: 'Emptying' }]} /></Field>
           </>)}
           {w.type === 'capacity_within' && (<>

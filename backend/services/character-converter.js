@@ -185,14 +185,16 @@ function convertV3ToSwellD(v3Card) {
 function buildConstantReminders(data) {
   const reminders = [];
 
-  // Add creator_notes as high-priority constant reminder
+  // creator_notes are the author's notes for PEOPLE (SillyTavern never sends them to the model).
+  // Kept as a reminder so they're visible in the editor, but OFF — otherwise their text (often HTML,
+  // tags and greeting lists) rides along on every reply and overrides edits to the description.
   if (data.creator_notes) {
     reminders.push({
       id: uuidv4(),
       name: 'Creator Notes',
       text: data.creator_notes,
       target: 'character',
-      enabled: true,
+      enabled: false,
       constant: true,           // Always active
       keys: [],
       caseSensitive: false,

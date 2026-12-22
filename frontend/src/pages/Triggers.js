@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { API_BASE } from '../config';
 import { apiFetch } from '../utils/api';
-import RulesEditor from '../components/rules/RulesEditor';
+import RulesEditor, { cloneWithNewIds } from '../components/rules/RulesEditor';
+import { uid } from '../components/rules/ruleCatalog';
 import './Settings.css';
 
 // Rule Library — shared Story Rules. Cards link them (Story Rules tab → From the library) so one fix
@@ -54,6 +55,27 @@ function Triggers() {
     }, 600);
   }, []);
 
+  // Export / import: { type: 'swelldreams-rules', version: 1, rules }. Imported rules get fresh ids and
+  // are added (never replace); a bare array or a single rule object is accepted too.
+  const fileRef = useRef(null);
+  const exportRules = () => {
+    const blob = new Blob([JSON.stringify({ type: 'swelldreams-rules', version: 1, rules }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `swelldreams-rules-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const importRules = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      const list = (Array.isArray(d) ? d : Array.isArray(d?.rules) ? d.rules : d?.when ? [d] : []).filter(r => r && r.when);
+      if (!list.length) return window.alert('No rules found in that file.');
+      save([...(rules || []), ...list.map(r => ({ ...cloneWithNewIds(r), id: uid('rule') }))]);
+      window.alert(`Imported ${list.length} rule${list.length === 1 ? '' : 's'}.`);
+    } catch (err) { window.alert(`Could not read that file: ${err.message}`); }
+  };
+
   // People for pickers: the active card's cast (library rules use player / base / "anyone" mostly).
   const card = (characters || []).find(c => c.id === settings?.activeCharacterId);
   const mm = card?.multiChar?.enabled ? (card.multiChar.characters || []) : [];
@@ -74,7 +96,12 @@ function Triggers() {
           <span className="section-hint" style={{ marginLeft: 12 }}>
             {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved ✓' : status === 'error' ? 'Save failed' : 'Shared rules — link them into any card'}
           </span>
-          <button className="header-close-btn" onClick={handleClose} title="Back to Chat" style={{ marginLeft: 'auto' }}>&times;</button>
+          {rules && <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+            <button type="button" className="btn btn-sm btn-secondary" disabled={!rules.length} onClick={exportRules} title="Download every library rule as a file">Export</button>
+            <button type="button" className="btn btn-sm btn-secondary" onClick={() => fileRef.current?.click()} title="Add rules from an exported file">Import</button>
+            <input ref={fileRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={importRules} />
+          </span>}
+          <button className="header-close-btn" onClick={handleClose} title="Back to Chat" style={{ marginLeft: rules ? 8 : 'auto' }}>&times;</button>
         </div>
         <div className="tab-content" style={{ padding: 12 }}>
           {rules === null

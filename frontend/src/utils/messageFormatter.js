@@ -86,6 +86,42 @@ function parseParagraph(para, speakerNames) {
   return segments;
 }
 
+// Inline <b>/<strong> and <i>/<em> (any case, nestable) → React elements. Never uses innerHTML:
+// only these four tags are recognised; an unmatched tag is dropped, everything else stays literal text.
+const INLINE_TAG = /<(\/?)(b|strong|i|em)\s*>/gi;
+function renderInline(str, keyPrefix) {
+  if (!str || str.indexOf('<') === -1) return str;
+  const root = { tag: null, kids: [] };
+  const stack = [root];
+  let last = 0;
+  let m;
+  INLINE_TAG.lastIndex = 0;
+  while ((m = INLINE_TAG.exec(str))) {
+    if (m.index > last) stack[stack.length - 1].kids.push(str.slice(last, m.index));
+    last = INLINE_TAG.lastIndex;
+    const tag = /^(b|strong)$/i.test(m[2]) ? 'b' : 'i';
+    if (!m[1]) {
+      const node = { tag, kids: [] };
+      stack[stack.length - 1].kids.push(node);
+      stack.push(node);
+    } else {
+      // Close the nearest open tag of this kind (closing anything opened inside it too).
+      let idx = -1;
+      for (let k = stack.length - 1; k > 0; k--) if (stack[k].tag === tag) { idx = k; break; }
+      if (idx > 0) stack.length = idx;
+    }
+  }
+  if (last < str.length) stack[stack.length - 1].kids.push(str.slice(last));
+  if (!root.kids.some(k => typeof k !== 'string')) return root.kids.join('');
+  let n = 0;
+  const build = (kids) => kids.map(k => {
+    if (typeof k === 'string') return k;
+    const Tag = k.tag === 'b' ? 'strong' : 'em';
+    return <Tag key={`${keyPrefix}-${n++}`}>{build(k.kids)}</Tag>;
+  });
+  return build(root.kids);
+}
+
 /**
  * Format message content with action text highlighting and speaker prefixes
  * @param {string} text - The message content (already variable-substituted)
@@ -129,11 +165,11 @@ export function formatMessageContent(text, playerName, characterName, multiCharN
         const cls = seg.speakerType === 'player' ? 'player-speaker' : 'char-speaker';
         result.push(<span key={key} className={`speaker-prefix ${cls}`}>{seg.content}</span>);
       } else if (seg.type === 'emph') {
-        result.push(<em key={key}>{seg.content}</em>);
+        result.push(<em key={key}>{renderInline(seg.content, key)}</em>);
       } else if (seg.type === 'action') {
-        result.push(<span key={key} className="action-text">{seg.content}</span>);
+        result.push(<span key={key} className="action-text">{renderInline(seg.content, key)}</span>);
       } else {
-        result.push(<span key={key}>{seg.content}</span>);
+        result.push(<span key={key}>{renderInline(seg.content, key)}</span>);
       }
     });
   });

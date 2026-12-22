@@ -35,6 +35,7 @@ const mediaStorage = require('./services/media-storage');
 const { createLogger } = require('./utils/logger');
 const { atomicWriteJson } = require('./utils/atomic-write');
 const { isSafeId, assertSafeId } = require('./utils/id-validator');
+const genderTokens = require('./lib/gender-tokens');
 const {
   validateCharacter: mwValidateCharacter,
   validatePersona: mwValidatePersona
@@ -249,7 +250,9 @@ const LARGE_JSON_PREFIXES = [
   '/api/personas',
   '/api/actors',
   '/api/plays',
-  '/api/display-settings'
+  '/api/display-settings',
+  '/api/zones',
+  '/api/world'
 ];
 app.use((req, res, next) => {
   const usesLarge = LARGE_JSON_PREFIXES.some(p => req.path === p || req.path.startsWith(p + '/'));
@@ -1259,6 +1262,9 @@ function getPrimaryPumpLimits() {
 // find(d => d.deviceType==='PUMP' || d.isPrimaryPump) returns the FIRST pump instead — wrong when the
 // primary isn't listed first (or is offline). Always prefer the flagged primary, then fall back to the
 // first pump. Used everywhere a single "the pump" is needed (balloon toggle, firing, calibration).
+// cc per bulb squeeze / bike stroke (zones use each World item's own cc value instead).
+const MANUAL_PUMP_CC = { bulb: 40, bike: 200 };
+
 function getPrimaryPumpDevice(devices) {
   const list = Array.isArray(devices) ? devices : [];
   return list.find(d => d.isPrimaryPump === true) || list.find(d => d.deviceType === 'PUMP') || null;
@@ -3292,7 +3298,7 @@ const DEFAULT_SETTINGS = {
     {
       id: 'reminder-equipment-inventory',
       name: 'Pressure Equipment Inventory',
-      text: 'PRESSURE EQUIPMENT INVENTORY\n\nThe available pressure equipment consists of five distinct devices:\n\n#1 SQUEEZE BULB SPHYGMOMANOMETER (Manual-Medical)\nAlso called: bulb pump, squeeze bulb, BP bulb, pressure bulb\nPhysical Description: Gray rubber bulb (palm-sized, approximately 3 inches diameter) connected via rubber tubing to an analog pressure gauge (0-300 mmHg dial) and outlet tubing with nozzle attachment. Features thumb-release air valve on the bulb.\nHow to Operate: Close the air valve, squeeze the bulb repeatedly to build pressure, then open the thumb valve to release pressure.\nPressure Specifications: Generates 8-12 mmHg per squeeze, actual output varies with grip strength.\nOutput Volume: 50 mL per squeeze\n\n#2 BICYCLE FLOOR PUMP (Manual-Air)\nAlso called: bike pump, floor pump, tire pump, hand pump\nPhysical Description: Silver and black floor pump standing approximately 24 inches tall. Features T-handle grip on top, cylindrical barrel (2 inch diameter), stable footpads at base, and flexible black outlet hose with nozzle attachment.\nHow to Operate: Place feet on footpads for stability, push handle down firmly, pull handle up to reset, repeat strokes to build pressure.\nPressure Specifications: Generates 40-60 mmHg per stroke.\nCORRECT VERBAGE: "She raises the pump handle, gradually pushing it down, sending a slow, prolonged burst of air into Rachel. ", "lifts the handle, slowly pushing it down", "raises the piston, gradually depressing it", "operates the bike pump"\nWRONG VERBAGE: "squeeze", "squeezes the bike pump", "squeezes the pump"\nOutput Volume: 200 mL per cycle\n\n#3 ADJUSTABLE SPEED AQUARIUM AIR PUMP (Electric-Air)\nAlso called: aquarium pump, air pump, fish tank pump, aerator pump\nPhysical Description: Small black rectangular housing measuring 5x3x2 inches. Green LED power indicator visible. Rotary speed dial on side with settings 1 through 5. Air outlet port on front connects to clear outlet tubing (10 feet long) with nozzle attachment. Operates quietly at less than 40 decibels.\nHow to Operate: Plug into 120V outlet, turn speed dial clockwise to increase output, adjust dial to desired setting between 1 and 5.\nPressure Specifications:\n- Speed Setting 1: Approximately 15 mmHg continuous output\n- Speed Setting 3: Approximately 45 mmHg continuous output\n- Speed Setting 5: Approximately 75 mmHg continuous output\nOutput Volume: 50 mL/min - 200 mL/min (based on speed setting)\nPurpose: Used exclusively for pumping air into the intestines through the rectum\n\n#4 ADJUSTABLE SPEED FLUID TRANSFER PUMP (Electric-Liquid)\nAlso called: enema pump, fluid pump, liquid pump, transfer pump, water pump\nPhysical Description: Blue cylindrical motor housing measuring 6 inches long by 4 inches diameter. Stainless steel impeller visible through clear intake section. Digital speed controller features LCD display showing 0-100% readout. Inlet and outlet have 3/4 inch barbed fittings. Black power cord extends 10 feet. Clear outlet tubing (10 feet long) with nozzle attachment.\nHow to Operate: Plug into 120V outlet, press POWER button, use plus/minus buttons to adjust speed percentage, press START to activate pump.\nPressure Specifications:\n- 25% Speed: Approximately 12.5 mmHg with 0.125 gallons per minute flow rate (125 mL/min)\n- 50% Speed: Approximately 25 mmHg with 0.25 gallons per minute flow rate (250 mL/min)\n- 75% Speed: Approximately 37.5 mmHg with 0.375 gallons per minute flow rate (375 mL/min)\n- 100% Speed: Approximately 50 mmHg with 0.5 gallons per minute flow rate (500 mL/min)\n\n#5 GRAVITY-FED IV BAG (Passive-Liquid)\nAlso called: enema bag, gravity bag, drip bag, fluid bag\nPhysical Description: Clear plastic bag with 6000mL (6 liter) capacity. Graduated volume markings on side in 100mL increments. Blue roller clamp controls flow on attached tubing. Drip chamber positioned below bag allows flow visualization. Luer-lock connector at tubing end. Clear outlet tubing extends 10 feet with nozzle attachment.\nHow to Operate: Hang bag in elevated position, squeeze drip chamber until half-full with fluid, open roller clamp fully to prime the line and remove air, adjust roller clamp to control desired flow rate.\nPressure Specifications: Generates approximately 38 mmHg per meter of height difference between bag and target. Examples: 1 meter elevation produces 38 mmHg, 2 meters elevation produces 76 mmHg. Pressure is entirely dependent on gravitational effect of height differential.\nMaximum Flow Rate: With roller clamp fully open and 1 meter elevation, approximately 150-200 mL per minute (gravity-dependent, varies with tubing diameter and fluid viscosity). At 2 meters elevation, flow increases to approximately 200-250 mL per minute. Complete 6000mL bag drainage takes approximately 30-40 minutes at maximum flow.',
+      text: 'PRESSURE EQUIPMENT INVENTORY\n\nThe available pressure equipment consists of five distinct devices:\n\n#1 SQUEEZE BULB SPHYGMOMANOMETER (Manual-Medical)\nAlso called: bulb pump, squeeze bulb, BP bulb, pressure bulb\nPhysical Description: Gray rubber bulb (palm-sized, approximately 3 inches diameter) connected via rubber tubing to an analog pressure gauge (0-300 mmHg dial) and outlet tubing with nozzle attachment. Features thumb-release air valve on the bulb.\nHow to Operate: Close the air valve, squeeze the bulb repeatedly to build pressure, then open the thumb valve to release pressure.\nPressure Specifications: Generates 8-12 mmHg per squeeze, actual output varies with grip strength.\nOutput Volume: 40 mL per squeeze\n\n#2 BICYCLE FLOOR PUMP (Manual-Air)\nAlso called: bike pump, floor pump, tire pump, hand pump\nPhysical Description: Silver and black floor pump standing approximately 24 inches tall. Features T-handle grip on top, cylindrical barrel (2 inch diameter), stable footpads at base, and flexible black outlet hose with nozzle attachment.\nHow to Operate: Place feet on footpads for stability, push handle down firmly, pull handle up to reset, repeat strokes to build pressure.\nPressure Specifications: Generates 40-60 mmHg per stroke.\nCORRECT VERBAGE: "She raises the pump handle, gradually pushing it down, sending a slow, prolonged burst of air into Rachel. ", "lifts the handle, slowly pushing it down", "raises the piston, gradually depressing it", "operates the bike pump"\nWRONG VERBAGE: "squeeze", "squeezes the bike pump", "squeezes the pump"\nOutput Volume: 200 mL per cycle\n\n#3 ADJUSTABLE SPEED AQUARIUM AIR PUMP (Electric-Air)\nAlso called: aquarium pump, air pump, fish tank pump, aerator pump\nPhysical Description: Small black rectangular housing measuring 5x3x2 inches. Green LED power indicator visible. Rotary speed dial on side with settings 1 through 5. Air outlet port on front connects to clear outlet tubing (10 feet long) with nozzle attachment. Operates quietly at less than 40 decibels.\nHow to Operate: Plug into 120V outlet, turn speed dial clockwise to increase output, adjust dial to desired setting between 1 and 5.\nPressure Specifications:\n- Speed Setting 1: Approximately 15 mmHg continuous output\n- Speed Setting 3: Approximately 45 mmHg continuous output\n- Speed Setting 5: Approximately 75 mmHg continuous output\nOutput Volume: 50 mL/min - 200 mL/min (based on speed setting)\nPurpose: Used exclusively for pumping air into the intestines through the rectum\n\n#4 ADJUSTABLE SPEED FLUID TRANSFER PUMP (Electric-Liquid)\nAlso called: enema pump, fluid pump, liquid pump, transfer pump, water pump\nPhysical Description: Blue cylindrical motor housing measuring 6 inches long by 4 inches diameter. Stainless steel impeller visible through clear intake section. Digital speed controller features LCD display showing 0-100% readout. Inlet and outlet have 3/4 inch barbed fittings. Black power cord extends 10 feet. Clear outlet tubing (10 feet long) with nozzle attachment.\nHow to Operate: Plug into 120V outlet, press POWER button, use plus/minus buttons to adjust speed percentage, press START to activate pump.\nPressure Specifications:\n- 25% Speed: Approximately 12.5 mmHg with 0.125 gallons per minute flow rate (125 mL/min)\n- 50% Speed: Approximately 25 mmHg with 0.25 gallons per minute flow rate (250 mL/min)\n- 75% Speed: Approximately 37.5 mmHg with 0.375 gallons per minute flow rate (375 mL/min)\n- 100% Speed: Approximately 50 mmHg with 0.5 gallons per minute flow rate (500 mL/min)\n\n#5 GRAVITY-FED IV BAG (Passive-Liquid)\nAlso called: enema bag, gravity bag, drip bag, fluid bag\nPhysical Description: Clear plastic bag with 6000mL (6 liter) capacity. Graduated volume markings on side in 100mL increments. Blue roller clamp controls flow on attached tubing. Drip chamber positioned below bag allows flow visualization. Luer-lock connector at tubing end. Clear outlet tubing extends 10 feet with nozzle attachment.\nHow to Operate: Hang bag in elevated position, squeeze drip chamber until half-full with fluid, open roller clamp fully to prime the line and remove air, adjust roller clamp to control desired flow rate.\nPressure Specifications: Generates approximately 38 mmHg per meter of height difference between bag and target. Examples: 1 meter elevation produces 38 mmHg, 2 meters elevation produces 76 mmHg. Pressure is entirely dependent on gravitational effect of height differential.\nMaximum Flow Rate: With roller clamp fully open and 1 meter elevation, approximately 150-200 mL per minute (gravity-dependent, varies with tubing diameter and fluid viscosity). At 2 meters elevation, flow increases to approximately 200-250 mL per minute. Complete 6000mL bag drainage takes approximately 30-40 minutes at maximum flow.',
       enabled: true,
       constant: true,
       keys: [],
@@ -4672,13 +4678,13 @@ async function executeTrigger(trigger, source, character, settings) {
       }
 
       case 'manual_pump': {
-        // Manual pump (hand bulb / bike) worked N times on someone: each bulb squeeze = 50cc, each bike
+        // Manual pump (hand bulb / bike) worked N times on someone: each bulb squeeze = 40cc, each bike
         // stroke = 200cc, as a % of that person's Volume at 100% (8000cc when unset). The player is
         // filled by running the REAL pump exactly long enough to add that % (calibrated "+%" mode);
         // a character's capacity rises by it directly.
         const mpDevice = trigger.device === 'bike' ? 'bike' : 'bulb';
         const mpCount = Math.max(1, Math.min(200, Math.round(Number(eventEngine.evaluateExpression(eventEngine.substituteVariables(String(trigger.count ?? 1)))) || 1)));
-        const mpCc = mpCount * (mpDevice === 'bike' ? 200 : 50);
+        const mpCc = mpCount * (zones.pumpDevice(mpDevice)?.ccPerUse || MANUAL_PUMP_CC[mpDevice]);
         const mpKeys = resolveWhoKeys(trigger.who || 'player', character);
         for (const k of mpKeys) {
           const mm = character?.multiChar?.characters || [];
@@ -4890,7 +4896,7 @@ async function executeTrigger(trigger, source, character, settings) {
 
       case 'use_story_device': {
         // Put a Story Device (by name) on someone for N rounds — from checkpoints, trees, buttons.
-        const lib = loadData(DATA_FILES.storyDevices) || [];
+        const lib = zones.storyDevices(); // World items (the one device list)
         const want = String(trigger.value || '').trim().toLowerCase();
         const dev = lib.find(d => d.id === trigger.value || (d.name || '').toLowerCase() === want);
         if (!dev) { console.warn(`[Trigger/${source}] use_story_device: '${trigger.value}' not in the Story Devices library — skipped`); break; }
@@ -5711,6 +5717,12 @@ function applyCharStartingCapacities(character, story) {
   }
   sessionState.memberCapacities = mc;
   sessionState.sceneState = JSON.parse(JSON.stringify(story?.startingSceneState || {}));
+  // Starting mutes (Session setup → Speaks at start: Muted). Group members only; 'base' = member 0.
+  if (members.length > 1) {
+    const ss = story?.startingSceneState || {};
+    sessionState.mutedMembers = members.filter((m, i) => m?.id && ss[i === 0 ? 'base' : m.id]?.muted).map(m => m.id);
+    broadcast('member_mute_update', { mutedMembers: sessionState.mutedMembers });
+  }
   sessionState.gaugeVisible = !!story?.gaugeVisible;
   // Story-direction steers, in-use story devices, beat once-memory and the active beat set start fresh.
   reminderEngine.resetTimed();
@@ -5944,7 +5956,7 @@ const PUMP_FLUIDS = {
 };
 function pumpFluidFor(key) {
   const dev = sceneField(key, 'pumpDevice');
-  if (!FLUID_PUMPS.has(dev)) return null;
+  if (!(FLUID_PUMPS.has(dev) || zones.pumpDevice(dev)?.medium === 'liquid')) return null;
   return PUMP_FLUIDS[sceneField(key, 'pumpFluid')] || PUMP_FLUIDS.water;
 }
 function pumpDeviceInfo(dev) {
@@ -5953,6 +5965,9 @@ function pumpDeviceInfo(dev) {
     const t = String(dev).slice(7).trim();
     return t ? { key: 'custom', label: t, desc: t, operate: '', never: '' } : null;
   }
+  // World pump items are the device list; the built-in table is only a fallback.
+  const w = zones.pumpDevice(dev);
+  if (w) return w;
   const d = PUMP_DEVICES[dev];
   return d ? { key: dev, ...d } : null;
 }
@@ -6028,7 +6043,7 @@ function tickSteers() {
 
 // ---- Story Devices in use (props from the shared library, chosen by events) ----
 function storyDevicesFor(story) {
-  const lib = loadData(DATA_FILES.storyDevices) || [];
+  const lib = zones.storyDevices();
   const ids = new Set(story?.storyDeviceIds || []);
   return lib.filter(d => ids.has(d.id));
 }
@@ -6347,7 +6362,7 @@ Lines:`;
         : /fluid|liquid|water/.test(t) ? 'fluid_pump' : /electric|motor|compressor|machine/.test(t) ? (/^electric/.test(cur || '') ? cur : 'electric_fixed') : null;
       if (!v || v === cur) continue;
       sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), pumpDevice: v };
-      changes.push(`${who.name}: on the ${PUMP_DEVICES[v]?.label || v}`);
+      changes.push(`${who.name}: on the ${pumpDeviceInfo(v)?.label || v}`);
     } else if (field === 'pumped_by') {
       const t = val.replace(/["*]/g, '').trim();
       const isSelf = /^(self|herself|himself|themselves|themself|own|them\s*self)$/i.test(t) || byName(t)?.key === who.key;
@@ -6440,6 +6455,10 @@ setInterval(async () => {
 // list of established facts from the current list + the latest exchange. Physical state (fullness,
 // pumps, outfit) is tracked elsewhere and kept out. Sent every reply as STORY FACTS (~150-250 tokens).
 let _factsBusy = false; let _factsLastId = undefined; let _factsCount = 0;
+// Bumped whenever the chat is wiped/replaced (New Session, load, switch). Background jobs that wait
+// on the AI (facts, rolling summary) drop their result if it changed meanwhile — otherwise the OLD
+// session's facts/summary land in the NEW one.
+let chatEpoch = 0;
 setInterval(async () => {
   if (_factsBusy) return;
   try {
@@ -6460,7 +6479,9 @@ setInterval(async () => {
       .map(m => `${m.sender === 'player' ? pName : (m.characterName || card.name)}: ${memoryClean(m.content).slice(0, 900)}`).join('\n\n');
     const cur = (sessionState.storyFacts || []);
     const pinnedFacts = (sessionState.storyFactsPinned || []);
+    const epoch = chatEpoch;
     await waitForLlmIdle();
+    if (epoch !== chatEpoch) return;
     const r = await llmService.generate({
       systemPrompt: 'You keep a short list of established facts for a long roleplay so the writer never contradicts them. Output only the list.',
       prompt: `${pinnedFacts.length ? `Fixed facts (always true — never repeat or contradict them):\n${pinnedFacts.map(f => `- ${f}`).join('\n')}\n\n` : ''}Current facts:\n${cur.length ? cur.map(f => `- ${f}`).join('\n') : '(none yet)'}\n\nLatest part of the story:\n---\n${recent}\n---\n\nRewrite the facts list: keep what is still true, update what changed, add NEW lasting facts from the latest part. Lasting facts = names and who is who, relationships, promises, deals, rules agreed, nicknames, secrets revealed, important things that happened, things someone refused, items given or taken, lasting changes. NOT momentary things (current fullness, the pump being on/off or not started yet, positions, clothing, moods, gestures, habits, who said what a moment ago) — those are tracked elsewhere. Test for every line: would it still matter 50 messages from now? If not, leave it out. Never guess — only what the story clearly established. At most 12 lines, each "- " and under 20 words, no numbers or percentages. If nothing new, repeat the list unchanged.\nFacts:\n`,
@@ -6468,6 +6489,7 @@ setInterval(async () => {
     });
     const lines = String(r?.text || '').split('\n').map(l => l.trim()).filter(l => /^[-*•]\s+/.test(l))
       .map(l => l.replace(/^[-*•]\s+/, '').replace(/\s+/g, ' ').trim()).filter(l => l.length > 4 && l.length < 220);
+    if (epoch !== chatEpoch) { console.log('[Facts] session changed while updating — result dropped'); return; }
     if (lines.length) {
       const pinSet = new Set(pinnedFacts.map(f => f.toLowerCase()));
       // Drop restatements of a pinned fact (same content words) and momentary lines the model slips in.
@@ -6876,21 +6898,29 @@ function substituteAllVariables(text, context = {}) {
   result = result.replace(/\[Player\]/gi, playerName);
   result = result.replace(/\{\{user\}\}/gi, playerName);
 
-  // Gender pronouns - context-aware substitution based on PLAYER persona
+  // Gender pronouns — [Gender] / [Gender:their] … follow the PLAYER persona's pronouns
+  // (lib/gender-tokens.js; a persona without pronouns gets they/them, as before via parsePronounSet).
   const settings = loadData(DATA_FILES.settings);
-  const activePersonaId = context.activePersonaId || settings?.activePersonaId;
-  if (activePersonaId) {
-    const persona = loadPersona(activePersonaId);
-    if (persona && persona.pronouns) {
-      const pronounSet = parsePronounSet(persona.pronouns);
-      if (pronounSet) {
-        result = resolveGenderPronoun(result, pronounSet);
-      }
-    }
+  if (/\[Gender[\]:]/i.test(result)) {
+    const activePersonaId = context.activePersonaId || settings?.activePersonaId;
+    const persona = activePersonaId ? loadPersona(activePersonaId) : null;
+    if (persona && persona.pronouns) result = genderTokens.resolveGenderTokens(result, 'Gender', persona.pronouns);
   }
 
   // Character name — support both [Char] and SillyTavern {{char}} macro
   const charName = context.characterName || sessionState.characterName;
+  // [CharGender] / [CharGender:their] … follow the CHARACTER's gender — the group member's own when
+  // this text belongs to a member (matched by name), else the card's.
+  if (/\[CharGender[\]:]/i.test(result)) {
+    let g = context.characterGender;
+    if (g === undefined) {
+      const card = settings?.activeCharacterId ? loadCharacter(settings.activeCharacterId) : null;
+      const member = card?.multiChar?.enabled && charName && card.name !== charName
+        ? (card.multiChar.characters || []).find(m => m?.name === charName) : null;
+      g = member ? member.gender : card?.gender;
+    }
+    result = genderTokens.resolveGenderTokens(result, 'CharGender', g || '');
+  }
   if (charName) {
     result = result.replace(/\[Char\]/gi, charName);
     result = result.replace(/\{\{char\}\}/gi, charName);
@@ -7323,7 +7353,7 @@ function loadAutosave() {
       sessionState.emotion = autosaveData.emotion || 'neutral';
       sessionState.sceneState = autosaveData.sceneState || undefined; // undefined → lazily seeded from the story
       sessionState.gaugeVisible = autosaveData.gaugeVisible;
-      sessionState.chatHistory = autosaveData.chatHistory || [];
+      sessionState.chatHistory = autosaveData.chatHistory || []; chatEpoch++;
       sessionState.chatMemorySummary = autosaveData.chatMemorySummary || null;
       sessionState.chatMemorySummaryUpTo = autosaveData.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = autosaveData.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(autosaveData.storyFacts) ? autosaveData.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(autosaveData.storyFactsPinned) ? autosaveData.storyFactsPinned : []; sessionState.rules = autosaveData.rules || null;
       sessionState.messageInputHistory = (autosaveData.messageInputHistory || []).slice(-100); // trim legacy unbounded buffers
@@ -7422,7 +7452,7 @@ function clearSessionContextForSwitch() {
   sessionState.pendingDirectionPick = null;
   sessionState.sceneState = undefined;   // scene state / readable gauge belong to the outgoing card's story
   sessionState.gaugeVisible = undefined;
-  sessionState.chatHistory = [];
+  sessionState.chatHistory = []; chatEpoch++;
   sessionState.chatMemorySummary = null;
   sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
   firedCheckpointTriggers.clear();
@@ -8069,7 +8099,7 @@ function buildDeviceControlInstruction(template, maxSeconds, charLimits, capacit
   if (pDev === 'bulb' || pDev === 'bike') {
     const pOp = pumpOperatorFor('player');
     const worker = pOp && pOp !== 'self' ? `${pOp} works it (${pOp} holds it; it is NOT connected to ${pOp})` : `${who} works it themselves`;
-    return `\nPUMP ON ${who.toUpperCase()}: a ${pDev === 'bike' ? 'bicycle floor pump (each stroke of the handle forces in about 200cc)' : 'hand bulb (each squeeze forces in about 50cc)'} whose tube goes into ${who}; ${worker}. Do NOT write any [pump …] tags. Whenever someone works it, say how many ${pDev === 'bike' ? 'strokes' : 'squeezes'} (or how fast) — that exact amount is really pumped into ${who} after your reply. Only describe pumping that actually happens in this reply.\n`;
+    return `\nPUMP ON ${who.toUpperCase()}: a ${pDev === 'bike' ? 'bicycle floor pump (each stroke of the handle forces in about 200cc)' : 'hand bulb (each squeeze forces in about 40cc)'} whose tube goes into ${who}; ${worker}. Do NOT write any [pump …] tags. Whenever someone works it, say how many ${pDev === 'bike' ? 'strokes' : 'squeezes'} (or how fast) — that exact amount is really pumped into ${who} after your reply. Only describe pumping that actually happens in this reply.\n`;
   }
   // Gemma / ChatML-family models obey explicit rule-lists very literally; the rest do
   // best with a terse imperative. Core format is identical either way.
@@ -10502,7 +10532,7 @@ Write ONLY the summary in third-person narrator voice, no preamble or labels.`;
     }
 
     // Clear both screen and context
-    sessionState.chatHistory = [];
+    sessionState.chatHistory = []; chatEpoch++;
     sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
     // Allow checkpoint triggers to re-fire after a context wipe. We do NOT touch the
     // physical capacity (it must stay in sync with the real pump state).
@@ -10564,7 +10594,7 @@ Write ONLY the summary in third-person narrator voice, no preamble or labels.`;
   } else if (mode === 'context') {
     // Clear the LLM memory but keep screen
     const preserved = sessionState.chatHistory.map(m => ({ ...m, excludeFromContext: true }));
-    sessionState.chatHistory = preserved;
+    sessionState.chatHistory = preserved; chatEpoch++;
     sessionState.chatMemorySummary = null;
     sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
     firedCheckpointTriggers.clear();
@@ -10589,7 +10619,7 @@ Write ONLY the summary in third-person narrator voice, no preamble or labels.`;
 
   } else if (mode === 'both') {
     // Nuclear — clear everything
-    sessionState.chatHistory = [];
+    sessionState.chatHistory = []; chatEpoch++;
     sessionState.chatMemorySummary = null;
     sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
     firedCheckpointTriggers.clear();
@@ -14422,12 +14452,14 @@ Write ONLY the summary, no preamble or labels.`;
     // Don't stream summaries
     summarySettings.streaming = false;
 
+    const epoch = chatEpoch;
     const result = await llmService.generate({
       prompt: summaryPrompt,
       systemPrompt: 'You are a concise summarizer. Output only the summary text.',
       settings: summarySettings
     });
 
+    if (epoch !== chatEpoch) { console.log('[ChatMemory] session changed while summarizing — result dropped'); return; }
     if (result.text && result.text.trim()) {
       sessionState.chatMemorySummary = result.text.trim();
       sessionState.chatMemorySummaryUpTo = overflowEnd;
@@ -14630,7 +14662,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
       const others = (character.multiChar.characters || []).filter(m => m?.name);
       systemPrompt += `You are ${playerName}. You are interacting with a group; the members follow for context (do NOT write as any of them):\n`;
       for (const m of others) {
-        systemPrompt += `- ${m.name}${m.gender ? ` (${genderPronoun(m.gender)})` : ''}: ${substituteAllVariables(m.description || '', { playerName, characterName: m.name, isPromptText: true })}\n`;
+        systemPrompt += `- ${m.name}${m.gender ? ` (${genderPronoun(m.gender)})` : ''}: ${substituteAllVariables(m.description || '', { playerName, characterName: m.name, characterGender: m.gender || '', isPromptText: true })}\n`;
       }
     } else {
       systemPrompt += `You are ${playerName}. ${character.name} is the one you are interacting with; `;
@@ -14899,9 +14931,9 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
   for (const c of chars) {
     const pron = genderPronoun(c.gender);
     const silent = muted.has(c.id) && speakable !== chars;
-    prompt += `- ${c.name}${pron ? ` (${pron})` : ''}${silent ? (awaySet.has(c.id) ? ' [NOT IN THE SCENE RIGHT NOW — has left]' : ' [PRESENT BUT SILENT THIS TURN]') : ''}: ${substituteAllVariables(c.description || '', { playerName, characterName: c.name, isPromptText: true })}\n`;
+    prompt += `- ${c.name}${pron ? ` (${pron})` : ''}${silent ? (awaySet.has(c.id) ? ' [NOT IN THE SCENE RIGHT NOW — has left]' : ' [PRESENT BUT SILENT THIS TURN]') : ''}: ${substituteAllVariables(c.description || '', { playerName, characterName: c.name, characterGender: c.gender || '', isPromptText: true })}\n`;
     if (c.personality) {
-      prompt += `  Personality: ${substituteAllVariables(c.personality || '', { playerName, characterName: c.name, isPromptText: true })}\n`;
+      prompt += `  Personality: ${substituteAllVariables(c.personality || '', { playerName, characterName: c.name, characterGender: c.gender || '', isPromptText: true })}\n`;
     }
     // Per-member NATURE (always on): own sliders when the member has any, else the shared card set.
     {
@@ -14924,7 +14956,7 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
         const toName = toKey === 'player' ? playerName : toKey === 'base' ? chars[0]?.name : chars.find(x => x.id === toKey)?.name;
         if (!toName) continue;
         const d = [v.relation && `${String(v.relation).trim()}`, v.callsThem && `calls them "${String(v.callsThem).trim().replace(/^["']|["']$/g, '')}"`, v.treats && `treats them: ${String(v.treats).trim()}`].filter(Boolean).join('; ');
-        bits.push(`${toName} — ${substituteAllVariables(d, { playerName, characterName: c.name, isPromptText: true })}`);
+        bits.push(`${toName} — ${substituteAllVariables(d, { playerName, characterName: c.name, characterGender: c.gender || '', isPromptText: true })}`);
       }
       if (bits.length && !silent) prompt += `  Toward others: ${bits.join(' | ')}\n`;
     }
@@ -14939,7 +14971,7 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
     // VOICE note repeats it by name). Base member falls back to the card field.
     {
       const hi = String((c.hardInstruct || (c === chars[0] ? character.hardInstruct : '')) || '').trim();
-      if (hi && !silent) prompt += `  Voice (MANDATORY whenever ${c.name} speaks): ${substituteAllVariables(hi, { playerName, characterName: c.name, isPromptText: true })}\n`;
+      if (hi && !silent) prompt += `  Voice (MANDATORY whenever ${c.name} speaks): ${substituteAllVariables(hi, { playerName, characterName: c.name, characterGender: c.gender || '', isPromptText: true })}\n`;
     }
     // Per-member inflation disposition (always-on; from memberAttributes desires)
     prompt += buildMemberDispositionLine(c.name, { ...(memberAttrs[c.id] || {}), ...dispOverrides(c.id === chars[0]?.id ? 'base' : c.id) });
@@ -14947,7 +14979,7 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
     if (Array.isArray(c.exampleDialogues) && c.exampleDialogues.length) {
       const ex = c.exampleDialogues.slice(0, 2)
         .filter(e => e && (e.user || e.character))
-        .map(e => `    ${playerName}: ${substituteAllVariables(e.user || '', { playerName, characterName: c.name, isPromptText: true })}\n    ${c.name}: ${substituteAllVariables(e.character || '', { playerName, characterName: c.name, isPromptText: true })}`)
+        .map(e => `    ${playerName}: ${substituteAllVariables(e.user || '', { playerName, characterName: c.name, characterGender: c.gender || '', isPromptText: true })}\n    ${c.name}: ${substituteAllVariables(e.character || '', { playerName, characterName: c.name, characterGender: c.gender || '', isPromptText: true })}`)
         .join('\n');
       if (ex) prompt += `  Voice example:\n${ex}\n`;
     }
@@ -16317,7 +16349,7 @@ app.post('/api/settings', async (req, res) => {
         sessionState.emotion = snap.emotion || 'neutral';
         sessionState.sceneState = snap.sceneState || undefined;
         sessionState.gaugeVisible = snap.gaugeVisible;
-        sessionState.chatHistory = snap.chatHistory;
+        sessionState.chatHistory = snap.chatHistory; chatEpoch++;
         sessionState.chatMemorySummary = snap.chatMemorySummary || null;
         sessionState.chatMemorySummaryUpTo = snap.chatMemorySummaryUpTo || 0; sessionState.historyWindowStart = snap.historyWindowStart || 0; sessionState.storyFacts = Array.isArray(snap.storyFacts) ? snap.storyFacts : []; sessionState.storyFactsPinned = Array.isArray(snap.storyFactsPinned) ? snap.storyFactsPinned : []; sessionState.rules = snap.rules || null;
         sessionState.flowVariables = snap.flowVariables || {};
@@ -19093,6 +19125,22 @@ app.post('/api/campaigns/:id/generate-chapters', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Zones & World (MUD-style campaigns) — lib/zones.js
+const zones = require('./lib/zones')({ app, DATA_DIR, loadAllCharacters, loadAllPersonas, isPerCharStorageActive, loadData, DATA_FILES, llmService,
+  embed: (texts) => (memoryStore.embedder ? memoryStore.embedder(texts) : null), // same embedder as chat memory (Settings → Memory)
+  PUMP_DEVICES, storyDevicesFile: DATA_FILES.storyDevices,
+  llmSettings: () => ({ ...DEFAULT_SETTINGS.llm, ...((loadData(DATA_FILES.settings) || {}).llm || {}) }),
+  // A "real" pump item running on the played persona drives the primary pump through the normal
+  // trigger path, so the usual limits, capacity block and emergency stop all apply.
+  realPump: async (on, secs) => {
+    const st = loadData(DATA_FILES.settings) || {};
+    const ch = st.activeCharacterId ? (loadCharacter(st.activeCharacterId) || {}) : {};
+    // secs > 0 = timed run (manual pump strokes); no secs = latch on until pump_off (electric pump item).
+    await executeTrigger(on ? { type: 'pump_on', duration: secs > 0 ? String(Math.round(secs * 10) / 10) : '' } : { type: 'pump_off' }, 'zone', ch, st);
+  },
+  // Primary pump calibration (seconds to 100%) + the player's volume at 100% (cc).
+  realPumpInfo: () => ({ calibrationTime: Number(getPrimaryPumpDevice(loadData(DATA_FILES.devices) || [])?.calibrationTime) || 0, volume: playerMaxVolume() }) });
+
 // Make a campaign active (or none). Choosing which character to play is a normal character select +
 // New Session on the client, which then picks up the campaign's memory and continuity.
 app.post('/api/campaigns/active', (req, res) => {
@@ -19110,18 +19158,14 @@ app.get('/api/trigger-trees', (req, res) => res.json(loadTriggerTrees()));
 
 // Story Devices library — props used on someone in the story (gag, cuffs, timer, camera…), NOT pumps.
 // [{ id, name, description, usage }]. Each story picks which are available (story.storyDeviceIds).
-app.get('/api/story-devices', (req, res) => res.json({ devices: loadData(DATA_FILES.storyDevices) || [] }));
+// Story Devices = the non-pump World items (World is the one device list since 2026-12-22).
+app.get('/api/story-devices', (req, res) => res.json({ devices: zones.storyDevices() }));
 app.put('/api/story-devices', (req, res) => {
   const list = Array.isArray(req.body?.devices) ? req.body.devices : null;
   if (!list) return res.status(400).json({ error: 'devices array required' });
-  const clean = list.filter(d => d && d.id && String(d.name || '').trim()).map(d => ({
-    id: String(d.id), name: String(d.name).trim().slice(0, 80),
-    description: String(d.description || '').slice(0, 1000), usage: String(d.usage || '').slice(0, 1000),
-    endText: String(d.endText || '').slice(0, 1000),
-    roundNotes: String(d.roundNotes || '').slice(0, 2000),
-  }));
-  saveData(DATA_FILES.storyDevices, clean);
-  res.json({ success: true, devices: clean });
+  const devices = zones.putStoryDevices(list.map(d => ({ ...d, name: String(d?.name || '').slice(0, 80), description: String(d?.description || '').slice(0, 1000),
+    usage: String(d?.usage || '').slice(0, 1000), endText: String(d?.endText || '').slice(0, 1000), roundNotes: String(d?.roundNotes || '').slice(0, 2000) })));
+  res.json({ success: true, devices });
 });
 
 app.post('/api/trigger-trees', (req, res) => {
@@ -20189,7 +20233,7 @@ app.get('/api/card-browser/sources', (req, res) => res.json({ sources: cardBrows
 app.get('/api/card-browser/search', async (req, res) => {
   try {
     res.json(await cardBrowser.search(String(req.query.source || ''), {
-      q: String(req.query.q || ''), page: req.query.page, sort: String(req.query.sort || ''), nsfw: req.query.nsfw === 'true',
+      q: String(req.query.q || ''), page: req.query.page, sort: String(req.query.sort || ''), nsfw: req.query.nsfw === 'true', tags: String(req.query.tags || ''),
     }));
   } catch (e) { res.status(502).json({ error: e.message || 'Search failed' }); }
 });
@@ -20308,7 +20352,7 @@ app.post('/api/session/reset', async (req, res) => {
   sessionState.pain = initialValues.pain ?? storyDefaults.pain;
   sessionState.emotion = initialValues.emotion ?? storyDefaults.emotion;
   sessionState.capacityModifier = initialValues.capacityModifier ?? storyDefaults.capacityModifier;
-  sessionState.chatHistory = [];
+  sessionState.chatHistory = []; chatEpoch++;
   sessionState.chatMemorySummary = null;
   sessionState.chatMemorySummaryUpTo = 0; sessionState.historyWindowStart = 0; sessionState.storyFacts = []; sessionState.storyFactsPinned = [];
   firedCheckpointTriggers.clear();
@@ -20591,7 +20635,7 @@ app.post('/api/sessions/:id/load', (req, res) => {
     sessionState.pain = 0;
   }
   sessionState.emotion = session.emotion || 'neutral';
-  sessionState.chatHistory = session.chatHistory || [];
+  sessionState.chatHistory = session.chatHistory || []; chatEpoch++;
   sessionState.flowVariables = session.flowVariables || {};
   sessionState.flowAssignments = session.flowAssignments || { personas: {}, characters: {}, global: [] };
   sessionState.pumpRuntimeTracker = session.pumpRuntimeTracker || {}; // Restore auto-capacity tracking if saved

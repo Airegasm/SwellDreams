@@ -633,6 +633,30 @@ function ConversationsTab() {
               especially helpful when using the LLM enhancement feature, which automatically includes [Gender]
               where appropriate.
             </div>
+
+            <h4 className="subsection-header">Exact Forms and [CharGender]</h4>
+            <p>
+              Add a form after a colon to pick the exact word instead of letting it be guessed from context.
+              Forms are written the neutral way: <code>they</code>, <code>them</code>, <code>their</code>,{' '}
+              <code>theirs</code>, <code>themself</code>, <code>person</code> (man/woman), <code>people</code>,{' '}
+              <code>kid</code> (boy/girl), <code>kids</code>, <code>sex</code> (male/female), <code>partner</code>{' '}
+              (boyfriend/girlfriend), <code>spouse</code> (husband/wife). Capitalise the form to capitalise the word.
+            </p>
+            <p>
+              <code>[CharGender]</code> works the same way but follows the <strong>character's</strong> gender (the
+              card's Gender field, or each group member's own), so changing the character's gender rewrites the whole card.
+            </p>
+            <div className="code-example">
+              "[CharGender:They] rubs [CharGender:their] belly and smiles at [Gender:them]."<br/>
+              • female character, he/him persona → "She rubs her belly and smiles at him."<br/>
+              • nonbinary character, she/her persona → "They rub their belly and smile at her."
+            </div>
+            <div className="info-box">
+              <strong>Imported cards:</strong> V2/V3 imports (including the Browse tab) set the character's gender and
+              turn the card's he/she/her/woman… into these tokens wherever it's clear who they refer to. Words that
+              could be about someone else (a named side character, "her brother") are left as written. Cards that play
+              several named characters are split into group members, each with their own gender and description.
+            </div>
           </div>
         )}
       </div>

@@ -7,6 +7,7 @@ import Chat from './pages/Chat';
 // which cuts the main bundle for the page people actually sit in.
 const Settings = React.lazy(() => import('./pages/Settings'));
 const MiniGames = React.lazy(() => import('./pages/MiniGames'));
+const ZonePlay = React.lazy(() => import('./pages/ZonePlay'));
 const Dictionary = React.lazy(() => import('./pages/Dictionary'));
 const Help = React.lazy(() => import('./pages/Help'));
 const CharactersPersonas = React.lazy(() => import('./pages/CharactersPersonas'));
@@ -446,7 +447,7 @@ function App() {
 
   return (
     <div className={`app chat-layout ${isModalOpen ? 'modal-open' : ''}`}>
-      <span className="version-badge">v9.0.2</span>
+      <span className="version-badge">v10.0.0</span>
       {/* Top metallic frame border */}
       <div className="top-frame-border"></div>
 
@@ -541,6 +542,7 @@ function App() {
           } />
           <Route path="/triggers" element={<div className="center-modal-overlay"><Triggers /></div>} />
           <Route path="/minigames" element={<MiniGames />} />
+          <Route path="/zone-play/:zoneId/:saveId" element={<ZonePlay />} />
           <Route path="/dictionary" element={<div className="center-modal-overlay"><Dictionary /></div>} />
           <Route path="/settings" element={
             <div className="center-modal-overlay">

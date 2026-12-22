@@ -1559,7 +1559,7 @@ function Chat() {
                 const into = who === 'player' ? '[Gender] own belly' : `${label}'s belly`;
                 return { id: `ledger-${who}-${device}`, name: `${bike ? '🚲 Bike' : '🫧 Bulb'} → ${who === 'player' ? 'me' : label}`, steps: [{
                   id: nid('ask'), type: 'ask', mode: 'input', prompt: bike ? 'How many strokes?' : 'How many squeezes?',
-                  rows: [{ label: bike ? 'Strokes (200cc each)' : 'Squeezes (50cc each)', type: 'num', min: 1, max: bike ? 40 : 160, def: bike ? 3 : 10 }],
+                  rows: [{ label: bike ? 'Strokes (200cc each)' : 'Squeezes (40cc each)', type: 'num', min: 1, max: bike ? 40 : 160, def: bike ? 3 : 10 }],
                   then: [
                     { id: nid('mp'), type: 'pump', who, state: 'manual', device, count: '[PlayerInput:1]', waitForIt: who === 'player' },
                     { id: nid('msg'), type: 'message', from: 'player', mode: 'ai',

@@ -1365,6 +1365,9 @@
   .character-modal-header { padding: 8px 12px !important; }
   .character-modal-header h3 { font-size: 1.05rem !important; margin: 0; }
   .character-modal-header h3 .section-hint { display: none; }
+  .character-modal-header .char-header-mobile-actions { display: flex; gap: 6px; margin-left: auto; margin-right: 8px; align-items: center; }
+  .character-modal-header .char-header-mobile-actions .btn { padding: 4px 10px; min-height: 32px; }
+  .character-editor-modal > .character-modal-footer { display: none !important; }
   .character-modal-subbar { padding: 4px 12px !important; gap: 8px !important; flex-wrap: nowrap !important; overflow-x: auto; }
   .character-modal-subbar .checkpoint-profile-bar { flex-wrap: nowrap; gap: 4px; }
   .character-modal-subbar select { max-width: 120px; }
