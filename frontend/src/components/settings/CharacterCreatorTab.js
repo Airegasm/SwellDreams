@@ -5,6 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { useError } from '../../context/ErrorContext';
 import { API_BASE } from '../../config';
 import { apiFetch } from '../../utils/api';
+import { ADULTS_ONLY_RULE, checkMinorCues, textOf } from '../../utils/minorCheck';
 import './SettingsTabs.css';
 import './CharacterCreator.css';
 
@@ -487,9 +488,9 @@ function CharacterCreatorTab() {
     const hardLimits = villainMode ? [] : String(activePersona?.hardLimits || '').split('\n').map(x => x.trim()).filter(Boolean);
     if (hardLimits.length) prompt = `${prompt}\n\n=== THE PLAYER'S HARD LIMITS — never include these, anywhere ===\n${hardLimits.join('\n')}\n=== END ===`;
     if (!noGuidance) prompt = `${prompt}\n\nNames: people related by family (siblings, twins, parents, children, cousins, aunts/uncles, spouses) share the SAME last name — reuse the relative's surname exactly. Unrelated people never share one.`;
-    const fullPrompt = !noGuidance && guidanceRef.current
+    const fullPrompt = (!noGuidance && guidanceRef.current
       ? `${prompt}\n\n=== CREATOR'S GUIDANCE — MUST FOLLOW ===\n${guidanceRef.current}\nApply this to WHAT you write (people, relationships, tone, events). Keep the exact output format requested above.\n=== END GUIDANCE ===`
-      : prompt;
+      : prompt) + `\n\n${ADULTS_ONLY_RULE}`;
     const key = `${fmt ? 'f' : 'p'}|${maxTokens}|${fullPrompt}`;
     if (lastRun) {
       const label = stepLabelRef.current || '?';
@@ -1639,7 +1640,7 @@ Scenario:
 ${(scenarios[0] && scenarios[0].text) || ''}
 
 Design [Player] (${newPersonaG.label.toLowerCase()}, ${newPersonaG.pronouns}) so they fit exactly what this story needs${playerOps ? ' — they also handle the pump at times' : ''}. Refer to them as [Player]. Use EXACTLY:
-APPEARANCE: <2 sentences: looks, build, clothing>
+APPEARANCE: <2 sentences: looks, build, face, hair — no clothing>
 PERSONALITY: <6-8 comma-separated traits, then one sentence on how they act in this situation>
 CONTEXT: <one sentence: who they are to ${charName} and why they are in this story>
 VOICE: <one sentence starting with "Speak like", a concrete modern speaking style>
@@ -1659,15 +1660,13 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
         personaDraft = {
           displayName: `${pFirst} ${personaSurnameRef.name.split(' ').pop()}`,
           pronouns: newPersonaG.pronouns,
-          appearance: grab('APPEARANCE'),
+          appearance: [grab('APPEARANCE'), grab('BODY')].filter(Boolean).join('\n'),
           personality: grab('PERSONALITY'),
-          relationshipWithInflation: grab('CONTEXT'),
-          bodyProfile: grab('BODY'),
+          background: grab('CONTEXT'),
           callMe: grab('CALLME'),
           defaultOutfit: grab('OUTFIT'),
           voiceExamples: grab('LINES').split('|').map(x => x.trim()).filter(Boolean).join('\n'),
           hardInstruct: voice,
-          responseContext: '',
           inflationKnowledge: ['curious', 'eager', 'obsessed'].includes(desire) ? 'informed' : 'partial',
           inflationDesire: desire,
           popDesire: pop,
@@ -1675,7 +1674,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           desireToInflateOthers: playerOps ? (['eager', 'obsessed'].includes(desire) ? 'eager' : 'willing') : 'none',
           desireToPopOthers: playerOps && enforceBursting ? 'curious' : 'none',
           attributes: {}, avatar: '', stagedPortraits: {},
-          assignedFlows: [], buttons: [], assignedButtons: [],
+          buttons: [], assignedButtons: [],
           generatedBy: { tool: 'character-creator', forCharacter: charName },
         };
       }
@@ -1854,6 +1853,9 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
 
       // Reroll (or Resume after the card was saved) overwrites the same card instead of making another.
       const updating = lastRun.mode === 'update' && lastRun.savedId;
+      // Adults only: never save a generated card that describes someone under 18.
+      const minor = checkMinorCues(textOf(card));
+      if (minor.level === 'block') throw new Error(`the generated card describes someone under 18 (“${minor.match}”). SwellDreams is adults only — change the guidance or scenario and generate again.`);
       const saved = updating ? { ...(await api.updateCharacter(lastRun.savedId, card) || {}), id: lastRun.savedId } : await api.createCharacter(card);
       lastRun.savedId = saved?.id || lastRun.savedId;
       lastRun.name = charName;
@@ -1870,6 +1872,7 @@ POP: <ONE word — how they feel about popping: terrified, dreading, anxious, re
           .catch((e) => console.warn('[CharacterCreator] could not enable LLM device control:', e));
       }
       let personaMsg = '';
+      if (personaDraft && checkMinorCues(textOf(personaDraft)).level === 'block') { personaDraft = null; personaMsg = ' (persona skipped — it described someone under 18)'; }
       if (personaDraft) {
         try {
           const savedPersona = updating && lastRun.personaId

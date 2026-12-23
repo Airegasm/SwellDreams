@@ -36,6 +36,7 @@ const { createLogger } = require('./utils/logger');
 const { atomicWriteJson } = require('./utils/atomic-write');
 const { isSafeId, assertSafeId } = require('./utils/id-validator');
 const genderTokens = require('./lib/gender-tokens');
+const personaProfile = require('./lib/persona-profile');
 const {
   validateCharacter: mwValidateCharacter,
   validatePersona: mwValidatePersona
@@ -1650,18 +1651,30 @@ function computeTrueCapacityUnrounded() {
 let simPumpTimer = null;
 let simPumpUntil = 0;
 let simPumpNoted = false;
+let simPumpLatched = false;
+// The simulated run sends the same device_on / device_off a real pump does, keyed to the primary
+// pump, so the pump button shows ON (a click sends OFF) and the pump counter runs.
+function simPumpKey() {
+  const pump = getPrimaryPumpDevice(loadData(DATA_FILES.devices) || []);
+  return pump ? { ip: resolveControlId(pump), device: pump } : { ip: 'simulated-pump', device: { label: 'Simulated pump' } };
+}
 function stopSimulatedPump() {
+  const wasOn = !!simPumpTimer || sessionState.simulatedPumpOn;
   if (simPumpTimer) { clearInterval(simPumpTimer); simPumpTimer = null; }
   simPumpUntil = 0;
+  simPumpLatched = false;
   sessionState.simulatedPumpOn = false;
   broadcast('simulated_pump', { active: false });
+  if (wasOn) { const k = simPumpKey(); broadcast('device_off', { ip: k.ip, device: k.device, simulated: true }); }
 }
 function runSimulatedPump(action, seconds, reason) {
   if (action === 'off') { stopSimulatedPump(); return; }
   const secs = Math.max(1, Number(seconds) || 5);
   simPumpUntil = Date.now() + secs * 1000;
   sessionState.simulatedPumpOn = true;
+  simPumpLatched = false;
   broadcast('simulated_pump', { active: true, seconds: secs, reason });
+  { const k = simPumpKey(); broadcast('device_on', { ip: k.ip, device: k.device, simulated: true, durationInfo: { untilType: 'timer', untilValue: secs } }); }
   if (!simPumpNoted) {
     simPumpNoted = true;
     broadcast('trigger_toast', { text: `Pump ${reason === 'no pump configured' ? 'not set up' : 'not reachable'} — simulating (the gauge still fills)`, preset: 'midnight' });
@@ -1671,7 +1684,14 @@ function runSimulatedPump(action, seconds, reason) {
   simPumpTimer = setInterval(() => {
     try {
       if (Date.now() >= simPumpUntil) {
-        if (sessionState.pumpLocked || sessionState.playerIsInflating) simPumpUntil = Date.now() + 5000; // Release Button lock / story latch: runs until switched off
+        if (sessionState.pumpLocked || sessionState.playerIsInflating) { // Release Button lock / story latch: runs until switched off
+          simPumpUntil = Date.now() + 5000;
+          if (!simPumpLatched) { // counter switches from a countdown to an open-ended run
+            simPumpLatched = true;
+            const k = simPumpKey(); broadcast('device_off', { ip: k.ip, device: k.device, simulated: true });
+            broadcast('device_on', { ip: k.ip, device: k.device, simulated: true });
+          }
+        }
         else { stopSimulatedPump(); console.log('[SimPump] OFF (duration reached)'); return; }
       }
       if (typeof isGaugeFrozen === 'function' && isGaugeFrozen()) return;
@@ -2550,7 +2570,7 @@ function loadPersona(personaId) {
   for (const personaPath of [customFolderPath, defaultFolderPath]) {
     if (fs.existsSync(personaPath)) {
       try {
-        const persona = JSON.parse(fs.readFileSync(personaPath, 'utf8'));
+        const persona = personaProfile.normalizePersona(JSON.parse(fs.readFileSync(personaPath, 'utf8')));
         return migratePersonaPortraitMedia(persona);
       } catch (e) {
         console.error(`Error loading persona ${personaId}:`, e);
@@ -2648,7 +2668,7 @@ function loadAllPersonas() {
           const personaPath = path.join(dir, id, 'persona.json');
           if (fs.existsSync(personaPath)) {
             try {
-              const persona = JSON.parse(fs.readFileSync(personaPath, 'utf8'));
+              const persona = personaProfile.normalizePersona(JSON.parse(fs.readFileSync(personaPath, 'utf8')));
               if (seenIds.has(persona.id)) continue; // Skip duplicates (default takes precedence)
               persona._isDefault = isDefault;
               personas.push(persona);
@@ -2665,7 +2685,7 @@ function loadAllPersonas() {
   }
 
   // Also load from old personas.json if it exists (for migration)
-  const oldPersonas = loadData(DATA_FILES.personas) || [];
+  const oldPersonas = (loadData(DATA_FILES.personas) || []).map(personaProfile.normalizePersona);
   for (const persona of oldPersonas) {
     if (!seenIds.has(persona.id)) {
       persona._isDefault = false;
@@ -3892,8 +3912,8 @@ async function migrateNewFieldDefaults() {
     inflationDesire: 'neutral',
     popDesire: 'terrified',
     attributes: {},
-    checkpoints: {},
-    characterCheckpoints: {},
+    // (checkpoints / characterCheckpoints retired — normalizePersona strips them; re-adding here
+    // would rewrite every persona file on every start)
     disposition: 'neutral',
     desireToInflateOthers: 'none',
     desireToPopOthers: 'none'
@@ -5783,27 +5803,17 @@ function activePersonaObj() {
 // repeating the last line once the list runs out.
 const roundNoteList = (t) => (Array.isArray(t) ? t : String(t || '').split(/\n|\s\|\s/)).map(x => String(x).trim()).filter(Boolean);
 const roundNoteAt = (list, i) => (list && list.length ? list[Math.min(Math.max(0, i), list.length - 1)] : '');
-const lines1 = (t) => String(t || '').split('\n').map(x => x.replace(/^[-*•\s]+/, '').trim()).filter(Boolean);
-// "About the player" — who the player IS, carried into every card: body, how to address them, and
-// their Likes / Soft limits / Hard limits (hard limits last, for recency). Never story-specific.
-function buildPersonaProfileBlock(playerName, character) {
+// "About the player" — who the player IS, carried into every card: appearance, background, how to
+// address them, Likes / Soft limits / Hard limits (hard limits last, for recency). Never story-specific.
+// Text lives in lib/persona-profile.js so Zones and every other prompt say it the same way.
+// opts.limitsOnly — just the limits (instructors keep a lean prompt but limits still apply).
+function buildPersonaProfileBlock(playerName, character, opts = {}) {
   const p = activePersonaObj();
   if (!p) return '';
-  // A card can mark its character as ignoring the player's limits — then soft/hard limits are left out.
-  const limitsWaived = !!character?.ignorePlayerLimits;
   const name = playerName || p.displayName || 'the player';
   const sub = (t) => substituteAllVariables(t, { playerName: name, isPromptText: true });
-  const out = [];
-  const body = String(p.bodyProfile || '').trim();
-  if (body || p.bellyShape) out.push(`${name}'s body: ${body ? sub(body) : ''}${body && p.bellyShape ? '; ' : ''}${p.bellyShape ? `as it fills, their belly ${p.bellyShape}` : ''}.`);
-  if (String(p.callMe || '').trim()) out.push(`Characters address ${name} as: ${sub(p.callMe.trim())}.`);
-  if (String(p.avoidNames || '').trim()) out.push(`Never call ${name}: ${sub(p.avoidNames.trim())}.`);
-  const likes = lines1(p.likes), soft = lines1(p.softLimits), hard = lines1(p.hardLimits);
-  if (likes.length) out.push(`${name} enjoys (lean into these when it fits): ${likes.map(sub).join('; ')}.`);
-  if (soft.length && !limitsWaived) out.push(`Soft limits (only with build-up and clear in-story consent): ${soft.map(sub).join('; ')}.`);
-  if (hard.length && !limitsWaived) out.push(`HARD LIMITS — these NEVER happen to ${name}, no matter what any character wants or the story suggests: ${hard.map(sub).join('; ')}.`);
-  if (!out.length) return '';
-  return `\n=== ABOUT ${String(name).toUpperCase()} (always true) ===\n${out.join('\n')}\n=== END ===\n`;
+  // A card can mark its character as ignoring the player's limits — then soft/hard limits are left out.
+  return personaProfile.aboutBlock(p, name, sub, { limitsWaived: !!character?.ignorePlayerLimits, limitsOnly: !!opts.limitsOnly });
 }
 
 // Scene-state field for 'player' | 'base' | memberId. Player emotion lives in sessionState.emotion.
@@ -8351,6 +8361,13 @@ async function sendWelcomeMessage(character, settings) {
       const scenario = getActiveScenario(character);
       if (scenario) {
         systemPrompt += `Scenario: ${substituteVarsWelcome(scenario)}\n\n`;
+      }
+
+      // Who the player is — the welcome used to know only their name (no pronouns, looks or limits).
+      const welcomePersona = activePersonaObj();
+      if (welcomePersona) {
+        systemPrompt += `The player is ${playerName}${welcomePersona.pronouns ? ` (${welcomePersona.pronouns})` : ''}.\n`;
+        systemPrompt += buildPersonaProfileBlock(playerName, character, { limitsOnly: isInstructor(character) }) + '\n';
       }
 
       // Always-on global dictionary, unless this instructor opts out (Use Card Library Only)
@@ -12982,6 +12999,9 @@ function buildActionWrapperContext(character, persona, settings, isPlayerVoice) 
     : `You are ${character.name}. ${sub(character.description)}\n`;
 
   systemPrompt += `\nPersonality: ${isPlayerVoice ? (sub(persona?.personality) || 'a willing participant') : sub(character.personality)}\n`;
+  if (isPlayerVoice) systemPrompt += personaProfile.voiceBlock(persona, playerName, sub);
+  // Who the player is + their limits — short, and limits must hold even in one-off action lines.
+  systemPrompt += personaProfile.aboutBlock(persona, playerName, sub, { limitsWaived: !!character?.ignorePlayerLimits });
 
   // Add current capacity state
   if (sessionState.capacity !== undefined) {
@@ -13027,6 +13047,8 @@ function buildLeanEnhanceContext(character, persona, settings, historyTail = 2) 
   }
   const capacity = Math.round(sessionState.capacity || 0);
   systemPrompt += isGaugeVisible() ? `\nCurrent capacity: ${capacity}%.\n` : `\n${GAUGE_HIDDEN_RULE}\n`;
+  // Enhanced lines still must respect the player's limits (the rest of the persona stays out).
+  systemPrompt += personaProfile.aboutBlock(persona, playerName, sub, { limitsWaived: !!character?.ignorePlayerLimits, limitsOnly: true });
 
   // Short history tail (option B) — just enough recent context for coherence.
   let prompt = '';
@@ -14648,8 +14670,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
       // Include pronouns so the model writing AS the player does not misgender them.
       if (persona.pronouns) systemPrompt += `Pronouns: ${persona.pronouns}\n`;
       if (persona.personality) systemPrompt += `Personality: ${substituteVars(persona.personality)}\n`;
-      if (persona.appearance) systemPrompt += `Appearance: ${substituteVars(persona.appearance)}\n`;
-      if (persona.relationshipWithInflation) systemPrompt += `Additional inflation context: ${substituteVars(persona.relationshipWithInflation)}\n`;
+      // Appearance + background ride the ABOUT block (buildSceneStateBlock below), not repeated here.
       systemPrompt += buildPersonaInflationContext(persona, playerName);
       systemPrompt += '\n';
     }
@@ -14757,8 +14778,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
     if ((mode === 'impersonate' || mode === 'guided_impersonate') && persona) {
       systemPrompt += buildTraitProfile(playerName, { ...(persona.attributes || {}), ...attrOverride('player') }, 'others');
       systemPrompt += buildPersonaDispositionContext(persona, playerName);
-      const vx = lines1(persona.voiceExamples);
-      if (vx.length) systemPrompt += `\nHow ${playerName} talks (examples — match this voice, don't copy them):\n${vx.slice(0, 5).map(x => `- ${substituteAllVariables(x, { playerName, isPromptText: true })}`).join('\n')}\n`;
+      systemPrompt += personaProfile.voiceBlock(persona, playerName, (x) => substituteAllVariables(x, { playerName, isPromptText: true }));
     }
 
     // Inject checkpoints at end (recency = higher LLM priority)
@@ -15598,15 +15618,10 @@ function buildChatContextInner(character, settings, opts = {}) {
     }
     systemPrompt += '.\n';
     if (!isInstructor(character)) {
-      if (activePersona.appearance) {
-        systemPrompt += `Player appearance: ${substituteVars(activePersona.appearance)}\n`;
-      }
       if (activePersona.personality) {
         systemPrompt += `Player personality: ${substituteVars(activePersona.personality)}\n`;
       }
-      if (activePersona.relationshipWithInflation) {
-        systemPrompt += `Player's additional inflation context: ${substituteVars(activePersona.relationshipWithInflation)}\n`;
-      }
+      // Appearance, background, call-me, likes and limits: the ABOUT block (buildSceneStateBlock).
       systemPrompt += buildPersonaInflationContext(activePersona, activePersona.displayName || 'The player');
       systemPrompt += buildPersonaDispositionContext(activePersona, activePersona.displayName || 'The player');
     }
@@ -15624,6 +15639,7 @@ function buildChatContextInner(character, settings, opts = {}) {
     const painLabelsInstr = ['None', 'Minimal', 'Mild', 'Uncomfortable', 'Moderate', 'Distracting', 'Distressing', 'Intense', 'Severe', 'Agonizing', 'Excruciating'];
     const painLabelNow = painLabelsInstr[sessionState.pain || 0] || 'None';
     systemPrompt += `\nCurrent capacity: ${capacityNow}%. Pain: ${painLabelNow} (${sessionState.pain || 0}/10).\n`;
+    systemPrompt += buildPersonaProfileBlock(playerLabel, character, { limitsOnly: true }); // limits apply to instructors too
 
     // Manual pump activity since the last reply. Only CONSUME it on the real reply build (opts
     // .consumePumpContext) — swipes/guided/retries build context too and would otherwise steal it
@@ -16679,7 +16695,8 @@ app.get('/api/personas/:id', (req, res) => {
 // Persona QuickGen - AI-generate persona details
 app.post('/api/personas/quickgen', async (req, res) => {
   try {
-    const { name, pronouns, appearance, personality, relationshipWithInflation } = req.body;
+    const { name, pronouns, appearance, personality } = req.body;
+    const background = req.body.background || req.body.relationshipWithInflation || '';
 
     if (!name || !pronouns) {
       return res.status(400).json({ error: 'Name and pronouns are required' });
@@ -16692,37 +16709,28 @@ app.post('/api/personas/quickgen', async (req, res) => {
       return res.status(400).json({ error: 'LLM not configured. Please set up your AI provider in Settings.' });
     }
 
-    const systemPrompt = `You are a creative character designer for an inflation roleplay story. Generate realistic, detailed persona descriptions.`;
+    const systemPrompt = `You are a creative character designer for an adult inflation roleplay story. Every persona is an adult, 18 or older — never a minor, teenager or student under 18. Generate realistic, detailed persona descriptions.`;
 
-    // Check if there's existing content to reference
-    const hasExistingContent = appearance || personality || relationshipWithInflation;
-
-    let prompt = `Create a persona named "${name}" with pronouns "${pronouns}".`;
-
-    if (hasExistingContent) {
+    let prompt = `Create an adult persona (18+) named "${name}" with pronouns "${pronouns}".`;
+    if (appearance || personality || background) {
       prompt += `\n\nExisting information to reference or refine:`;
       if (appearance) prompt += `\n- Appearance: "${appearance}"`;
       if (personality) prompt += `\n- Personality: "${personality}"`;
-      if (relationshipWithInflation) prompt += `\n- Inflation familiarity: "${relationshipWithInflation}"`;
+      if (background) prompt += `\n- Background: "${background}"`;
     }
 
     prompt += `\n\nGenerate the following three fields:
 
-1. Physical Appearance (approximately 100 tokens): A detailed description considering their gender identity (${pronouns} pronouns). Include body type, height, build, clothing style, distinctive features, and overall aesthetic. ${appearance ? 'Refine the existing description or expand on it.' : 'Create from scratch.'}
+1. Appearance (about 2 sentences): body type, height, build, face, hair, distinctive features. No clothing (outfits are set separately). ${appearance ? 'Refine the existing description.' : 'Create from scratch.'}
 
-2. Personality (approximately 100 characters): Core personality traits, mannerisms, and behavioral tendencies. ${personality ? 'Enhance or refine the existing description.' : 'Create a well-rounded personality.'}
+2. Personality (2-3 sentences): core traits and how they act. ${personality ? 'Refine the existing description.' : 'Create a well-rounded personality.'}
 
-3. Relationship with Inflation: Their knowledge and experience with belly inflation. Consider these aspects:
-   - Familiarity level: Complete novice, curious beginner, experienced practitioner, or expert enthusiast
-   - Practice: Do they actively inflate themselves? Have they tried it? Just heard about it?
-   - Role preference: More dominant/controlling, submissive/receptive, or switch/versatile
-   - Attitude: Excited, nervous, indifferent, skeptical, or enthusiastic
-   ${relationshipWithInflation ? 'Build upon the existing description.' : 'Choose an authentic stance for this character.'}
+3. Background (1-2 sentences): who they are — job, life situation, what brings them into stories like this. Keep it true for ANY story (no specific other characters or places). ${background ? 'Build upon the existing text.' : ''}
 
 Format your response EXACTLY as:
 APPEARANCE: [description]
 PERSONALITY: [description]
-RELATIONSHIP: [description]`;
+BACKGROUND: [description]`;
 
     const result = await llmService.generate({
       prompt,
@@ -16733,13 +16741,13 @@ RELATIONSHIP: [description]`;
     // Parse the LLM response
     const text = result.text.trim();
     const appearanceMatch = text.match(/APPEARANCE:\s*(.+?)(?=PERSONALITY:|$)/s);
-    const personalityMatch = text.match(/PERSONALITY:\s*(.+?)(?=RELATIONSHIP:|$)/s);
-    const relationshipMatch = text.match(/RELATIONSHIP:\s*(.+?)$/s);
+    const personalityMatch = text.match(/PERSONALITY:\s*(.+?)(?=BACKGROUND:|$)/s);
+    const backgroundMatch = text.match(/BACKGROUND:\s*(.+?)$/s);
 
     res.json({
       appearance: appearanceMatch ? appearanceMatch[1].trim() : '',
       personality: personalityMatch ? personalityMatch[1].trim() : '',
-      relationshipWithInflation: relationshipMatch ? relationshipMatch[1].trim() : ''
+      background: backgroundMatch ? backgroundMatch[1].trim() : ''
     });
 
   } catch (err) {
@@ -17938,6 +17946,12 @@ app.post('/api/devices/:ip/off', async (req, res) => {
       (d.ip === deviceIdOrIp && d.childId === childId)
     );
 
+    // Switching the pump off also stops the simulated pump (it runs when the real one isn't
+    // reachable) and ends any latched run — before the real call, which may fail or hang.
+    if (fullDevice?.deviceType === 'PUMP' || fullDevice?.isPrimaryPump) {
+      sessionState.playerIsInflating = false;
+      stopSimulatedPump();
+    }
     // Use fullDevice (with deviceType, calibrationTime) for capacity tracking, fall back to minimal device
     const result = await deviceService.turnOff(deviceIdOrIp, fullDevice || device);
     res.json(result);

@@ -359,7 +359,7 @@ function Chat() {
         : primaryPumpDev.ip)
     : null;
   const primaryPumpStatus = primaryPumpKey ? (pumpStatus || {})[primaryPumpKey] : null;
-  const primaryPumpRunning = !!primaryPumpStatus;
+  const primaryPumpRunning = !!primaryPumpStatus || !!sessionState.simulatedPumpOn; // simulated counts as running
 
   // Reset action page when character changes
   useEffect(() => {

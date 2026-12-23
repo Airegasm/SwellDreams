@@ -22,7 +22,7 @@ function convertV2ToPersona(v2Card) {
     pronouns: inferPronouns(data.personality, data.description),
     appearance: data.description || '',
     personality: data.personality || '',
-    relationshipWithInflation: data.scenario || '',
+    background: data.scenario || '',
     avatar: '', // Will be set during import if PNG
     stagedPortraits: {},
     assignedFlows: [],

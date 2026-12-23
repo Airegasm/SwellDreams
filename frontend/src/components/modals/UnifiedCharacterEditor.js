@@ -11,6 +11,7 @@ import CollapsibleSection from '../common/CollapsibleSection';
 import LoreEntryEditor from '../common/LoreEntryEditor';
 import MediaCropModal from './MediaCropModal';
 import { STAGED_PORTRAIT_RANGES } from '../../utils/stagedPortraits';
+import { confirmAdultsOnly, textOf } from '../../utils/minorCheck';
 import './CharacterEditorModal.css';
 
 /*
@@ -1078,6 +1079,10 @@ Write only the scenario description itself, no explanations.`;
     const data = activeButtonSet
       ? { ...formData, buttonSets: buttonSets.map(s => (s.id === activeButtonSet.id ? { ...s, buttons: formData.buttons || [] } : s)) }
       : formData;
+    // Adults only — check the people on the card (name, description, personality, members, scenarios).
+    const people = [data.name, data.description, data.personality, ...(data.multiChar?.characters || []).flatMap(m => [m.name, m.description, m.personality]),
+      ...textOf((data.stories || []).map(st => [st.scenarios, st.welcomeMessages]))];
+    if (!confirmAdultsOnly(people, 'This character')) return;
     onSave?.(data);
   };
 

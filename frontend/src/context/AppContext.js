@@ -296,6 +296,12 @@ export function AppProvider({ children }) {
         window.dispatchEvent(new CustomEvent('attribute_rolls', { detail: data }));
         break;
 
+      case 'simulated_pump':
+        // The pump wasn't reachable (or isn't set up) and the server is simulating it — the pump
+        // buttons must show it running so a click sends OFF, not another ON.
+        setSessionState(prev => ({ ...prev, simulatedPumpOn: !!data.active }));
+        break;
+
       case 'capacity_update':
         setSessionState(prev => ({
           ...prev,

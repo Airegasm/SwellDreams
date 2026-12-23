@@ -1,39 +1,28 @@
-import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useDraft, getDraftKey } from '../../hooks/useDraft';
+import { confirmAdultsOnly, textOf } from '../../utils/minorCheck';
 import './PersonaEditorModal.css';
 
+// Append b to a unless a already says it (old Body / Additional Notes fold into Appearance / Background).
+const mergeText = (a, b) => { const x = String(a || '').trim(), y = String(b || '').trim(); if (!y) return x; if (!x) return y; return x.toLowerCase().includes(y.toLowerCase()) ? x : `${x}\n${y}`; };
+
 function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
-  const { devices, settings, api, characters } = useApp();
-  // Persona buttons execute against the ACTIVE character, so member pickers (Group Member
-  // Message etc.) list the active card's group. A stale member id degrades gracefully on the
-  // backend (falls back to the group bubble / base character).
-  const activeCardMembers = (characters || []).find(c => c.id === settings?.activeCharacterId)?.multiChar?.characters || [];
-
-  // Helper to filter out flow IDs that no longer exist
-  const validFlowIds = useMemo(() => new Set(), []); // flows retired — legacy ids all filter out
-  const filterValidFlows = useCallback((flowIds) => {
-    if (!flowIds || !Array.isArray(flowIds)) return [];
-    return flowIds.filter(id => validFlowIds.has(id));
-  }, [validFlowIds]);
-
+  const { settings } = useApp();
   // Calculate initial data from persona prop
   const initialData = useMemo(() => {
     if (persona) {
       return {
         displayName: persona.displayName || '',
         pronouns: persona.pronouns || 'they/them',
-        appearance: persona.appearance || '',
+        appearance: mergeText(persona.appearance, persona.bodyProfile),
+        background: mergeText(persona.background, persona.relationshipWithInflation),
         personality: persona.personality || '',
-        responseContext: persona.responseContext || '',
         hardInstruct: persona.hardInstruct || '',
-        relationshipWithInflation: persona.relationshipWithInflation || '',
         inflationKnowledge: persona.inflationKnowledge || 'unaware',
         inflationDesire: persona.inflationDesire || 'neutral',
         popDesire: persona.popDesire || 'terrified',
         painTolerance: persona.painTolerance || 'normal',
-        volumeAt100: persona.volumeAt100 || 0,
-        bodyProfile: persona.bodyProfile || '',
         bellyShape: persona.bellyShape || '',
         callMe: persona.callMe || '',
         avoidNames: persona.avoidNames || '',
@@ -47,12 +36,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
         desireToPopOthers: persona.desireToPopOthers || 'none',
         disposition: persona.disposition || 'neutral',
         avatar: persona.avatar || '',
-        stagedPortraits: persona.stagedPortraits || {},
-        checkpoints: persona.checkpoints || {},
-        characterCheckpoints: persona.characterCheckpoints || {},
-        checkpointTriggers: persona.checkpointTriggers || {},
-        // New fields for buttons and flows
-        assignedFlows: filterValidFlows(persona.assignedFlows),
         buttons: persona.buttons || [],
         assignedButtons: persona.assignedButtons || []
       };
@@ -62,16 +45,13 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
       displayName: '',
       pronouns: 'they/them',
       appearance: '',
+      background: '',
       personality: '',
-      responseContext: '',
       hardInstruct: '',
-      relationshipWithInflation: '',
       inflationKnowledge: 'unaware',
       inflationDesire: 'neutral',
       popDesire: 'terrified',
       painTolerance: 'normal',
-      volumeAt100: 0,
-      bodyProfile: '',
       bellyShape: '',
       callMe: '',
       avoidNames: '',
@@ -85,15 +65,10 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
       desireToPopOthers: 'none',
       disposition: 'neutral',
       avatar: '',
-      stagedPortraits: {},
-      checkpoints: {},
-      characterCheckpoints: {},
-      checkpointTriggers: {},
-      assignedFlows: [],
       buttons: [],
       assignedButtons: []
     };
-  }, [persona, filterValidFlows]);
+  }, [persona]);
 
   // Use draft persistence - survives accidental modal dismissal
   const draftKey = getDraftKey('persona', persona?.id);
@@ -102,23 +77,9 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
   // Tab state
   const [activeTab, setActiveTab] = useState('basic');
 
-  // Button management state
-  const [showButtonForm, setShowButtonForm] = useState(false);
-  const [editingButtonId, setEditingButtonId] = useState(null);
-  const [buttonForm, setButtonForm] = useState({ name: '', buttonId: null, actions: [], enabled: true });
-
-  // Dropdown selections
-  const [selectedButtonToAdd, setSelectedButtonToAdd] = useState('');
-
   const [showCropModal, setShowCropModal] = useState(false);
   const [uploadedImage, setUploadedImage] = useState(null);
   const fileInputRef = React.useRef(null);
-
-  // Staged portraits state
-  const [stagedCropModal, setStagedCropModal] = useState(false);
-  const [stagedUploadedImage, setStagedUploadedImage] = useState(null);
-  const [currentStagedRange, setCurrentStagedRange] = useState(null);
-  const stagedFileInputRefs = useRef({});
 
   // QuickGen state
   const [isGenerating, setIsGenerating] = useState(false);
@@ -131,15 +92,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
       || (llm.endpointStandard === 'openrouter' && llm.openRouterApiKey)
       || llm.endpointStandard === 'aihorde';
   }, [settings?.llm?.llmUrl, settings?.llm?.endpointStandard, settings?.llm?.openRouterApiKey]);
-
-  // Memoize computed values
-  const buttons = useMemo(() => formData.buttons || [], [formData.buttons]);
-
-  // Memoize dropdown options to prevent closing on re-render
-  const availableButtons = useMemo(() => {
-    const assignedButtons = formData.assignedButtons || [];
-    return buttons.filter(b => !assignedButtons.includes(b.buttonId));
-  }, [buttons, formData.assignedButtons]);
 
   // Cleanup: Abort generation on unmount
   useEffect(() => {
@@ -158,10 +110,15 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
       alert('Display name is required');
       return;
     }
+    // A draft restored from before the merge may still carry the old Body / Additional Notes keys.
+    const { bodyProfile, relationshipWithInflation, ...rest } = formData;
+    const data = { ...rest, appearance: mergeText(rest.appearance, bodyProfile), background: mergeText(rest.background, relationshipWithInflation),
+      bodyProfile: '', relationshipWithInflation: '' }; // cleared so the server's merge can't re-add them
+    if (!confirmAdultsOnly(textOf(data), 'This persona')) return;
 
     // Clear draft on successful save
     clearDraft();
-    onSave(formData);
+    onSave(data);
   };
 
   const handleCancel = () => {
@@ -203,27 +160,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
 
 
 
-  const handleStagedCropSave = (croppedImageData) => {
-    if (!currentStagedRange) return;
-    setFormData({
-      ...formData,
-      stagedPortraits: {
-        ...formData.stagedPortraits,
-        [currentStagedRange]: croppedImageData
-      }
-    });
-    setStagedCropModal(false);
-    setStagedUploadedImage(null);
-    setCurrentStagedRange(null);
-  };
-
-  const handleStagedCropCancel = () => {
-    setStagedCropModal(false);
-    setStagedUploadedImage(null);
-    setCurrentStagedRange(null);
-  };
-
-
   // QuickGen handlers
   const handleQuickGen = async () => {
     if (!formData.displayName.trim()) {
@@ -250,7 +186,7 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
           pronouns: formData.pronouns,
           appearance: formData.appearance || '',
           personality: formData.personality || '',
-          relationshipWithInflation: formData.relationshipWithInflation || ''
+          background: formData.background || ''
         }),
         signal: abortControllerRef.current.signal
       });
@@ -265,7 +201,7 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
         ...formData,
         appearance: generated.appearance,
         personality: generated.personality,
-        relationshipWithInflation: generated.relationshipWithInflation
+        background: generated.background
       });
     } catch (err) {
       if (err.name === 'AbortError') {
@@ -326,13 +262,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
           </button>
           <button
             type="button"
-            className={`modal-tab ${activeTab === 'portraits' ? 'active' : ''}`}
-            onClick={() => setActiveTab('portraits')}
-          >
-            Staged Portraits
-          </button>
-          <button
-            type="button"
             className={`modal-tab ${activeTab === 'attributes' ? 'active' : ''}`}
             onClick={() => setActiveTab('attributes')}
           >
@@ -368,16 +297,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                     <option value="they/them">they/them</option>
                     <option value="it/its">it/its</option>
                   </select>
-                </div>
-
-                <div className="form-group">
-                  <label>Physical Appearance</label>
-                  <textarea
-                    value={formData.appearance}
-                    onChange={(e) => setFormData({ ...formData, appearance: e.target.value })}
-                    placeholder="Describe your character's appearance..."
-                    rows={4}
-                  />
                 </div>
 
                 <div className="form-group">
@@ -460,9 +379,9 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                 {/* ---- About you: carried into EVERY card (sent with every reply) ---- */}
                 <h4 style={{ margin: '14px 0 4px' }}>About you <span className="section-hint">— follows you into every card</span></h4>
                 <div className="form-group">
-                  <label>Body</label>
-                  <input type="text" value={formData.bodyProfile || ''} onChange={(e) => setFormData({ ...formData, bodyProfile: e.target.value })}
-                    placeholder="e.g. tall and slim, soft stomach, freckles" />
+                  <label>Appearance <span className="section-hint">— body, face, hair (clothes go in Default outfit)</span></label>
+                  <textarea rows={3} value={formData.appearance || ''} onChange={(e) => setFormData({ ...formData, appearance: e.target.value })}
+                    placeholder={'e.g.\n5\'7", athletic build, soft stomach\nshoulder-length auburn hair, freckles'} />
                   <select value={formData.bellyShape || ''} onChange={(e) => setFormData({ ...formData, bellyShape: e.target.value })} style={{ marginTop: 4 }}>
                     <option value="">Belly shape as it fills — not specified</option>
                     <option value="swells round and forward">Round and forward</option>
@@ -471,6 +390,11 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                     <option value="sits low and heavy">Low and heavy</option>
                     <option value="grows evenly in every direction">Even all round</option>
                   </select>
+                </div>
+                <div className="form-group">
+                  <label>Background <span className="section-hint">— who you are; keep it true for every story</span></label>
+                  <textarea rows={2} value={formData.background || ''} onChange={(e) => setFormData({ ...formData, background: e.target.value })}
+                    placeholder="e.g. a 26-year-old lab tech who volunteers for odd studies to pay rent" />
                 </div>
                 <div className="form-group">
                   <label>What characters call you</label>
@@ -497,14 +421,18 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                   <label>Hard limits <span className="section-hint">— never, on any card</span></label>
                   <textarea rows={2} value={formData.hardLimits || ''} onChange={(e) => setFormData({ ...formData, hardLimits: e.target.value })} placeholder="one per line" />
                 </div>
+
+                {/* ---- Voice: used whenever the AI writes as you (Write as me, guided, event lines, 🪄) ---- */}
+                <h4 style={{ margin: '14px 0 4px' }}>Voice <span className="section-hint">— how the AI sounds when it writes as you</span></h4>
                 <div className="form-group">
-                  <label>Additional Notes (optional)</label>
-                  <textarea
-                    value={formData.relationshipWithInflation}
-                    onChange={(e) => setFormData({ ...formData, relationshipWithInflation: e.target.value })}
-                    placeholder="Any additional context about their relationship with inflation..."
-                    rows={2}
-                  />
+                  <label>Speaking style</label>
+                  <textarea rows={2} value={formData.hardInstruct || ''} onChange={(e) => setFormData({ ...formData, hardInstruct: e.target.value })}
+                    placeholder="e.g. Speak like a nervous, stammering lab tech." />
+                </div>
+                <div className="form-group">
+                  <label>Example lines <span className="section-hint">— 2-5, one per line</span></label>
+                  <textarea rows={3} value={formData.voiceExamples || ''} onChange={(e) => setFormData({ ...formData, voiceExamples: e.target.value })}
+                    placeholder={'"Wait — how much more is that?"\n"I-I\'m fine. Totally fine."'} />
                 </div>
               </div>
 
@@ -549,17 +477,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
                     Remove Avatar
                   </button>
                 )}
-
-                <div className="form-group" style={{ marginTop: '0.75rem' }}>
-                  <label>Hard Instruct</label>
-                  <textarea
-                    rows={2}
-                    value={formData.hardInstruct || ''}
-                    onChange={(e) => setFormData({ ...formData, hardInstruct: e.target.value })}
-                    placeholder="e.g. Speak like a nervous, stammering college student."
-                  />
-                  <p className="section-hint">How this persona speaks. Sent only when you press the Guided Impersonate button, to keep the generated player message in voice.</p>
-                </div>
 
                 {/* QuickGen Box */}
                 {!persona && (
@@ -687,14 +604,6 @@ function PersonaEditorModal({ isOpen, onClose, onSave, persona }) {
         />
       )}
 
-      {/* Staged Portrait Crop Modal */}
-      {stagedCropModal && (
-        <ImageCropModal
-          image={stagedUploadedImage}
-          onSave={handleStagedCropSave}
-          onCancel={handleStagedCropCancel}
-        />
-      )}
     </div>
   );
 }

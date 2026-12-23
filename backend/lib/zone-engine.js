@@ -22,7 +22,8 @@ const NO_MEMORY = { add() { return null; }, async recall() { return []; }, lates
 
 const NO_LORE = { fit: async (t, q, n) => clip(t, n) };
 
-module.exports = function createZoneEngine({ llmService, llmSettings, realPump, realPumpInfo = () => ({ calibrationTime: 0, volume: 8000 }), memory = NO_MEMORY, lore = NO_LORE }) {
+module.exports = function createZoneEngine({ llmService, llmSettings, realPump, realPumpInfo = () => ({ calibrationTime: 0, volume: 8000 }), memory = NO_MEMORY, lore = NO_LORE, libraryPersona = () => null }) {
+  const personaProfile = require('./persona-profile');
   // ---------------------------------------------------------------- state helpers
   function newSave(zone, name, personaId) {
     const chars = {};
@@ -555,6 +556,8 @@ module.exports = function createZoneEngine({ llmService, llmSettings, realPump, 
       const c = person(zone, id);
       const st = save.chars[id];
       const mem = (rec[id] || []).map(e => `- ${memLine(zone, e)}`).join('\n');
+      // Until the story sets an outfit, a persona wears their library Default outfit.
+      const outfit = st.outfit || (c.kind === 'persona' ? String(libraryPersona(c)?.defaultOutfit || '').trim() : '');
       return [
         `### ${c.name}${id === save.activePersonaId ? ' (the player — "you")' : ''}${c.gender ? `, ${c.gender}` : ''}`,
         texts[id]?.desc ?? clip(sub(c.description, c, P), 900),
@@ -566,7 +569,7 @@ module.exports = function createZoneEngine({ llmService, llmSettings, realPump, 
           const signs = over && !st.burst ? signsFor(world, pts) : [];
           return `Belly: ${Math.round(st.capacity)}% full${over ? ` (OVER capacity — ${pts}/${zone.burst?.points ?? 5} burst points)` : ''}${save.squeezing.includes(id) ? ', being squeezed' : ''}${st.burst ? ', HAS BURST' : ''}${signs.length ? `\nVisible signs: ${signs.join('; ')}` : ''}`;
         })(),
-        [st.emotion && `Feeling: ${st.emotion}`, st.outfit && `Wearing: ${st.outfit}`, st.restraint && `Restrained: ${st.restraint}`].filter(Boolean).join(' · '),
+        [st.emotion && `Feeling: ${st.emotion}`, outfit && `Wearing: ${outfit}`, st.restraint && `Restrained: ${st.restraint}`].filter(Boolean).join(' · '),
         `Gear attached: ${describeLoadout(zone, world, save, id)}`,
         st.activity ? `Was: ${st.activity}` : '',
         mem ? `Remembers:\n${mem}` : '',
@@ -825,6 +828,8 @@ Lines:`, 260, 0.2);
     const L = (t, n) => lore.fit(t || '', query, n);
     const [zoneTxt, loreTxt, personaTxt, roomTxt] = await Promise.all([
       L(sub(zone.scenario, null, P), 2500), L(sub(zone.lore, null, P), 3000), L(sub(P?.scenario, null, P), 1500), L(sub(room?.subScenario, null, P), 1500)]);
+    // The player's call-me, likes and soft/hard limits (looks/background come from the zone's copy).
+    const aboutTxt = personaProfile.aboutBlock(libraryPersona(P), P?.name, (t) => sub(t, null, P), { skipLook: true }).trim();
     const texts = {};
     for (const id of sceneIds) {
       const c = person(zone, id);
@@ -843,6 +848,7 @@ Lines:`, 260, 0.2);
       loreTxt ? `# Lore (the parts that matter right now)\n${loreTxt}` : '',
       `# Room: ${room?.name}\n${roomTxt}${room?.furniture?.length ? `\nFurniture: ${room.furniture.map(f => f.name + (f.description ? ` (${clip(f.description, 80)})` : '')).join(', ')}` : ''}`,
       `# People in this scene\n${peopleBlock(zone, world, save, sceneIds, rec, texts)}`,
+      aboutTxt,
       save.chronicle?.text ? `# The story across ${zone.name} so far (the series)\n${save.chronicle.text}` : '',
       save.books?.[ia.roomId]?.text ? `# The story of ${room?.name || 'this room'} so far (this book, ${save.books[ia.roomId].chapters} chapter${save.books[ia.roomId].chapters === 1 ? '' : 's'}; this scene is chapter ${save.books[ia.roomId].chapters + 1})\n${save.books[ia.roomId].text}` : '',
       zoneRec.length ? `# Elsewhere in ${zone.name} (may tie into this scene)\n${zoneRec.map(e => `- ${memLine(zone, e)}`).join('\n')}` : '',
@@ -1319,8 +1325,9 @@ Lines:`, 260, 0.2);
 
   async function enhanceSpeech(zone, save, text) {
     const P = person(zone, save.activePersonaId);
+    const voice = personaProfile.voiceBlock(libraryPersona(P), P?.name, (t) => sub(t, P, P)).trim();
     const out = await llm(`Rewrite a line of dialogue so it sounds like ${P?.name || 'the speaker'} would say it. Keep the meaning and roughly the length. Output only the line, no quotes, no narration.`,
-      `${P?.personality ? `${P.name}'s personality: ${clip(sub(P.personality, P, P), 300)}\n` : ''}Line: ${clip(text, 400)}\nRewritten:`, 90, 0.8);
+      `${P?.personality ? `${P.name}'s personality: ${clip(sub(P.personality, P, P), 600)}\n` : ''}${voice ? `${voice}\n` : ''}Line: ${clip(text, 400)}\nRewritten:`, 90, 0.8);
     return clip(out.split('\n')[0].replace(/^["“]+|["”]+$/g, ''), 400);
   }
 

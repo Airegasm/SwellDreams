@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useError } from '../../context/ErrorContext';
+import { ADULTS_ONLY_RULE, confirmAdultsOnly, textOf } from '../../utils/minorCheck';
 
 // Generate → Persona: make a standalone player persona with the AI (separate from the Character
 // Creator's "also create a persona" option). Fills every persona field — incl. body, belly shape,
@@ -37,11 +38,12 @@ function PersonaGeneratorTab() {
       const fitStory = fit?.stories?.find(x => x.id === fit.activeStoryId) || fit?.stories?.[0];
       const fitScen = fitStory?.scenarios?.find(x => x.id === fitStory.activeScenarioId)?.text || fitStory?.scenarios?.[0]?.text || '';
       const fitBrief = fit ? `\nDesign them to fit THIS story — the main character is ${fit.name}: ${String(fit.description || '').slice(0, 600)}\nScenario: ${String(fitScen).slice(0, 600)}` : '';
-      const prompt = `Create a PLAYER persona for an interactive inflation roleplay app — the person the user plays. They are ${g.label.toLowerCase()} (${g.pronouns}), personality type: ${ptype}, and feel ${desire} about being inflated.${body.trim() ? ` Body: ${body.trim()}.` : ''}${fitBrief}${guidance.trim() ? `\nCreator's guidance (must follow): ${guidance.trim()}` : ''}
+      const prompt = `Create a PLAYER persona for an adult interactive inflation roleplay app — the person the user plays. ${ADULTS_ONLY_RULE} They are ${g.label.toLowerCase()} (${g.pronouns}), personality type: ${ptype}, and feel ${desire} about being inflated.${body.trim() ? ` Body: ${body.trim()}.` : ''}${fitBrief}${guidance.trim() ? `\nCreator's guidance (must follow): ${guidance.trim()}` : ''}
 Use EXACTLY this format, one field per line:
 NAME: <first and last name>
-APPEARANCE: <2 sentences: looks and style>
+APPEARANCE: <2 sentences: looks, face, hair — no clothing>
 BODY: <short: height, build, notable features>
+BACKGROUND: <1 sentence: who they are — age (18+), job, life situation; true for any story>
 BELLY: <ONE of: ${BELLIES.join(' / ')}>
 PERSONALITY: <6-8 comma-separated traits, then one sentence on how they act>
 VOICE: <one sentence starting with "Speak like", a concrete modern speaking style>
@@ -51,7 +53,6 @@ OUTFIT: <what they usually wear>
 LIKES: <3 short comma-separated things they enjoy in a scene>
 POP: <ONE word — how they feel about popping: ${POPS.join(', ')}>
 PAIN: <ONE of: very_low, low, normal, high, very_high — their pain tolerance>
-VOLUME: <a number of cc their belly holds at full capacity, between 3000 and 12000>
 TRAITS: <0-100 each: dominant=N, submissive=N, sadistic=N, masochistic=N, sensual=N, sexual=N>`;
       const r = await api.generateText({ prompt, maxTokens: 520, temperature: 0.8, trimIncomplete: false });
       const t = String(r?.text || '');
@@ -63,10 +64,10 @@ TRAITS: <0-100 each: dominant=N, submissive=N, sadistic=N, masochistic=N, sensua
       setDraft({
         displayName: name,
         pronouns: g.pronouns,
-        appearance: grab('APPEARANCE'),
+        appearance: [grab('APPEARANCE'), grab('BODY')].filter(Boolean).join('\n'),
+        background: grab('BACKGROUND'),
         personality: grab('PERSONALITY'),
         hardInstruct: voice,
-        bodyProfile: grab('BODY'),
         bellyShape: oneOf(grab('BELLY'), BELLIES, ''),
         callMe: grab('CALLME') || name.split(' ')[0],
         defaultOutfit: grab('OUTFIT'),
@@ -76,9 +77,6 @@ TRAITS: <0-100 each: dominant=N, submissive=N, sadistic=N, masochistic=N, sensua
         inflationDesire: desire,
         popDesire: oneOf(grab('POP'), POPS, 'terrified'),
         painTolerance: oneOf(grab('PAIN'), ['very_low', 'very_high', 'low', 'high', 'normal'], 'normal'),
-        volumeAt100: Math.max(0, Math.min(20000, parseInt((grab('VOLUME').match(/\d+/) || [0])[0], 10) || 0)),
-        responseContext: '',
-        relationshipWithInflation: '',
         attributes: Object.fromEntries(['dominant', 'submissive', 'sadistic', 'masochistic', 'sensual', 'sexual']
           .map(k => [k, Math.max(0, Math.min(100, parseInt(((grab('TRAITS').match(new RegExp(`${k}\\s*[=:]\\s*(\\d+)`, 'i')) || [])[1]) || '0', 10)))])
           .filter(([, v]) => v > 0)),
@@ -89,6 +87,7 @@ TRAITS: <0-100 each: dominant=N, submissive=N, sadistic=N, masochistic=N, sensua
   };
 
   const save = async () => {
+    if (!confirmAdultsOnly(textOf(draft), 'This persona')) return;
     try {
       const created = await api.createPersona(draft);
       if (typeof setPersonas === 'function' && created) setPersonas(prev => [...(prev || []), created]);
@@ -133,15 +132,15 @@ TRAITS: <0-100 each: dominant=N, submissive=N, sadistic=N, masochistic=N, sensua
       {draft && (
         <div style={{ marginTop: 14, borderTop: '1px solid var(--border-color, #3d4147)', paddingTop: 10 }}>
           {field('displayName', 'Name')}
-          {field('appearance', 'Appearance', 2)}
-          {field('bodyProfile', 'Body')}
+          {field('appearance', 'Appearance', 3)}
+          {field('background', 'Background', 2)}
           {field('personality', 'Personality', 2)}
           {field('hardInstruct', 'Voice (Hard Instruct)')}
           {field('voiceExamples', 'How they talk (one per line)', 3)}
           {field('callMe', 'What characters call them')}
           {field('defaultOutfit', 'Default outfit')}
           {field('likes', 'Likes (one per line)', 3)}
-          <p className="section-hint">Belly: {draft.bellyShape || 'not specified'} · Desire: {draft.inflationDesire} · Pop: {draft.popDesire} · Pain tolerance: {String(draft.painTolerance).replace('_', ' ')} · Volume: {draft.volumeAt100 ? `${draft.volumeAt100.toLocaleString()} cc` : '—'} · Traits: {Object.entries(draft.attributes || {}).map(([k, v]) => `${k} ${v}`).join(', ') || '—'}. Add soft/hard limits after saving (Personas → edit).</p>
+          <p className="section-hint">Belly: {draft.bellyShape || 'not specified'} · Desire: {draft.inflationDesire} · Pop: {draft.popDesire} · Pain tolerance: {String(draft.painTolerance).replace('_', ' ')} · Traits: {Object.entries(draft.attributes || {}).map(([k, v]) => `${k} ${v}`).join(', ') || '—'}. Add soft/hard limits after saving (Personas → edit).</p>
           <button type="button" className="btn btn-primary" onClick={save}>Save persona</button>
         </div>
       )}

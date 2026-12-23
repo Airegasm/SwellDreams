@@ -21,7 +21,7 @@ export function AutoPumpRows() {
   const playerMaxCc = parseInt(settings?.globalCharacterControls?.playerVolumeAt100, 10) || 8000;
   const pDev = (devices || []).find(d => d.isPrimaryPump === true) || (devices || []).find(d => d.deviceType === 'PUMP');
   const pKey = pDev ? (['govee', 'tuya', 'wyze'].includes(String(pDev.brand || '').toLowerCase()) ? pDev.deviceId : pDev.ip) : null;
-  const playerPumpOn = !!(pKey && (pumpStatus || {})[pKey]);
+  const playerPumpOn = !!(pKey && (pumpStatus || {})[pKey]) || !!sessionState.simulatedPumpOn; // simulated counts as running
   const manual = sessionState.pumpInit === 'manual';
   const playerRow = (
     <div className="auto-pump-row apr-player" key="player">

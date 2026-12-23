@@ -470,7 +470,7 @@ module.exports = function initZones(ctx) {
       if (!p) return res.status(404).json({ error: 'persona not found' });
       const pr = String(p.pronouns || '').toLowerCase();
       c = { kind: 'persona', sourceId: p.id, name: p.displayName || 'Persona', avatar: p.avatar || '',
-        description: [p.appearance, p.relationshipWithInflation].filter(Boolean).join('\n\n'), personality: p.personality || '',
+        description: [p.appearance, p.background].filter(Boolean).join('\n\n'), personality: p.personality || '',
         gender: pr.startsWith('she') ? 'female' : pr.startsWith('he') ? 'male' : pr.startsWith('they') ? 'nonbinary' : '' };
     } else {
       const all = isPerCharStorageActive() ? loadAllCharacters() : (loadData(DATA_FILES.characters) || []);
@@ -498,7 +498,9 @@ module.exports = function initZones(ctx) {
   // ---------------------------------------------------------------- playthroughs (save states)
   const memory = require('./zone-memory')({ zonesDir: ZONES_DIR, embed: ctx.embed || null });
   const lore = require('./zone-lore')({ zonesDir: ZONES_DIR, embed: ctx.embed || null });
-  const engine = require('./zone-engine')({ llmService: ctx.llmService, llmSettings: ctx.llmSettings, realPump: ctx.realPump || (async () => {}), realPumpInfo: ctx.realPumpInfo, memory, lore });
+  const engine = require('./zone-engine')({ llmService: ctx.llmService, llmSettings: ctx.llmSettings, realPump: ctx.realPump || (async () => {}), realPumpInfo: ctx.realPumpInfo, memory, lore,
+    // A zone persona is a copy; its live library persona supplies limits, call-me, likes and voice.
+    libraryPersona: (c) => (c?.kind === 'persona' && c.sourceId ? (loadAllPersonas() || []).find(x => x.id === c.sourceId) || null : null) });
   const savesDir = (zid) => path.join(ZONES_DIR, zid, 'saves');
   const savePath = (zid, sid) => path.join(savesDir(zid), `${sid}.json`);
   // Saves stay in memory while in use so the real-time pump ticker and actions share one object.
@@ -644,7 +646,7 @@ module.exports = function initZones(ctx) {
     if (p) {
       const pr = String(p.pronouns || '').toLowerCase();
       chars.push({ kind: 'persona', sourceId: p.id, id: newId('zc'), roomId: room.id, name: p.displayName || 'Persona', avatar: p.avatar || '', personality: p.personality || '',
-        description: [p.appearance, p.relationshipWithInflation].filter(Boolean).join('\n\n'), gender: pr.startsWith('she') ? 'female' : pr.startsWith('he') ? 'male' : pr.startsWith('they') ? 'nonbinary' : '', inventory: [], equipped: [] });
+        description: [p.appearance, p.background].filter(Boolean).join('\n\n'), gender: pr.startsWith('she') ? 'female' : pr.startsWith('he') ? 'male' : pr.startsWith('they') ? 'nonbinary' : '', inventory: [], equipped: [] });
     }
     const z = saveZone(cleanZone({ id: newId('zone'), name: camp.name, scenario: camp.premise || '', rooms: [room], chars, createdAt: Date.now() }, loadWorld()));
     res.json(z);
