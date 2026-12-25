@@ -1,0 +1,103 @@
+{
+  "engine": {
+    "build": "b13559",
+    "page": "https://github.com/ggml-org/llama.cpp",
+    "license": "MIT, copyright (c) 2023-2026 The ggml authors",
+    "files": {
+      "linux-x64": {
+        "name": "llama-b13559-bin-ubuntu-vulkan-x64.tar.gz",
+        "size": 29481739,
+        "sha256": "54c47b58beee834979eab8ea12c7aa6a79c899b93dce2e9dc19c5991dd9c5a6f",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13559/llama-b13559-bin-ubuntu-vulkan-x64.tar.gz"
+      },
+      "win32-x64": {
+        "name": "llama-b13559-bin-win-vulkan-x64.zip",
+        "size": 31118973,
+        "sha256": "4d21c498e36e6ae685ad5a42deffb3b1824957e4fce7b522069fa341ee137031",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13559/llama-b13559-bin-win-vulkan-x64.zip"
+      }
+    }
+  },
+  "models": [
+    {
+      "id": "cydonia-q3",
+      "name": "Cydonia 24B, compact",
+      "note": "Roleplay model. The smallest option here, with slightly rougher writing.",
+      "family": "cydonia",
+      "page": "https://huggingface.co/TheDrummer/Cydonia-24B-v4.3-GGUF",
+      "license": "No license stated by its author; based on Mistral Small 3.2 (Apache 2.0)",
+      "gpuBytes": 11474082944,
+      "files": [
+        {
+          "name": "Cydonia-24B-v4zg-Q3_K_M.gguf",
+          "url": "https://huggingface.co/TheDrummer/Cydonia-24B-v4.3-GGUF/resolve/5f34e78ac0b8b61671a683b2e094e6f3fe6ae037/Cydonia-24B-v4zg-Q3_K_M.gguf",
+          "size": 11474082944,
+          "sha256": "2a51a42f6145b38b1311c2f71957d0e35e5e7cbc3024b4762209d975219fd151"
+        }
+      ]
+    },
+    {
+      "id": "cydonia-q4",
+      "name": "Cydonia 24B",
+      "note": "Roleplay model. Best with a 16 GB or larger graphics card.",
+      "family": "cydonia",
+      "page": "https://huggingface.co/TheDrummer/Cydonia-24B-v4.3-GGUF",
+      "license": "No license stated by its author; based on Mistral Small 3.2 (Apache 2.0)",
+      "gpuBytes": 14333910144,
+      "files": [
+        {
+          "name": "Cydonia-24B-v4zg-Q4_K_M.gguf",
+          "url": "https://huggingface.co/TheDrummer/Cydonia-24B-v4.3-GGUF/resolve/5f34e78ac0b8b61671a683b2e094e6f3fe6ae037/Cydonia-24B-v4zg-Q4_K_M.gguf",
+          "size": 14333910144,
+          "sha256": "1df364399168f94e32af74a5794617b922b1db7590658a6823c65286c49812d6"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-q2",
+      "name": "Qwen4 35B uncensored, compact",
+      "note": "Smarter and better at following a story. Needs plenty of normal memory too.",
+      "family": "qwen",
+      "page": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license": "Apache 2.0",
+      "gpuBytes": 16161538144,
+      "files": [
+        {
+          "name": "Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf",
+          "url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/resolve/f0341d188c5a9b7b1189705216afc071a94646c7/UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf",
+          "size": 16161538144,
+          "sha256": "d0ddbf1635bbb9fc23172aeb1d9782d3634bab620a6869268a13f3fe01218339"
+        },
+        {
+          "name": "Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf",
+          "url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/resolve/f0341d188c5a9b7b1189705216afc071a94646c7/UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf",
+          "size": 11520258240,
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-q4",
+      "name": "Qwen4 35B uncensored",
+      "note": "The strongest option here, for a 24 GB or larger graphics card or lots of memory.",
+      "family": "qwen",
+      "page": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license": "Apache 2.0",
+      "gpuBytes": 23664328800,
+      "files": [
+        {
+          "name": "Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+          "url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/resolve/f0341d188c5a9b7b1189705216afc071a94646c7/UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+          "size": 23664328800,
+          "sha256": "93808e18f16e4b34ed3a40d016f1eaa4464e520ccc4b247cba1d842d71137f4a"
+        },
+        {
+          "name": "Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf",
+          "url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/resolve/f0341d188c5a9b7b1189705216afc071a94646c7/UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf",
+          "size": 11520258240,
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+        }
+      ]
+    }
+  ]
+}

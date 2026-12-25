@@ -17207,11 +17207,17 @@ app.delete('/api/connection-profiles/:id', (req, res) => {
 });
 
 app.post('/api/connection-profiles/:id/activate', (req, res) => {
+  const settings = activateConnectionProfile(req.params.id);
+  if (!settings) return res.status(404).json({ error: 'Connection profile not found' });
+  if (req.params.id === localAi.PROFILE_ID) localAi.resume(); // the AI on this computer: start it if it is off
+  res.json({ success: true, settings: maskSettingsForResponse(settings) });
+});
+
+// Make a saved profile the connection in use. Returns the new settings, or null if there is no such profile.
+function activateConnectionProfile(profileId) {
   const profiles = loadData(DATA_FILES.connectionProfiles) || [];
-  const profile = profiles.find(p => p.id === req.params.id);
-  if (!profile) {
-    return res.status(404).json({ error: 'Connection profile not found' });
-  }
+  const profile = profiles.find(p => p.id === profileId);
+  if (!profile) return null;
 
   // Decrypt profile for use, then save to settings (re-encrypted)
   const decryptedProfile = decryptConnectionProfile(profile);
@@ -17243,10 +17249,28 @@ app.post('/api/connection-profiles/:id/activate', (req, res) => {
 
   saveData(DATA_FILES.settings, settings);
   broadcast('settings_update', maskSettingsForResponse(settings));
-  res.json({ success: true, settings: maskSettingsForResponse(settings) });
 
   // Detect actual model name from the newly activated endpoint
   detectLlmModel();
+  return settings;
+}
+
+// Run the AI on this computer (optional; see lib/local-ai.js).
+const localAi = require('./lib/local-ai')({
+  app, isSameOriginLocal,
+  activeProfileId: () => loadData(DATA_FILES.settings)?.llm?.activeProfileId || '',
+  activateProfile: (id) => activateConnectionProfile(id),
+  saveAndActivateProfile: (profile) => {
+    const profiles = loadData(DATA_FILES.connectionProfiles) || [];
+    const i = profiles.findIndex(p => p.id === profile.id); const now = Date.now();
+    // Same model as last time: keep the player's own tweaks, only the address can have changed.
+    if (i >= 0 && profiles[i].name === profile.name) profiles[i] = { ...profiles[i], llmUrl: profile.llmUrl, updatedAt: now };
+    else if (i >= 0) profiles[i] = { ...profile, createdAt: profiles[i].createdAt, updatedAt: now };
+    else profiles.push({ ...profile, createdAt: now, updatedAt: now });
+    saveData(DATA_FILES.connectionProfiles, profiles);
+    broadcast('connection_profiles_update', maskConnectionProfiles(profiles));
+    activateConnectionProfile(profile.id);
+  },
 });
 
 // --- Remote Settings ---

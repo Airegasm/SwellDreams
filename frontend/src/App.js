@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
+import NewsModal from './components/NewsModal';
 import { useApp } from './context/AppContext';
 import { useError } from './context/ErrorContext';
 import Chat from './pages/Chat';
@@ -757,6 +758,9 @@ function App() {
           </div>
         </div>
       )}
+
+      {/* News after an update: once, and only after the terms are accepted */}
+      {!showTOS && sessionStorage.getItem('swelldreams_tos_accepted') && <NewsModal />}
 
       {/* Floating Help Panel */}
       <HelpPanel

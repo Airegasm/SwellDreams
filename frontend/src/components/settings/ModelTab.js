@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { useError } from '../../context/ErrorContext';
 import { API_BASE } from '../../config';
 import { apiFetch } from '../../utils/api';
+import LocalAiPanel from './LocalAiPanel';
 import './ModelTab.css';
 
 // Reusable Slider component — the value box is editable. You can type freely (including
@@ -104,6 +105,7 @@ function ModelTab() {
   // Collapsible section states (collapsed by default)
   const [expandedSections, setExpandedSections] = useState({
     connection: true, // Keep connection expanded by default
+    localAi: !!window.history.state?.usr?.localAi, // opened from the announcement
     models: false,
     tokenSettings: false,
     advancedControl: false, // Parent collapsible for KoboldCpp/OpenAI settings
@@ -772,6 +774,18 @@ function ModelTab() {
     }
   };
 
+  // The local AI was turned on or off: the server has already switched the connection, so show that one.
+  const followServerProfile = async () => {
+    try {
+      setConnectionProfiles(await apiFetch(`${API_BASE}/api/connection-profiles`));
+      const now = await apiFetch(`${API_BASE}/api/settings`);
+      const id = now?.llm?.activeProfileId;
+      // Turned off with nothing to go back to: do not "activate" it, that would start it again.
+      if (id === 'local-ai' && (await apiFetch(`${API_BASE}/api/local-ai`)).status !== 'running') { setConnectionStatus('offline'); setModelStatus('Turned off'); return; }
+      if (id) await handleProfileSelect(id);
+    } catch (e) { setModelStatus('Check the connection'); }
+  };
+
   // Save current settings as new profile
   const handleSaveNewProfile = async () => {
     if (!newProfileName.trim()) return;
@@ -865,6 +879,18 @@ function ModelTab() {
     <div className="settings-tab">
       <h2 className="settings-title">Give SwellDreams the Will to Inflate</h2>
       <div className="model-tab">
+        <div className="settings-section-collapsible">
+          <div className="settings-section-header" onClick={() => toggleSection('localAi')}>
+            <span>Run AI on This Computer (optional)</span>
+            <span className="collapse-icon">{expandedSections.localAi ? '▼' : '▶'}</span>
+          </div>
+          {expandedSections.localAi && (
+            <div className="settings-section-content">
+              <LocalAiPanel onReady={() => followServerProfile()} onOff={() => followServerProfile()} />
+            </div>
+          )}
+        </div>
+
         {/* Combined Connection Settings */}
         <div className="settings-section-collapsible">
           <div className="settings-section-header" onClick={() => toggleSection('connection')}>

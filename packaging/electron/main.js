@@ -47,12 +47,23 @@ function startBackend() {
   });
 }
 
-function stopBackend() {
+// Windows has no polite kill: the backend would die before it could switch the pumps off. Ask it first.
+function stopPumps() {
+  return new Promise((resolve) => {
+    const req = http.request(`${APP_URL}/api/emergency-stop`, { method: 'POST', timeout: 8000 }, (res) => { res.resume(); res.on('end', resolve); res.on('error', resolve); });
+    req.on('timeout', () => req.destroy()); req.on('error', () => resolve()); req.end();
+  });
+}
+
+async function stopBackend() {
+  if (backend && process.platform === 'win32') await stopPumps();
   return new Promise((resolve) => {
     if (!backend) return resolve();
     const child = backend;
-    const killTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } }, 4000);
+    // Long enough for the backend's own shutdown (every device off, then the local AI).
+    const killTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } }, 12000);
     child.once('exit', () => { clearTimeout(killTimer); resolve(); });
+    if (process.platform === 'win32') { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }); return; } // /T: the local AI too
     try { child.kill('SIGTERM'); } catch (e) { clearTimeout(killTimer); resolve(); }
   });
 }

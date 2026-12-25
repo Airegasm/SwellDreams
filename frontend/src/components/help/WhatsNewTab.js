@@ -5,6 +5,30 @@ function WhatsNewTab() {
   return (
     <div className="help-tab">
       <div className="help-section">
+        <h2>🎈 What's New</h2>
+        <p className="version-date">December 2026</p>
+      </div>
+
+      <div className="help-section">
+        <h3>🤖 Run the AI on Your Own Computer</h3>
+        <p>
+          SwellDreams can now download an AI model and run it for you, with no separate server and no online
+          service. Open Settings → LLM Backend → Run AI on This Computer. It checks your graphics card and memory
+          and shows which models suit them. It's optional, and works on 64-bit Windows and Linux PCs.
+        </p>
+      </div>
+
+      <div className="help-section">
+        <h3>🎪 Campaigns, Characters and Personas</h3>
+        <div className="feature-list">
+          <div className="feature-item"><strong>Six built-in campaigns:</strong><p>The Bellwether Clinic, The Swell Baths, The Midway After Dark, Blackwood Manor, Station Halcyon and The Velvet Wager.</p></div>
+          <div className="feature-item"><strong>Twelve new characters:</strong><p>Nine solo characters and three groups: Bea &amp; Gus, The Night Shift and Thursday Game Night.</p></div>
+          <div className="feature-item"><strong>Six new personas:</strong><p>Robin, Dr. Priya Raman, Walt, Celeste Duval, Jonah and Nadia Volkov.</p></div>
+          <div className="feature-item"><strong>Editable built-ins:</strong><p>Change any built-in character or persona, and use Restore to get the original back.</p></div>
+        </div>
+      </div>
+
+      <div className="help-section">
         <h2>🎈 What's New in v4.0.0</h2>
         <p className="version-date">Released: April 2026</p>
       </div>
