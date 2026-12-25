@@ -162,6 +162,16 @@ function createRulesEngine(deps) {
     if (run.frames.length >= MAX_FRAMES) { log(`[Rules] '${run.ruleName}' — nesting too deep, branch skipped`); return; }
     run.frames.push({ steps: Array.isArray(steps) ? steps : [], i: 0, loop });
   };
+  // Blank weight = 1; 0 switches a path off.
+  const weightOf = (o) => { const n = o.weight == null || o.weight === '' ? 1 : Number(o.weight); return Number.isFinite(n) ? Math.max(0, n) : 1; };
+  const pickWeighted = (all) => {
+    const opts = all.filter(o => weightOf(o) > 0);
+    const total = opts.reduce((n, o) => n + weightOf(o), 0);
+    let r = Math.random() * total;
+    for (const o of opts) { r -= weightOf(o); if (r <= 0) return o; }
+    return opts[opts.length - 1];
+  };
+  const itemInUse = (who) => (sessionState.activeDevices || []).some(d => d.on === who && (!d.total || (d.used || 0) < d.total));
   const S = (t) => (t == null ? '' : String(sub(String(t))));
 
   // ---------------------------------------------------------------------------------------------
@@ -254,7 +264,17 @@ function createRulesEngine(deps) {
         return;
       }
       case 'item': {
-        await ex({ type: 'story_device', who: s.who || 'player', by: s.by || '', state: s.state === 'off' ? 'off' : 'on', value: s.item || '' });
+        // "Wait its turn": one item per person at a time, so queue behind the one in use instead of
+        // replacing it. Released one run at a time (tick), then this step runs again.
+        const myTurn = run.itemTurn; run.itemTurn = false;
+        const lineUp = [...runs.values()].some(r => r !== run && r.waiting?.kind === 'item_free' && r.waiting.who === (s.who || 'player'));
+        if (s.queue && s.state !== 'off' && (itemInUse(s.who || 'player') || (lineUp && !myTurn))) {
+          run.frames[run.frames.length - 1].i--;
+          run.waiting = { kind: 'item_free', who: s.who || 'player', freeAt: null };
+          return 'wait';
+        }
+        const rounds = s.replies === '' || s.replies == null ? {} : { rounds: Math.max(0, Number(s.replies) || 0) };
+        await ex({ type: 'story_device', who: s.who || 'player', by: s.by || '', state: s.state === 'off' ? 'off' : 'on', value: s.item || '', ...rounds });
         return;
       }
       case 'character': {
@@ -304,12 +324,25 @@ function createRulesEngine(deps) {
       }
       case 'random': {
         if (s.mode === 'chance') { if (Math.random() * 100 < (Number(s.chance) || 0)) pushFrame(run, s.do); return; }
-        const opts = (s.options || []).filter(o => o && Array.isArray(o.do));
+        let opts = (s.options || []).filter(o => o && Array.isArray(o.do));
         if (!opts.length) return;
-        const total = opts.reduce((n, o) => n + Math.max(0, Number(o.weight) || 1), 0);
-        let r = Math.random() * total;
-        for (const o of opts) { r -= Math.max(0, Number(o.weight) || 1); if (r <= 0) { pushFrame(run, o.do); return; } }
-        pushFrame(run, opts[opts.length - 1].do);
+        // "No repeats": like dealing from a deck — nothing comes up twice until all have been used.
+        if (s.noRepeat && s.id && opts.length > 1) {
+          const drawn = st().drawn = st().drawn || {};
+          const all = opts;
+          let used = drawn[s.id] || [];
+          opts = all.filter(o => !used.includes(o.id));
+          if (!opts.length) { // deck used up: reshuffle, but never the same one twice in a row
+            used = [];
+            const last = drawn[s.id][drawn[s.id].length - 1];
+            opts = all.filter(o => o.id !== last);
+          }
+          const o = pickWeighted(opts);
+          drawn[s.id] = [...used, o.id];
+          pushFrame(run, o.do);
+          return;
+        }
+        pushFrame(run, pickWeighted(opts).do);
         return;
       }
       case 'repeat': {
@@ -555,6 +588,7 @@ function createRulesEngine(deps) {
       }
     }
     // Waiting runs
+    let itemReleased = false; // one queued item per tick, and only a reply after the last one came off
     for (const run of [...runs.values()]) {
       const wt = run.waiting;
       if (!wt) continue;
@@ -562,6 +596,10 @@ function createRulesEngine(deps) {
       else if (wt.kind === 'capacity') {
         const keys = wt.who === 'any' ? people.map(p => p.key) : [wt.who];
         if (keys.some(k => (wt.below ? capacityOf(k, card) <= wt.pct : capacityOf(k, card) >= wt.pct))) release(run);
+      } else if (wt.kind === 'item_free') {
+        if (itemInUse(wt.who)) wt.freeAt = null;
+        else if (wt.freeAt === null) wt.freeAt = st().replyCount;
+        else if (!itemReleased && st().replyCount > wt.freeAt) { itemReleased = true; run.itemTurn = true; release(run); }
       } else if (wt.kind === 'condition') {
         let ok = false; try { ok = !!evalCondition(String(wt.cond)); } catch (e) { ok = false; }
         if (ok) release(run);

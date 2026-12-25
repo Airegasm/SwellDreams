@@ -20,7 +20,7 @@
       {
         "from": "../../backend",
         "to": "backend",
-        "filter": ["**/*", "!data/chars/custom/**", "!data/tmp/**", "!node_modules/.cache/**"]
+        "filter": ["**/*", "!data/**", "data/*.template.json", "data/schema-version.json", "data/chars/default/**", "data/personas/default/**", "data/factory/**", "data/skins/**", "data/screenplay/default/**", "data/screenplay/actors/default/**", "!**/*.bak", "!node_modules/.cache/**"]
       },
       {
         "from": "../../frontend/build",

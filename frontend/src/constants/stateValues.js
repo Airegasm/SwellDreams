@@ -146,3 +146,6 @@ export const COMPARISON_OPERATORS = [
   { value: '<=', label: '<= (less or equal)' },
   { value: 'range', label: 'range (between)' }
 ];
+
+// How someone feels about the player overall, coldest to warmest (same list as backend/lib/story-state.js).
+export const ATTITUDES = ['hostile', 'wary', 'neutral', 'warming', 'fond', 'devoted'];

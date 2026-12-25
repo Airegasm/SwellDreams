@@ -36,6 +36,9 @@ const { createLogger } = require('./utils/logger');
 const { atomicWriteJson } = require('./utils/atomic-write');
 const { isSafeId, assertSafeId } = require('./utils/id-validator');
 const genderTokens = require('./lib/gender-tokens');
+const genderForce = require('./lib/force-gender');
+const storyState = require('./lib/story-state');
+const { emphasisToTags, EMPHASIS_RULE } = require('./lib/emphasis');
 const personaProfile = require('./lib/persona-profile');
 const {
   validateCharacter: mwValidateCharacter,
@@ -1652,30 +1655,33 @@ let simPumpTimer = null;
 let simPumpUntil = 0;
 let simPumpNoted = false;
 let simPumpLatched = false;
+let simPumpUntilOff = false; // started from the balloon: runs until switched off, like the real pump
 // The simulated run sends the same device_on / device_off a real pump does, keyed to the primary
 // pump, so the pump button shows ON (a click sends OFF) and the pump counter runs.
 function simPumpKey() {
   const pump = getPrimaryPumpDevice(loadData(DATA_FILES.devices) || []);
   return pump ? { ip: resolveControlId(pump), device: pump } : { ip: 'simulated-pump', device: { label: 'Simulated pump' } };
 }
-function stopSimulatedPump() {
-  const wasOn = !!simPumpTimer || sessionState.simulatedPumpOn;
+function stopSimulatedPump(opts = {}) {
+  const wasOn = !opts.silent && (!!simPumpTimer || sessionState.simulatedPumpOn); // silent: the real pump took over (its device_on stands)
   if (simPumpTimer) { clearInterval(simPumpTimer); simPumpTimer = null; }
   simPumpUntil = 0;
   simPumpLatched = false;
+  simPumpUntilOff = false;
   sessionState.simulatedPumpOn = false;
   broadcast('simulated_pump', { active: false });
   if (wasOn) { const k = simPumpKey(); broadcast('device_off', { ip: k.ip, device: k.device, simulated: true }); }
 }
-function runSimulatedPump(action, seconds, reason) {
+function runSimulatedPump(action, seconds, reason, opts = {}) {
   if (action === 'off') { stopSimulatedPump(); return; }
   const secs = Math.max(1, Number(seconds) || 5);
   simPumpUntil = Date.now() + secs * 1000;
   sessionState.simulatedPumpOn = true;
   simPumpLatched = false;
+  if (opts.untilOff) simPumpUntilOff = true;
   broadcast('simulated_pump', { active: true, seconds: secs, reason });
-  { const k = simPumpKey(); broadcast('device_on', { ip: k.ip, device: k.device, simulated: true, durationInfo: { untilType: 'timer', untilValue: secs } }); }
-  if (!simPumpNoted) {
+  { const k = simPumpKey(); broadcast('device_on', { ip: k.ip, device: k.device, simulated: true, ...(simPumpUntilOff ? {} : { durationInfo: { untilType: 'timer', untilValue: secs } }) }); }
+  if (!simPumpNoted && !opts.quiet) {
     simPumpNoted = true;
     broadcast('trigger_toast', { text: `Pump ${reason === 'no pump configured' ? 'not set up' : 'not reachable'} — simulating (the gauge still fills)`, preset: 'midnight' });
   }
@@ -1684,7 +1690,7 @@ function runSimulatedPump(action, seconds, reason) {
   simPumpTimer = setInterval(() => {
     try {
       if (Date.now() >= simPumpUntil) {
-        if (sessionState.pumpLocked || sessionState.playerIsInflating) { // Release Button lock / story latch: runs until switched off
+        if (simPumpUntilOff || sessionState.pumpLocked || sessionState.playerIsInflating) { // balloon / Release Button lock / story latch: runs until switched off
           simPumpUntil = Date.now() + 5000;
           if (!simPumpLatched) { // counter switches from a countdown to an open-ended run
             simPumpLatched = true;
@@ -3241,6 +3247,8 @@ const DEFAULT_SETTINGS = {
     // Remove stray [bracketed] stage directions/meta the model emits (preserving [pump on] etc. device
     // tags) from both the chat bubble and the stored context. On by default.
     stripBracketsFromReplies: true,
+    // Play every character as this gender whatever the card says: '' (off) | female | male | nonbinary.
+    forceCharacterGender: '',
   },
   globalReminders: [
     {
@@ -4884,7 +4892,7 @@ async function executeTrigger(trigger, source, character, settings) {
         // Set Scene State: one field (emotion / outfit / restraint) for the player, the base
         // character or a group member. Value accepts macros; empty = clear (restraint/outfit) or
         // neutral (emotion). Feeds [Emotion]/[CharEmotion:x]/[Outfit]/... and the SCENE STATE prompt block.
-        const ssField = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId', 'pumpTogether'].includes(trigger.field) ? trigger.field : 'emotion';
+        const ssField = ['emotion', 'outfit', 'restraint', 'pose', 'activity', 'attitude', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId', 'pumpTogether'].includes(trigger.field) ? trigger.field : 'emotion';
         const ssVal = String(substituteAllVariables(String(trigger.value ?? ''), { isPromptText: true }) || '').trim();
         ensureSceneState();
         let ssKey;
@@ -5896,7 +5904,13 @@ function buildSceneStateBlock(character, playerName) {
     const outfit = sceneField(key, 'outfit');
     if (outfit) bits.push(/^(nude|naked|nothing|bare)$/i.test(outfit.trim()) ? 'nude — wearing nothing at all' : `wearing ${outfit}`);
     const restraint = sceneField(key, 'restraint');
-    if (restraint) bits.push(`restrained: ${restraint}`);
+    if (restraint) bits.push(`restrained: ${restraint}${storyState.isPinned(restraint) ? ' (cannot get up or walk away)' : ''}`);
+    const pose = sceneField(key, 'pose');
+    if (pose) bits.push(`position: ${pose}`);
+    const doing = sceneField(key, 'activity');
+    if (doing) bits.push(`doing: ${doing}`);
+    const att = key === 'player' ? '' : sceneField(key, 'attitude');
+    if (att) bits.push(`attitude towards ${playerName || 'the player'}: ${att}`);
     const nozzle = sceneField(key, 'nozzle');
     if (nozzle === 'in') bits.push('the pump nozzle is inserted');
     else if (nozzle === 'out') bits.push('the nozzle is NOT inserted yet (nothing can fill them until it is)');
@@ -5951,7 +5965,7 @@ const PUMP_DEVICES = {
                 operate: 'presses START or STOP, sets the speed with the plus/minus buttons', never: 'squeezing, handle strokes' },
   shower_hose: { label: 'shower hose', desc: 'a detached shower hose fed from the tap; warm running water',
                 operate: 'turns the tap on or off, opens it wider or eases it back for more or less flow', never: 'squeezing, a motor, a dial, air' },
-  helium_tank: { label: 'helium tank', desc: 'a pressurised helium cylinder with a regulator valve; light gas that makes the belly float-tight',
+  helium_tank: { label: 'helium tank', desc: 'a pressurised helium cylinder with a regulator valve; light gas that makes the belly drum-tight',
                 operate: 'cracks the valve open or twists it shut, opens it further for more flow', never: 'squeezing, handle strokes, a motor, liquid' },
 };
 // Liquid pumps carry a fluid (sceneState[key].pumpFluid). Only these devices use it.
@@ -6302,7 +6316,20 @@ const TRACK_EMOTIONS = ['neutral', 'happy', 'excited', 'aroused', 'horny', 'lovi
   'panicked', 'frightened', 'nervous', 'anxious', 'angry', 'sad', 'fearful', 'questioning', 'pained', 'overwhelmed'];
 let _trackBusy = false;
 let _lastTrackedId;
-async function runAutoTracker(card, story, msg) {
+// What happened since the tracker last looked: the player's own messages count too, and so do several
+// replies in a row (groups). Falls back to "since the previous reply" when that message is gone.
+function trackerSegment(hist, msg, prevId) {
+  const end = hist.findIndex(m => m?.id === msg.id);
+  const known = !!prevId && hist.some(m => m?.id === prevId);
+  const seg = [msg];
+  for (let i = end - 1; i >= 0 && seg.length < 6; i--) {
+    const m = hist[i];
+    if (!m || (known ? m.id === prevId : m.sender === 'character')) break;
+    if (m.content && (m.sender === 'player' || m.sender === 'character')) seg.unshift(m);
+  }
+  return seg;
+}
+async function runAutoTracker(card, story, msg, prevId) {
   const st = loadData(DATA_FILES.settings) || {};
   const persona = st.activePersonaId ? loadPersona(st.activePersonaId) : null;
   const mm = card.multiChar?.enabled ? (card.multiChar.characters || []) : [];
@@ -6315,25 +6342,31 @@ async function runAutoTracker(card, story, msg) {
     const dev = (sessionState.activeDevices || []).find(d => d.on === p.key && (!d.total || (d.used || 0) < d.total));
     const nz = sceneField(p.key, 'nozzle');
     const pd = pumpDeviceInfo(sceneField(p.key, 'pumpDevice'));
-    return `- ${p.name}: outfit=${sceneField(p.key, 'outfit') || 'unknown'}; restraint=${sceneField(p.key, 'restraint') || 'none'}; nozzle=${nz === 'in' ? 'in' : nz === 'out' ? 'out' : 'unknown'}; pump=${pd ? pd.label : 'unknown'}; pumped_by=${sceneField(p.key, 'pumpOperator') || 'unknown'}; emotion=${sceneField(p.key, 'emotion')}; device=${dev ? dev.name : 'none'}`;
+    return `- ${p.name}: outfit=${sceneField(p.key, 'outfit') || 'unknown'}; restraint=${sceneField(p.key, 'restraint') || 'none'}; nozzle=${nz === 'in' ? 'in' : nz === 'out' ? 'out' : 'unknown'}; pump=${pd ? pd.label : 'unknown'}; pumped_by=${sceneField(p.key, 'pumpOperator') || 'unknown'}; emotion=${sceneField(p.key, 'emotion')}; position=${sceneField(p.key, 'pose') || 'unknown'}; doing=${sceneField(p.key, 'activity') || 'unknown'}${p.key === 'player' ? '' : `; attitude=${sceneField(p.key, 'attitude') || 'unknown'}`}; device=${dev ? dev.name : 'none'}`;
   }).join('\n');
-  const reply = String(msg.content || '').replace(/\[[^\]\n]*\]/g, '').slice(0, 3000);
-  const systemPrompt = 'You track the physical scene state of a roleplay. Report ONLY changes that the latest reply clearly states happened. Never guess. Output only the lines in the required format.';
+  const pName = people[0].name;
+  const clean = (m) => String(m.content || '').replace(/\[[^\]\n]*\]/g, '').trim();
+  const seg = trackerSegment(sessionState.chatHistory || [], msg, prevId);
+  const said = seg.map(clean).join('\n'); // without the speaker labels: does the text itself name them?
+  const reply = seg
+    .map(m => `${m.sender === 'player' ? pName : (m.characterName || card.name || 'Reply')}: ${clean(m).slice(0, 3000)}`).join('\n\n').slice(-5000);
+  const systemPrompt = 'You track the physical scene state of a roleplay. Report ONLY changes that the latest part of the story clearly states happened. Never guess. Output only the lines in the required format.';
   const prompt = `People: ${people.map(p => p.name).join(', ')}
 Current state:
 ${stateLines}
 ${devices.length ? `Story devices that may be used: ${devices.map(d => d.name).join(', ')}\n` : ''}Allowed emotions: ${TRACK_EMOTIONS.join(', ')}
 
-Latest reply:
+Latest part of the story:
 """
 ${reply}
 """
 
+What ${pName} writes about their own body and clothes happened. What ${pName} writes doing to someone else happened too, unless a later line contradicts it. When things change twice, report how they end up.
 For each clear change write one line: Name | field | value
-fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), pump (the pump hooked up to THIS person: hand bulb, bicycle pump, electric pump, helium tank, enema bag, fluid pump, or shower hose), pumped_by (who works THIS person's pump: a name, or "self"), emotion (one allowed word), device_on (a story device now being used ON this person's body — list it under the person it is used on, never the one holding it), device_off (a story device name), present ("no" ONLY when this person clearly LEAVES the scene in this reply — walks out, is sent away, goes to another room; "yes" when someone who was away comes back or arrives)
+fields: outfit (EVERY clothing item they still have on, comma-separated — e.g. "leggings, sports bra" — or "nude"), restraint (how they are restrained, or "none"), nozzle ("in" or "out"), pump (the pump hooked up to THIS person: hand bulb, bicycle pump, electric pump, helium tank, enema bag, fluid pump, or shower hose), pumped_by (who works THIS person's pump: a name, or "self"), emotion (one allowed word), position (body position and where, under 8 words — e.g. "kneeling on the rug"), doing (what they are busy with now, under 8 words), attitude (how a character now feels about ${pName} OVERALL, only when this part clearly shifts it, never for ${pName}; one of: ${storyState.ATTITUDES.join(', ')}), device_on (a story device now being used ON this person's body — list it under the person it is used on, never the one holding it), device_off (a story device name), present ("no" ONLY when this person clearly LEAVES the scene in this reply — walks out, is sent away, goes to another room; "yes" when someone who was away comes back or arrives)
 If nothing changed, write exactly: NONE
 Lines:`;
-  const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 140, temperature: 0.2, trimIncompleteSentences: false, streaming: false };
+  const llm = { ...(st.llm || DEFAULT_SETTINGS.llm), maxTokens: 240, temperature: 0.2, trimIncompleteSentences: false, streaming: false };
   const r = await llmService.generate({ prompt, systemPrompt, settings: llm });
   const out = String(r?.text || '').trim();
   if (!out || /^none\b/i.test(out)) return;
@@ -6342,14 +6375,29 @@ Lines:`;
     return people.find(p => p.name.toLowerCase() === k || p.name.toLowerCase().split(' ')[0] === k) || null;
   };
   const changes = [];
+  let quiet = false;
   for (const line of out.split('\n')) {
     const parts = line.replace(/^[-*•\s]+/, '').split('|').map(x => x.trim());
     if (parts.length < 3) continue;
     const who = byName(parts[0]);
     const field = parts[1].toLowerCase().replace(/\s+/g, '_');
     let val = parts.slice(2).join('|').trim().replace(/^["']|["'.]$/g, '');
-    if (!who || !val) continue;
-    if (field === 'outfit') {
+    if (!who || !val || /^(unknown|unchanged|same)$/i.test(val)) continue;
+    if (field === 'position' || field === 'pose' || field === 'doing') {
+      // Quiet: they change nearly every reply, so no toast.
+      const f = field === 'doing' ? 'activity' : 'pose';
+      const v = /^(none|nothing)$/i.test(val) ? '' : val.slice(0, 80);
+      if (v === sceneField(who.key, f)) continue;
+      sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), [f]: v };
+      quiet = true;
+    } else if (field === 'attitude') {
+      if (who.key === 'player') continue;
+      const cur = sceneField(who.key, 'attitude');
+      const v = storyState.stepAttitude(cur, val);
+      if (!v || v === cur) continue;
+      sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), attitude: v };
+      if (!cur && v === 'neutral') quiet = true; else changes.push(`${who.name}: ${v} towards ${pName}`);
+    } else if (field === 'outfit') {
       if (/^(nothing|naked|bare)$/i.test(val)) val = 'nude';
       if (val.toLowerCase() === String(sceneField(who.key, 'outfit')).toLowerCase()) continue;
       sessionState.sceneState[who.key] = { ...(sessionState.sceneState[who.key] || {}), outfit: val.slice(0, 160) };
@@ -6396,7 +6444,7 @@ Lines:`;
       const awayNow = new Set(sessionState.awayMembers || []);
       if (gone) {
         // Only when the reply itself says so, and never the last member still able to speak.
-        if (awayNow.has(member.id) || !new RegExp(`\\b${String(who.name).split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(String(msg.content || ''))) continue;
+        if (awayNow.has(member.id) || !new RegExp(`\\b${String(who.name).split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(said)) continue;
         if (mm.filter(m => m?.id && !mutedNow.has(m.id)).length <= 1 && !mutedNow.has(member.id)) continue;
         awayNow.add(member.id); mutedNow.add(member.id);
         changes.push(`${who.name}: left the scene (muted)`);
@@ -6413,7 +6461,7 @@ Lines:`;
       if (!dev) continue;
       // The small tracker model guesses; only act when the reply itself names the device.
       const words = dev.name.toLowerCase().split(/\s+/).filter(w => w.length > 3);
-      const said = String(msg.content || '').toLowerCase();
+      const said = reply.toLowerCase();
       if (!(words.length ? words : [dev.name.toLowerCase()]).some(w => said.includes(w.replace(/s$/, '')))) continue;
       const inUse = (sessionState.activeDevices || []).some(d => d.on === who.key && d.deviceId === dev.id);
       // Already in play on anyone (e.g. a random item the story just brought in) → don't add a second copy
@@ -6431,8 +6479,9 @@ Lines:`;
       }
     }
   }
-  if (!changes.length) return;
+  if (!changes.length && !quiet) return;
   broadcast('scene_state_update', { sceneState: sessionState.sceneState, gaugeVisible: !!sessionState.gaugeVisible, emotion: sessionState.emotion });
+  if (!changes.length) return;
   broadcast('trigger_toast', { text: `📝 ${changes.join(' · ')}`, preset: 'midnight' });
   console.log(`[AutoTrack] ${changes.join(' | ')}`);
 }
@@ -6444,6 +6493,7 @@ setInterval(async () => {
     if (_lastTrackedId === undefined) { _lastTrackedId = last?.id || null; return; } // don't re-track history at startup
     if (!last || last.id === _lastTrackedId) return;
     if (llmState.isGenerating || Date.now() - (last.timestamp || 0) < 1500) return; // let the reply settle first
+    const prevTracked = _lastTrackedId;
     _lastTrackedId = last.id;
     const { card, story } = loadActiveCardAndStory();
     if (!card) return;
@@ -6452,7 +6502,7 @@ setInterval(async () => {
     { const st = loadData(DATA_FILES.settings) || {}; const mb = manualPumpBodies(card, st, 'chars'); if (mb.length) await applyManualPumpingFrom(last.content, mb, card, st, 'char-reply'); }
     await rulesEngine.onCharacterReply(last.content).catch(e => console.error('[Rules] character reply failed:', e?.message || e));
     if (!story?.autoTrack) return;
-    await runAutoTracker(card, story, last);
+    await runAutoTracker(card, story, last, prevTracked);
   } catch (e) {
     console.error('[AutoTrack] failed:', e?.message || e);
   } finally { _trackBusy = false; }
@@ -6866,12 +6916,59 @@ function resolveGenderPronoun(text, pronounSet) {
 // that was inserted without its own substitution (scene state, item notes, event options, lore,
 // scene rules…) still resolves. Never used for authoring calls (Character Creator, 🪄 rewrite) —
 // those deliberately keep [Player] literal. isPromptText: Token Switching never touches prompts.
+// Settings → Global → Character Gender. Prompt builders call playedCard() on the card they're given:
+// a rewritten COPY when the override is on, the card itself when off. Saved cards never change.
+function playedCard(character) {
+  const g = genderForce.forcedGender(loadData(DATA_FILES.settings));
+  return g ? genderForce.forceCardGender(character, g, forcedPlayer().pronouns) : character;
+}
+// Same for one authored line (rule / trigger text) on its way into the chat or prompt.
+function playedLine(text, card) {
+  const settings = loadData(DATA_FILES.settings);
+  const g = genderForce.forcedGender(settings);
+  if (!g || !text) return text;
+  return genderForce.forceLine(text, card || (settings?.activeCharacterId ? loadCharacter(settings.activeCharacterId) : null), g);
+}
+// Who the player is, so a card written for a male reader stops calling a female persona "he".
+function forcedPlayer() {
+  const id = loadData(DATA_FILES.settings)?.activePersonaId;
+  const p = id ? (loadAllPersonas() || []).find(x => x.id === id) : null;
+  return { name: p?.displayName || '', pronouns: p?.pronouns || '', about: `${p?.appearance || ''} ${p?.personality || ''} ${p?.background || ''}` };
+}
+function forcedGenderNote() {
+  const settings = loadData(DATA_FILES.settings);
+  const g = genderForce.forcedGender(settings);
+  const card = g && settings?.activeCharacterId ? loadCharacter(settings.activeCharacterId) : null;
+  if (!card) return bodiesNote(settings, g);
+  const members = card.multiChar?.enabled ? (card.multiChar.characters || []).slice(1).map(m => m?.name) : [];
+  return genderForce.genderDirective([card.name, ...members], g, forcedPlayer()) + bodiesNote(settings, g);
+}
+// Who a finished line is by → how far femaleWording() may correct it. fromPlayer: the persona's line.
+function wordingFor(character, fromPlayer) {
+  try {
+    const settings = loadData(DATA_FILES.settings);
+    const card = character || (settings?.activeCharacterId ? loadCharacter(settings.activeCharacterId) : null);
+    const me = forcedPlayer();
+    const cast = genderForce.cardBodies(card, genderForce.forcedGender(settings));
+    // A group's reply mixes voices, so only the everybody rule can apply to it.
+    return genderForce.wordingScope([{ gender: me.pronouns, about: me.about }, ...cast], fromPlayer ? 0 : cast.length === 1 ? 1 : -1);
+  } catch (e) { return ''; }
+}
+// Everybody's anatomy, with or without the override. The persona's comes from their pronouns.
+function bodiesNote(settings, forced) {
+  const card = settings?.activeCharacterId ? loadCharacter(settings.activeCharacterId) : null;
+  if (card && isInstructor(card)) return '';
+  const me = forcedPlayer();
+  return genderForce.bodyNote([{ name: me.name, gender: me.pronouns }, ...genderForce.cardBodies(card, forced)]);
+}
 const HAS_VAR = /\[[A-Za-z][^\]\r\n]{0,60}\]|\{\{(?:user|char|charCapacity)\}\}/i;
 function finalizePromptVars(ctx) {
   if (!ctx || typeof ctx !== 'object') return ctx;
   const sub = (t) => (typeof t === 'string' && HAS_VAR.test(t) ? substituteAllVariables(t, { isPromptText: true }) : t);
   try {
     if ('systemPrompt' in ctx) ctx.systemPrompt = sub(ctx.systemPrompt);
+    // Guided replies pass through here twice — one gender note is enough.
+    if (typeof ctx.systemPrompt === 'string' && !ctx.systemPrompt.includes('[BODIES.') && !ctx.systemPrompt.includes('[CHARACTER GENDER:')) ctx.systemPrompt += forcedGenderNote();
     if ('prompt' in ctx) ctx.prompt = sub(ctx.prompt);
     if (Array.isArray(ctx.messages)) ctx.messages = ctx.messages.map(m => (m && typeof m.content === 'string' ? { ...m, content: sub(m.content) } : m));
   } catch (e) { console.error('[Vars] final prompt pass failed:', e?.message || e); }
@@ -6922,14 +7019,16 @@ function substituteAllVariables(text, context = {}) {
   // [CharGender] / [CharGender:their] … follow the CHARACTER's gender — the group member's own when
   // this text belongs to a member (matched by name), else the card's.
   if (/\[CharGender[\]:]/i.test(result)) {
+    const forced = genderForce.forcedGender(settings);
+    if (forced) result = genderForce.resolveCharTokens(result, forced);
     let g = context.characterGender;
-    if (g === undefined) {
+    if (!forced && g === undefined) {
       const card = settings?.activeCharacterId ? loadCharacter(settings.activeCharacterId) : null;
       const member = card?.multiChar?.enabled && charName && card.name !== charName
         ? (card.multiChar.characters || []).find(m => m?.name === charName) : null;
       g = member ? member.gender : card?.gender;
     }
-    result = genderTokens.resolveGenderTokens(result, 'CharGender', g || '');
+    if (!forced) result = genderTokens.resolveGenderTokens(result, 'CharGender', g || '');
   }
   if (charName) {
     result = result.replace(/\[Char\]/gi, charName);
@@ -8288,6 +8387,7 @@ function getActiveScenario(character) {
 // Send welcome message (with optional LLM enhancement)
 async function sendWelcomeMessage(character, settings) {
   if (!character) return;
+  character = playedCard(character);
 
   // Check for alternate welcome from new_session flow trigger first
   const alternateWelcome = eventEngine.getAlternateWelcome();
@@ -8585,6 +8685,7 @@ eventEngine.setBroadcast(async (type, data) => {
       console.log('[EventEngine] No active character found for ai_message - skipping');
       return;
     }
+    if (!isPlayerVoice && data.content) data = { ...data, content: playedLine(data.content, activeCharacter) };
 
     // Create placeholder message with "..." - sender depends on target
     const placeholderMessage = {
@@ -10099,7 +10200,7 @@ async function handleWsMessage(ws, type, data) {
 
     case 'scene_state_set': {
       // Live edit from the chat (⚙ → Pump setup): one scene-state field for 'player' | 'base' | memberId.
-      const fld = ['emotion', 'outfit', 'restraint', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId', 'pumpTogether'].includes(data.field) ? data.field : null;
+      const fld = ['emotion', 'outfit', 'restraint', 'pose', 'activity', 'attitude', 'pumpDevice', 'pumpFluid', 'pumpOperator', 'nozzle', 'painTolerance', 'volumeAt100', 'hardwareDeviceId', 'pumpTogether'].includes(data.field) ? data.field : null;
       const key = String(data.target || '');
       if (!fld || !key) break;
       ensureSceneState();
@@ -10186,10 +10287,23 @@ async function handleWsMessage(ws, type, data) {
       }
       const ppDevices = loadData(DATA_FILES.devices) || [];
       const ppPump = getPrimaryPumpDevice(ppDevices);
+      // The simulator starts AT ONCE (the button responds instantly) and runs until the balloon
+      // turns it off. An offline plug takes seconds to time out; if the real pump does answer, it
+      // takes over and the simulator steps aside without a flicker.
+      runSimulatedPump('on', 5, ppPump ? 'pump not reachable' : 'no pump configured', { untilOff: true, quiet: !!ppPump });
       if (ppPump) {
         const id = resolveControlId(ppPump);
-        await deviceService.turnOn(id, ppPump);
+        let ppResult = null;
+        try { ppResult = await deviceService.turnOn(id, ppPump); } catch (e) { ppResult = { error: e?.message || String(e) }; }
         exemptForcedRun(id); // manual on — banks through any freeze until turned off
+        if (!ppResult?.error && !sessionState.simulatedPumpOn) {
+          // Switched off (or stopped at the ceiling) while the plug was answering — keep it off.
+          try { await deviceService.turnOff(id, ppPump); } catch (e) { /* ignore */ }
+          console.log('[SimPump] real pump answered after it was switched off — turned it back off');
+          break;
+        }
+        if (!ppResult?.error && sessionState.simulatedPumpOn) { stopSimulatedPump({ silent: true }); console.log('[SimPump] real pump answered — simulation handed over'); }
+        else if (ppResult?.error && !simPumpNoted) { simPumpNoted = true; broadcast('trigger_toast', { text: 'Pump not reachable — simulating (the gauge still fills)', preset: 'midnight' }); }
         broadcast('ai_device_control', { device: 'pump', action: 'on', deviceName: ppPump.label || ppPump.name || 'Pump' });
       }
       break;
@@ -10837,6 +10951,7 @@ async function handleSwipeMessage(data) {
     if (!isPlayerMsg && isInstructor(activeCharacter)) resultText = stripInstructorRoleplay(resultText);
     // Remove stray [bracketed] meta (device tags preserved for the pass below).
     if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) resultText = stripStrayBrackets(resultText);
+    if (isPlayerMsg) resultText = genderForce.femaleWording(emphasisToTags(resultText), wordingFor(activeCharacter, true));
     if (!isPlayerMsg && rpFormatOn(settings, activeCharacter)) resultText = dedupeReplySentences(enforceRpFormatting(resultText, activeCharacter));
 
     // Process AI device commands (e.g., [pump on], [vibe off]).
@@ -10962,6 +11077,19 @@ function stripInstructorRoleplay(text) {
   // Tidy whitespace left behind.
   t = t.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return t;
+}
+
+// The cleaner chain for a normal chat reply (same steps as guided replies). Must run BEFORE device
+// processing: an echoed device-instruction example must never fire the pump.
+function cleanChatReply(text, character, settings) {
+  if (!text) return text;
+  const kept = stripLeakedDirectives(text);
+  if (!String(kept || '').trim()) return ''; // nothing but leaked instructions: treated as a blank reply
+  let out = kept;
+  if (!isInstructor(character) && settings?.globalCharacterControls?.stripModelScaffolding !== false) out = stripModelScaffolding(out);
+  if (settings?.globalCharacterControls?.stripBracketsFromReplies !== false) out = stripStrayBrackets(out);
+  if (rpFormatOn(settings, character)) out = dedupeReplySentences(enforceRpFormatting(out, character));
+  return String(out || '').trim() ? out : kept;
 }
 
 function stripCrossRoleContent(text, stopSequences = [], isCharacterResponse = true) {
@@ -11359,6 +11487,14 @@ function dedupeReplySentences(text) {
 }
 function enforceRpFormatting(text, character) {
   if (!text || typeof text !== 'string') return text;
+  text = genderForce.femaleWording(text, wordingFor(character, false));
+  text = emphasisToTags(text); // before asterisks are re-wrapped as actions below
+  // Chat Completion turns are sent as "Name: …", so the model often opens with its own name. The
+  // bubble already shows it; only group replies need the label.
+  if (character?.name && !character.multiChar?.enabled) {
+    const own = [character.name, String(character.name).split(' ')[0]].map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    text = text.replace(new RegExp(`^\\s*\\*{0,2}(?:${own})\\*{0,2}\\s*:\\*{0,2}\\s+`), '') || text;
+  }
   const names = [];
   if (character?.name) names.push(character.name);
   for (const m of (character?.multiChar?.characters || [])) if (m?.name) names.push(m.name);
@@ -11915,7 +12051,7 @@ async function handleChatMessage(data) {
         }
 
         // Strip any cross-role content that slipped through
-        finalText = stripCrossRoleContent(result.text, context.stopSequences, true);
+        finalText = cleanChatReply(stripCrossRoleContent(result.text, context.stopSequences, true), activeCharacter, settings);
         aiMessage.content = substituteAllVariables(finalText);
         // Instructors never roleplay — strip asterisk actions / quoted dialogue before
         // it's broadcast (via stream_complete) and saved to history.
@@ -12031,7 +12167,7 @@ async function handleChatMessage(data) {
             settings: llmSettings
           });
         // Strip any cross-role content
-        finalText = stripCrossRoleContent(result.text, context.stopSequences, true);
+        finalText = cleanChatReply(stripCrossRoleContent(result.text, context.stopSequences, true), activeCharacter, settings);
       }
 
       let retryCount = 0;
@@ -12077,7 +12213,7 @@ async function handleChatMessage(data) {
           // fix wrong-speaker/duplicate output, so dropping the name-guards made it worse).
           settings: { ...settings.llm, ...charTokenOverride(activeCharacter), stopSequences: [...(settings.llm?.stopSequences || []), ...(retryContext.stopSequences || [])] }
         });
-        finalText = stripCrossRoleContent(retryResult.text, context.stopSequences, true);
+        finalText = cleanChatReply(stripCrossRoleContent(retryResult.text, context.stopSequences, true), activeCharacter, settings);
       }
 
       console.log('[Chat] Got AI response:', finalText?.substring(0, 50) + '...');
@@ -12967,7 +13103,7 @@ async function handleImpersonateRequest(data) {
     });
 
     // Strip any cross-role content and apply variable substitution
-    let finalText = stripCrossRoleContent(result.text, context.stopSequences, false);
+    let finalText = genderForce.femaleWording(emphasisToTags(stripCrossRoleContent(result.text, context.stopSequences, false)), wordingFor(activeCharacter, true));
     const substitutedText = substituteAllVariables(finalText);
     llmState.isGenerating = false;
     broadcast('generating_stop', {});
@@ -12988,6 +13124,7 @@ async function handleImpersonateRequest(data) {
  * Keeps the LLM focused on the action topic without continuing previous conversation
  */
 function buildActionWrapperContext(character, persona, settings, isPlayerVoice) {
+  character = playedCard(character);
   const playerName = persona?.displayName || 'the player';
   const speakerName = isPlayerVoice ? playerName : character.name;
   // Resolve {{user}}/{{char}}/[Player]/[Char] in card + persona prose (prompt text — no token rules).
@@ -13032,6 +13169,7 @@ Keep responses SHORT and focused (2-3 sentences max).
 // tail for coherence — but none of the full checkpoint/dictionary/device/persona stack, so
 // the enhanced line stays focused on its own text instead of drifting into the scene.
 function buildLeanEnhanceContext(character, persona, settings, historyTail = 2) {
+  character = playedCard(character);
   const playerName = persona?.displayName || 'the player';
   const sub = (t) => substituteAllVariables(t || '', { playerName, characterName: character.name, isPromptText: true });
 
@@ -13645,7 +13783,7 @@ function injMsg(slot, legacy) {
 // it appends/pushes and never resets activeCheckpointInjections (runReplyScopes is the sole
 // per-turn resetter), so callers can compose multiple producers into one reply.
 function deliverTreeMsg(text, llmEnhance, wraps) {
-  const t = (text || '').trim();
+  const t = playedLine((text || '').trim());
   // Verbatim wraps (prepend/append) in-reply: a verbatim message carries them inline; an
   // enhanced one queues them onto pendingReplyWraps so the turn's FINAL reply gets framed.
   // (They used to be silently dropped in-reply — the standalone path always honored them.)
@@ -14523,6 +14661,7 @@ function buildHistoryRepresentations(recentMessages, opts) {
 
   // Filter to displayable turns, preserving order. System notes are excluded UNLESS the
   // system_message action flagged them includeInContext (rendered as a bracketed [System] line).
+  const wording = { player: wordingFor(null, true), character: wordingFor(null, false) };
   const turns = recentMessages.filter(
     m => !m.excludeFromContext && (m.sender !== 'system' || m.includeInContext === true)
   );
@@ -14562,7 +14701,9 @@ function buildHistoryRepresentations(recentMessages, opts) {
     // A group reply already carries its own speaker labels ("Mara: … Daphne: …"). Prefixing the card
     // name on top ("Daphne Fairfax: Mara: …") told the model Daphne said Mara's lines, every reply.
     const selfLabelled = !isPlayerTurn && /^\s*[A-Z][\w'’.-]*(?:[ ][A-Z][\w'’.-]*){0,2}:\s/.test(String(msg.content || ''));
-    const line = selfLabelled ? String(msg.content) : `${name}: ${msg.content}`;
+    // Older replies still hold *stress*; shown as tags so the model doesn't copy the habit.
+    const content = genderForce.femaleWording(emphasisToTags(String(msg.content ?? '')), isPlayerTurn ? wording.player : wording.character);
+    const line = selfLabelled ? content : `${name}: ${content}`;
     flat += `${line}\n`;
 
     // Role is relative to who we are generating AS:
@@ -14601,6 +14742,7 @@ function promptScaffoldTier(settings) {
 }
 
 function buildSpecialContext(mode, guidedText, character, persona, settings, opts = {}) {
+  character = playedCard(character);
   let systemPrompt = '';
   let prompt = '';
 
@@ -14633,7 +14775,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
 
     // At 0% with no pain, minimal instruction needed
     if (capacity <= 0 && painLevel <= 0) {
-      return `\n${subject} belly ${verb} flat and normal. No pain or discomfort.\n`;
+      return `\n${subject} belly is flat and normal. No pain or discomfort.\n`;
     }
 
     let instructions = isGaugeVisible()
@@ -14715,7 +14857,7 @@ function buildSpecialContext(mode, guidedText, character, persona, settings, opt
     // Author note is injected into the chat history at configurable depth (see below).
 
     systemPrompt += `Write ${playerName}'s next response. Stay in character and be descriptive.\n`;
-    systemPrompt += `FORMAT: Use "dialogue in quotes" and *actions in asterisks*. Break longer responses into short paragraphs with line breaks for readability.`;
+    systemPrompt += `FORMAT: Use "dialogue in quotes" and *actions in asterisks*. ${EMPHASIS_RULE} Break longer responses into short paragraphs with line breaks for readability.`;
   } else {
     // Guided response - generate as character
     if (character.multiChar?.enabled) {
@@ -14946,7 +15088,7 @@ function buildMultiCharSystemPrompt(character, playerName, substituteVars) {
   const names = speakable.map(c => c.name).join(', ');
 
   let prompt = `You are a collaborative fiction writer portraying: ${names}.\n`;
-  prompt += `Write realistic, natural roleplay. Use "dialogue in quotes" and *actions/descriptions in asterisks*. Break responses into short paragraphs.\n\n`;
+  prompt += `Write realistic, natural roleplay. Use "dialogue in quotes" and *actions/descriptions in asterisks*. ${EMPHASIS_RULE} Break responses into short paragraphs.\n\n`;
   prompt += `CHARACTERS:\n`;
   for (const c of chars) {
     const pron = genderPronoun(c.gender);
@@ -15513,6 +15655,7 @@ ensureDefaultDictionary();
 // migrateGlobalRemindersToDictionary();
 
 function buildChatContext(character, settings, opts = {}) {
+  character = playedCard(character);
   // Instructors have no depth-0 state note to carry deferred lines, so they keep everything inline.
   _turnNotes = isInstructor(character) ? null : [];
   try { return buildChatContextInner(character, settings, opts); }
@@ -15557,7 +15700,7 @@ function buildChatContextInner(character, settings, opts = {}) {
 
     // At 0% with no pain, minimal instruction needed
     if (capacity <= 0 && painLevel <= 0) {
-      return `\n${subject} belly ${verb} flat and normal. No pain or discomfort.\n`;
+      return `\n${subject} belly is flat and normal. No pain or discomfort.\n`;
     }
 
     let instructions = isGaugeVisible()
@@ -15764,7 +15907,8 @@ function buildChatContextInner(character, settings, opts = {}) {
   if (isInstructor(character)) {
     systemPrompt += `\nRespond ONLY as the instructor speaking aloud: direct commands, corrections, and answers. No "quoted dialogue", no *asterisk actions*, no narration, no prose.\n`;
   } else {
-    systemPrompt += `\nWrite "dialogue" and *actions*. Short paragraphs, natural speech. Show don't tell.\n`;
+    if (settings?.llm?.modelNote?.trim()) systemPrompt += `\n${settings.llm.modelNote.trim()}\n`; // the connection profile's writing note
+    systemPrompt += `\nWrite "dialogue" and *actions*. ${EMPHASIS_RULE} Short paragraphs, natural speech. Show don't tell.\n`;
   }
 
   // Build prompt from recent chat history. A card may override the global depth
@@ -16912,6 +17056,7 @@ app.post('/api/convert/character-card', cardUpload.single('file'), async (req, r
       if (avatarData) convertedCharacter.avatar = avatarData;
       await require('./lib/card-enrich').enrichImportedCharacter(convertedCharacter, { llmService, settings: loadData(DATA_FILES.settings) || {} });
     }
+    require('./lib/card-enrich').applyImportDefaults(convertedCharacter);
     res.json({ success: true, character: convertedCharacter, format: isSwellDImport ? 'swelld' : (characterConverter.detectFormat(characterData) || 'v2') });
   } catch (error) {
     console.error('[Convert] Character card convert failed:', error.message || error);
@@ -19149,8 +19294,10 @@ app.post('/api/campaigns/:id/generate-chapters', async (req, res) => {
 // Zones & World (MUD-style campaigns) — lib/zones.js
 const zones = require('./lib/zones')({ app, DATA_DIR, loadAllCharacters, loadAllPersonas, isPerCharStorageActive, loadData, DATA_FILES, llmService,
   embed: (texts) => (memoryStore.embedder ? memoryStore.embedder(texts) : null), // same embedder as chat memory (Settings → Memory)
-  PUMP_DEVICES, storyDevicesFile: DATA_FILES.storyDevices,
+  PUMP_DEVICES, storyDevicesFile: DATA_FILES.storyDevices, fluids: PUMP_FLUIDS,
+  painOf: (cap, tol) => { const n = painFromCapacity(cap, tol); return { n, label: PAIN_LABELS[n].toLowerCase() }; },
   llmSettings: () => ({ ...DEFAULT_SETTINGS.llm, ...((loadData(DATA_FILES.settings) || {}).llm || {}) }),
+  forcedGender: () => genderForce.forcedGender(loadData(DATA_FILES.settings)),
   // A "real" pump item running on the played persona drives the primary pump through the normal
   // trigger path, so the usual limits, capacity block and emergency stop all apply.
   realPump: async (on, secs) => {
@@ -20240,8 +20387,8 @@ app.post('/api/community/import', async (req, res) => {
     if (buf.length > 300 * 1024 * 1024) return res.status(413).json({ error: 'Card exceeds 300MB' });
     const name = path.basename(new URL(url).pathname) || 'card.png';
     const form = new FormData();
-    form.append('file', new Blob([buf]), name);
-    const r = await fetch('http://127.0.0.1:8889/api/import/character-card', { method: 'POST', body: form });
+    form.append('file', new Blob([buf]), name); // untyped: the importer reads the type from the bytes
+    const r = await fetch(`http://127.0.0.1:${process.env.PORT || 8889}/api/import/character-card`, { method: 'POST', body: form });
     const out = await r.json().catch(() => ({}));
     res.status(r.status).json(out);
   } catch (e) { res.status(500).json({ error: e.message || 'Community import failed' }); }
@@ -20272,7 +20419,7 @@ app.post('/api/card-browser/import', async (req, res) => {
 });
 
 // ---- Card/persona/backup transfer (E1: extracted to lib/card-transfer.js — export/import/backup routes + withBakedMiniGames) ----
-require('./lib/card-transfer')({ app, DATA_FILES, EXPORT_VERSION, _jsonCache, broadcast, broadcastCharacterDelta, cardUpload, characterExporter, cleanupUpload, imageStorage, isLocalRequest, isPerCharStorageActive, isPerFlowStorageActive, loadAllCharacters, loadAllPersonas, loadCharacter, loadData, loadFlows, loadFlowsIndex, loadMiniGames, runDataMigrations, saveCharacter, saveData, saveFlow, savePersonaAsync, listCharMedia, charMediaDir, uuidv4 });
+require('./lib/card-transfer')({ app, DATA_FILES, EXPORT_VERSION, _jsonCache, broadcast, broadcastCharacterDelta, cardUpload, characterExporter, cleanupUpload, imageStorage, isLocalRequest, isPerCharStorageActive, isPerFlowStorageActive, loadAllCharacters, loadAllPersonas, loadCharacter, loadData, loadFlows, loadFlowsIndex, loadMiniGames, runDataMigrations, saveCharacter, saveData, saveFlow, savePersonaAsync, listCharMedia, charMediaDir, uuidv4, CHAR_MEDIA_TYPES, DATA_DIR });
 
 
 // --- Session ---

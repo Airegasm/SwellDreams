@@ -91,3 +91,12 @@
 
 .zr-block.only { border-left: 3px solid #ffb74d; }
 .zr-cond { background: rgba(127,127,127,0.05); border-radius: 6px; padding: 4px 6px; align-items: center; }
+/* Playthrough rows on phones: name on its own line, buttons below with Play filling the space. */
+@media (max-width: 700px) {
+  .zn-save { padding: 8px 0; }
+  .zn-save > span { order: -1; flex: 1 1 100% !important; }
+  .zn-save > .btn { min-height: 42px; min-width: 42px; }
+  .zn-save > .btn-primary { flex: 1; }
+}
+
+.zn-adult-warn { margin: 6px 0; padding: 6px 10px; border-left: 3px solid #e05555; background: rgba(224, 85, 85, 0.12); font-size: 0.85rem; }

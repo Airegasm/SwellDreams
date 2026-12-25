@@ -63,6 +63,7 @@ module.exports = function createZoneMemory({ zonesDir, embed = null }) {
   function persist(save) {
     const k = key(save);
     clearTimeout(writeTimer.get(k));
+    if (save._deleted) return; // work still finishing for a deleted playthrough
     // Coalesce bursts of adds (a scene reply adds several) into one write.
     writeTimer.set(k, setTimeout(() => {
       writeTimer.delete(k);
@@ -97,7 +98,7 @@ module.exports = function createZoneMemory({ zonesDir, embed = null }) {
     const dup = data.entries.find(e => e.text === text && e.iaId === (entry.iaId || '') && e.kind === entry.kind);
     if (dup) { for (const w of entry.who || []) if (!dup.who.includes(w)) dup.who.push(w); if (entry.scope === 'zone') dup.scope = 'zone'; persist(save); return dup; }
     const e = { id: newId(), kind: entry.kind || 'fact', scope: entry.scope === 'zone' ? 'zone' : 'room', text: text.slice(0, 1500), who: [...new Set(entry.who || [])], roomId: entry.roomId || '', ixId: entry.ixId || '',
-      iaId: entry.iaId || '', turn: Number(save.turn) || 0, ts: Date.now(), ...(entry.chapter ? { chapter: entry.chapter, title: String(entry.title || '').slice(0, 120) } : {}), ...(entry.kind === 'promise' ? { open: true } : {}) };
+      iaId: entry.iaId || '', ...(entry.msgId ? { msgId: entry.msgId } : {}), turn: Number(save.turn) || 0, ts: Date.now(), ...(entry.chapter ? { chapter: entry.chapter, title: String(entry.title || '').slice(0, 120) } : {}), ...(entry.kind === 'promise' ? { open: true } : {}) };
     data.entries.push(e);
     if (data.entries.length > MAX_ENTRIES) data.entries.splice(0, data.entries.length - MAX_ENTRIES);
     persist(save);
@@ -110,10 +111,18 @@ module.exports = function createZoneMemory({ zonesDir, embed = null }) {
     const set = new Set(ids);
     return load(save).entries.filter(e => e.kind === 'promise' && e.open && e.who.some(w => set.has(w)));
   }
-  function resolve(save, id) {
+  // What a log message left behind. Editing / rerolling / deleting that message keeps memory in step.
+  function dropMsg(save, msgId, onlyMoment = false) {
+    if (!msgId) return;
+    const data = load(save);
+    data.entries = data.entries.filter(e => e.msgId !== msgId || (onlyMoment && e.kind !== 'moment'));
+    if (!onlyMoment) for (const e of data.entries) if (e.resolvedBy === msgId) { e.open = true; delete e.resolvedTurn; delete e.resolvedBy; }
+    persist(save);
+  }
+  function resolve(save, id, msgId = '') {
     const e = load(save).entries.find(x => x.id === id);
     if (!e || !e.open) return null;
-    e.open = false; e.resolvedTurn = Number(save.turn) || 0;
+    e.open = false; e.resolvedTurn = Number(save.turn) || 0; if (msgId) e.resolvedBy = msgId;
     persist(save);
     return e;
   }
@@ -188,5 +197,5 @@ module.exports = function createZoneMemory({ zonesDir, embed = null }) {
     try { fs.rmSync(file(save.zoneId, save.id), { force: true }); } catch (e) { /* gone */ }
   }
 
-  return { add, recall, latest, openPromises, resolve, remove, list, copy, drop, zoneSince, setScope };
+  return { add, dropMsg, recall, latest, openPromises, resolve, remove, list, copy, drop, zoneSince, setScope };
 };

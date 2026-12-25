@@ -11,7 +11,9 @@
  * holds one thing. The engine owns this state; the LLM only narrates (phase 2).
  */
 const fs = require('fs');
+const { ATTITUDES } = require('./story-state');
 const path = require('path');
+const { saveProblem, refusal } = require('./minor-check');
 const { atomicWriteJson } = require('../utils/atomic-write');
 
 const SLOT_SEED = [
@@ -241,10 +243,13 @@ function cleanZone(z, world) {
       activity: str(c?.activity, 200), ...lo,
       enabled: c?.enabled !== false,
       muted: !!c?.muted, // starts unable to speak (set/unset in play)
+      callBy: ['anyone', 'player'].includes(c?.callBy) || SAFE_ID.test(String(c?.callBy || '')) ? String(c.callBy) : '', // who may call them into another room
       initiative: c?.initiative !== false, // may act on their own in scenes (when the zone allows it)
       emotion: str(c?.emotion, 30), outfit: str(c?.outfit, 200), restraint: str(c?.restraint, 200), // starting scene state
+      attitude: ATTITUDES.includes(c?.attitude) ? c.attitude : '', // starting attitude towards the player
+      painTolerance: ['very_low', 'low', 'high', 'very_high'].includes(c?.painTolerance) ? c.painTolerance : '',
       states: own,
-      ...(c?.kind === 'persona' ? { scenario: str(c?.scenario, 20000), intro: str(c?.intro, 8000) } : {}), // persona: their side of the story
+      ...(c?.kind === 'persona' ? { role: ['gives', 'both'].includes(c?.role) ? c.role : '', scenario: str(c?.scenario, 20000), intro: str(c?.intro, 8000) } : {}), // persona: their side of the story
       status: world.states.some(x => x.id === c?.status) || own.some(x => x.id === c?.status) ? c.status : 'awake',
       pose: world.poses.some(x => x.id === c?.pose) ? c.pose : 'standing',
       burstMod: num(c?.burstMod, 0, -50, 50),
@@ -259,7 +264,6 @@ function cleanZone(z, world) {
   return {
     id: z.id, name: str(z?.name || 'New zone', 80), scenario: str(z?.scenario, 60000), lore: str(z?.lore, 200000), intro: str(z?.intro, 8000),
     burst: { points: num(z?.burst?.points, 5, 0.5, 100), capPercent: num(z?.burst?.capPercent, 130, 100, 300) },
-    flavorLines: z?.flavorLines !== false,              // AI one-liners on small actions
     npcActions: !!z?.npcActions,
     autoTrack: z?.autoTrack !== false,                  // read each scene reply and keep people's state in step (default on)                        // characters may take one real action per scene reply
     wanderChance: num(z?.wanderChance, 0, 0, 100),        // % per turn an idle awake character moves rooms
@@ -443,7 +447,7 @@ module.exports = function initZones(ctx) {
   });
   app.delete('/api/zones/:id', (req, res) => {
     if (!loadZone(req.params.id)) return res.status(404).json({ error: 'zone not found' });
-    for (const k of [...cache.keys()]) if (k.startsWith(`${req.params.id}/`)) { engine.stopAllPumps(cache.get(k)); cache.delete(k); seen.delete(k); }
+    for (const k of [...cache.keys()]) if (k.startsWith(`${req.params.id}/`)) { const sv = cache.get(k); sv._deleted = true; engine.stop(sv, { pumps: true }); engine.stopAllPumps(sv); cache.delete(k); seen.delete(k); }
     fs.rmSync(path.join(ZONES_DIR, req.params.id), { recursive: true, force: true });
     res.json({ success: true });
   });
@@ -483,6 +487,8 @@ module.exports = function initZones(ctx) {
         // The card's own text is the shared setup → zone scenario if the zone has none yet.
         const people = mm.map(m => ({ kind: 'char', sourceId: `${ch.id}:${m.id}`, name: m.name, avatar: av(m.portrait) || av(ch.avatar),
           description: m.description || '', personality: m.personality || '', gender: m.gender || '', burstMod: (Number(ch.charBurstPercent) || 100) - 100 }));
+        const no = underage(people);
+        if (no) return res.status(422).json({ error: no, blocked: true });
         const added = people.map(p => ({ ...p, id: newId('zc'), roomId: roomId || z.startRoomId, capacity: 0, activity: '', inventory: [], equipped: [] }));
         const saved = saveZone(cleanZone({ ...z, scenario: z.scenario || ch.description || '', chars: [...(z.chars || []), ...added] }, loadWorld()));
         return res.json({ zone: saved, added: added.length });
@@ -490,6 +496,8 @@ module.exports = function initZones(ctx) {
       c = { kind: 'char', sourceId: ch.id, name: ch.name, avatar: av(ch.avatar), burstMod: (Number(ch.charBurstPercent) || 100) - 100,
         description: ch.description || '', personality: ch.personality || '', gender: ch.gender || '' };
     }
+    const no = underage([c]);
+    if (no) return res.status(422).json({ error: no, blocked: true });
     const added = { ...c, id: newId('zc'), roomId: roomId || z.startRoomId, capacity: 0, activity: '', inventory: [], equipped: [] };
     const saved = saveZone(cleanZone({ ...z, chars: [...(z.chars || []), added] }, loadWorld()));
     res.json({ zone: saved, added: 1 });
@@ -498,7 +506,7 @@ module.exports = function initZones(ctx) {
   // ---------------------------------------------------------------- playthroughs (save states)
   const memory = require('./zone-memory')({ zonesDir: ZONES_DIR, embed: ctx.embed || null });
   const lore = require('./zone-lore')({ zonesDir: ZONES_DIR, embed: ctx.embed || null });
-  const engine = require('./zone-engine')({ llmService: ctx.llmService, llmSettings: ctx.llmSettings, realPump: ctx.realPump || (async () => {}), realPumpInfo: ctx.realPumpInfo, memory, lore,
+  const engine = require('./zone-engine')({ llmService: ctx.llmService, llmSettings: ctx.llmSettings, forcedGender: ctx.forcedGender, realPump: ctx.realPump || (async () => {}), realPumpInfo: ctx.realPumpInfo, painOf: ctx.painOf, fluids: ctx.fluids, memory, lore,
     // A zone persona is a copy; its live library persona supplies limits, call-me, likes and voice.
     libraryPersona: (c) => (c?.kind === 'persona' && c.sourceId ? (loadAllPersonas() || []).find(x => x.id === c.sourceId) || null : null) });
   const savesDir = (zid) => path.join(ZONES_DIR, zid, 'saves');
@@ -513,7 +521,7 @@ module.exports = function initZones(ctx) {
     if (sv) cache.set(k, sv);
     return sv;
   };
-  function writeSave(sv) { sv.updatedAt = Date.now(); fs.mkdirSync(savesDir(sv.zoneId), { recursive: true }); atomicWriteJson(savePath(sv.zoneId, sv.id), sv); cache.set(`${sv.zoneId}/${sv.id}`, sv); return sv; }
+  function writeSave(sv) { if (sv._deleted) return sv; sv.updatedAt = Date.now(); fs.mkdirSync(savesDir(sv.zoneId), { recursive: true }); atomicWriteJson(savePath(sv.zoneId, sv.id), sv); cache.set(`${sv.zoneId}/${sv.id}`, sv); return sv; }
 
   // Real-time ticker: electric pumps fill people every second while the playthrough is open. If the
   // page stops polling for 30s, every pump in that playthrough is switched off (incl. the real one).
@@ -528,28 +536,60 @@ module.exports = function initZones(ctx) {
   async function liveLoop() {
     for (const [k, t] of seen) {
       const [zid, sid] = k.split('/');
-      const z = loadZone(zid);
-      const sv = z && loadSave(zid, sid);
+      const z0 = loadZone(zid);
+      const sv = z0 && loadSave(zid, sid);
+      const z = castZone(z0, sv);
       if (!sv) { seen.delete(k); continue; }
       const world = worldFor(z);
       if (Date.now() - t > LIVE_TIMEOUT) {
-        if (sv.running.length || sv._realOn) { engine.stopAllPumps(sv); sv.log.push({ t: Date.now(), turn: sv.turn, kind: 'system', text: 'Pumps switched off — the playthrough was closed.' }); writeSave(sv); }
+        if (sv.running.length || sv._realOn) { engine.stopAllPumps(sv); engine.log(sv, 'Pumps switched off — the playthrough was closed.', 'system'); writeSave(sv); }
         seen.delete(k);
         continue;
       }
       if (!engine.isLive(world, sv)) continue;
       const evs = await engine.liveTick(z, world, sv, 1);
-      for (const text of evs) {
-        sv.log.push({ t: Date.now(), turn: sv.turn, kind: /💥/.test(text) ? 'burst' : 'event', text });
-        if (sv.interaction) sv.interaction.messages.push({ kind: 'action', text });
-      }
+      for (const text of evs) engine.log(sv, text, /💥/.test(text) ? 'burst' : 'event');
       writeSave(sv);
     }
   }
+  // Playing as somebody from the persona library: they step into the campaign's persona slot (its room,
+  // gear, role and story stay). The zone itself is never changed; every play call uses this copy.
+  const fromLibrary = (p) => {
+    const pr = String(p.pronouns || '').toLowerCase();
+    return { sourceId: p.id, name: p.displayName || 'Persona', avatar: p.avatar || '', description: [p.appearance, p.background].filter(Boolean).join('\n\n'), personality: p.personality || '',
+      gender: pr.startsWith('she') ? 'female' : pr.startsWith('he') ? 'male' : pr.startsWith('they') ? 'nonbinary' : '', painTolerance: '', outfit: '' };
+  };
+  const castZone = (z, sv) => {
+    if (!z || !sv?.playAs) return z;
+    const p = (loadAllPersonas() || []).find(x => x.id === sv.playAs.libraryId);
+    const as = p ? fromLibrary(p) : sv.playAs.last; // deleted since: carry on as they were
+    if (!as) return z;
+    const slot = (z.chars || []).find(c => c.id === sv.playAs.slot);
+    return { ...z, chars: slot ? z.chars.map(c => (c === slot ? { ...c, ...as } : c)) : [...(z.chars || []), { id: sv.playAs.slot, kind: 'persona', enabled: true, roomId: z.startRoomId, capacity: 0, inventory: [], equipped: [], status: 'awake', pose: 'standing', poseOn: '', ...as }] };
+  };
+  const playAs = (z, libraryId, slotId) => {
+    const p = (loadAllPersonas() || []).find(x => x.id === libraryId);
+    if (!p) throw new Error('persona not found');
+    const ps = (z.chars || []).filter(c => c.kind === 'persona' && c.enabled !== false);
+    const slot = ps.find(c => c.id === slotId) || ps.find(c => c.id === z.startPersonaId) || ps[0];
+    return { libraryId: p.id, slot: slot?.id || 'zc-you', last: fromLibrary(p) };
+  };
+  // Adults only: checked when somebody is brought in and before every play turn (not while typing in the
+  // editor, which autosaves). Returns the message, or ''.
+  const underage = (people) => {
+    for (const c of people || []) {
+      const why = c.enabled === false ? '' : saveProblem({ name: c.name, description: c.description, personality: c.personality, stories: [{ scenarios: [c.scenario, c.intro] }] });
+      if (why) return refusal(why, `“${c.name || 'Someone'}”`);
+    }
+    return '';
+  };
   const locks = new Map(); // one action at a time per save
+  const LOG_SENT = 250; // newest log lines sent with every answer; the rest on request (?all=1)
+  // A conversation you walked out of is summarised into memory after your answer went out.
+  const wrapUp = (z, world, sv) => { engine.finishTalks(z, world, sv).then(did => { if (did) writeSave(sv); }).catch(e => { writeSave(sv); console.log('[Zones] summary postponed:', e.message); }); };
   // The World, plus every person's own states (tagged with their owner) — what play runs on.
   const worldFor = (zone) => { const w = loadWorld(); return { ...w, states: [...w.states, ...(zone.chars || []).flatMap(c => (c.states || []).map(s => ({ ...s, owner: c.id })))] }; };
-  const payload = (zone, world, sv) => ({ zone, world, save: { ...sv, _realOn: undefined }, view: engine.view(zone, world, sv) });
+  const payload = (zone, world, sv) => ({ zone, world, save: { ...sv, _realOn: undefined, undo: undefined, closing: undefined, log: sv.log.slice(-LOG_SENT), logTotal: sv.log.length }, view: engine.view(zone, world, sv) });
 
   app.get('/api/zones/:id/saves', (req, res) => {
     if (!loadZone(req.params.id)) return res.status(404).json({ error: 'zone not found' });
@@ -568,7 +608,14 @@ module.exports = function initZones(ctx) {
       memory.copy(src, cp); // the copy remembers everything the original did, then goes its own way
       return res.json(cp);
     }
-    res.json(writeSave(engine.newSave(z, req.body?.name, req.body?.personaId)));
+    try {
+      const as = req.body?.libraryId ? playAs(z, String(req.body.libraryId), req.body?.personaId) : null;
+      const no = underage(castZone(z, { playAs: as })?.chars);
+      if (no) return res.status(422).json({ error: no, blocked: true });
+      const sv = engine.newSave(castZone(z, { playAs: as }), req.body?.name, as ? as.slot : req.body?.personaId);
+      if (as) sv.playAs = as;
+      res.json(writeSave(sv));
+    } catch (e) { res.status(400).json({ error: e.message }); }
   });
   app.patch('/api/zones/:id/saves/:sid', (req, res) => {
     const sv = loadSave(req.params.id, req.params.sid);
@@ -580,18 +627,22 @@ module.exports = function initZones(ctx) {
     const p = SAFE_ID.test(req.params.sid) ? savePath(req.params.id, req.params.sid) : null;
     if (!p || !fs.existsSync(p)) return res.status(404).json({ error: 'save not found' });
     const sv = loadSave(req.params.id, req.params.sid);
-    if (sv) { engine.stopAllPumps(sv); memory.drop(sv); }
+    if (sv) { sv._deleted = true; engine.stop(sv, { pumps: true }); engine.stopAllPumps(sv); memory.drop(sv); }
     cache.delete(`${req.params.id}/${req.params.sid}`); seen.delete(`${req.params.id}/${req.params.sid}`);
     fs.rmSync(p, { force: true });
     res.json({ success: true });
   });
   app.get('/api/zones/:id/play/:sid', (req, res) => {
-    const z = loadZone(req.params.id);
-    const sv = z && loadSave(z.id, req.params.sid);
+    const z0 = loadZone(req.params.id);
+    const sv = z0 && loadSave(z0.id, req.params.sid);
     if (!sv) return res.status(404).json({ error: 'playthrough not found' });
+    const z = castZone(z0, sv);
     const world = worldFor(z);
     seen.set(`${z.id}/${sv.id}`, Date.now());
-    res.json(payload(z, world, engine.sync(z, sv)));
+    const out = payload(z, world, engine.sync(z, sv));
+    out.busy = !!locks.get(`${z.id}/${sv.id}`);
+    if (req.query.all) out.save.log = sv.log;
+    res.json(out);
   });
   // ---- A playthrough's long-term memory (view / settle a promise / forget one)
   const memSave = (req, res) => { const z = loadZone(req.params.id); const sv = z && loadSave(z.id, req.params.sid); if (!sv) res.status(404).json({ error: 'playthrough not found' }); return sv; };
@@ -603,30 +654,88 @@ module.exports = function initZones(ctx) {
   app.post('/api/zones/:id/play/:sid/act', async (req, res) => {
     const key = `${req.params.id}/${req.params.sid}`;
     if (locks.get(key)) return res.status(409).json({ error: 'still working on the last action' });
-    locks.set(key, true);
+    locks.set(key, 'act');
     try {
-      const z = loadZone(req.params.id);
-      const sv = z && loadSave(z.id, req.params.sid);
+      const z0 = loadZone(req.params.id);
+      const sv = z0 && loadSave(z0.id, req.params.sid);
       if (!sv) return res.status(404).json({ error: 'playthrough not found' });
+      let z = castZone(z0, sv);
       const world = worldFor(z);
       seen.set(`${z.id}/${sv.id}`, Date.now());
-      await engine.act(z, world, sv, req.body || {});
-      writeSave(sv);
+      if (req.body?.type !== 'playAs') { const no = underage(z.chars); if (no) return res.status(422).json({ error: no, blocked: true }); }
+      // Saved even when the AI failed or was stopped: what you said and did has happened.
+      if (req.body?.type === 'playAs') {
+        // Somebody else from the library takes over the body you're playing: same place, gear and story.
+        sv.playAs = playAs(z0, String(req.body.libraryId || ''), sv.activePersonaId);
+        z = castZone(z0, sv);
+        engine.sync(z, sv);
+        sv.activePersonaId = sv.playAs.slot;
+        engine.log(sv, `You are now playing ${sv.playAs.last.name}.`, 'system');
+        writeSave(sv);
+        return res.json(payload(z, world, sv));
+      }
+      try {
+        await engine.act(z, world, sv, req.body || {});
+        if (['input', 'say', 'choose', 'force', 'regenerate'].includes(req.body?.type)) await engine.suggest(z, world, sv).catch(() => {}); // nice to have
+      } finally { engine.idle(sv); writeSave(sv); }
       res.json(payload(z, world, sv));
+      wrapUp(z, world, sv);
     } catch (e) {
       res.status(400).json({ error: e.message });
     } finally { locks.delete(key); }
   });
-  app.post('/api/zones/:id/play/:sid/enhance', async (req, res) => {
+  // Quick pump switch: no turn, no reply, and it doesn't wait for the AI to finish.
+  app.post('/api/zones/:id/play/:sid/pump', async (req, res) => {
     try {
-      const z = loadZone(req.params.id);
-      const sv = z && loadSave(z.id, req.params.sid);
+      const z0 = loadZone(req.params.id);
+      const sv = z0 && loadSave(z0.id, req.params.sid);
       if (!sv) return res.status(404).json({ error: 'playthrough not found' });
-      res.json({ text: await engine.enhanceSpeech(z, engine.sync(z, sv), String(req.body?.text || '')) });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+      const z = castZone(z0, sv);
+      const key = `${z.id}/${sv.id}`;
+      seen.set(key, Date.now());
+      const { charId, instId, on } = req.body || {};
+      try { await engine.switchPump(z, worldFor(z), sv, { charId: String(charId || ''), instId: String(instId || ''), on: !!on }, locks.get(key) !== 'act'); } finally { writeSave(sv); }
+      res.json({ success: true });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post('/api/zones/:id/play/:sid/recap', async (req, res) => {
+    const key = `${req.params.id}/${req.params.sid}`;
+    if (locks.get(key)) return res.status(409).json({ error: 'still working on the last action' });
+    locks.set(key, true);
+    try {
+      const z0 = loadZone(req.params.id);
+      const sv = z0 && loadSave(z0.id, req.params.sid);
+      if (!sv) return res.status(404).json({ error: 'playthrough not found' });
+      const z = castZone(z0, sv);
+      seen.set(key, Date.now());
+      try { res.json({ text: await engine.recap(z, worldFor(z), engine.sync(z, sv)) }); } finally { engine.idle(sv); writeSave(sv); }
+    } catch (e) { res.status(400).json({ error: e.message }); } finally { locks.delete(key); }
+  });
+  // Writes your next line for you (from optional notes) and hands it back for the text box.
+  app.post('/api/zones/:id/play/:sid/impersonate', async (req, res) => {
+    const key = `${req.params.id}/${req.params.sid}`;
+    if (locks.get(key)) return res.status(409).json({ error: 'still working on the last action' });
+    locks.set(key, true);
+    try {
+      const z0 = loadZone(req.params.id);
+      const sv = z0 && loadSave(z0.id, req.params.sid);
+      if (!sv) return res.status(404).json({ error: 'playthrough not found' });
+      let z = castZone(z0, sv);
+      const no = underage(z.chars);
+      if (no) return res.status(422).json({ error: no, blocked: true });
+      engine.clearStop(sv);
+      seen.set(key, Date.now());
+      try { res.json({ text: await engine.impersonate(z, worldFor(z), engine.sync(z, sv), String(req.body?.guidance || '').trim(), { target: req.body?.to || null }) }); } finally { engine.idle(sv); }
+    } catch (e) { res.status(400).json({ error: e.message }); } finally { locks.delete(key); }
+  });
+  app.post('/api/zones/:id/play/:sid/stop', (req, res) => {
+    const sv = loadSave(req.params.id, req.params.sid);
+    if (!sv) return res.status(404).json({ error: 'playthrough not found' });
+    if (req.body?.pumps) { engine.stopAllPumps(sv); engine.log(sv, 'Emergency stop: every pump is off.', 'system'); writeSave(sv); }
+    if (locks.get(`${req.params.id}/${req.params.sid}`)) { engine.stop(sv, { pumps: !!req.body?.pumps }); ctx.llmService?.abortAllRequests?.(); }
+    res.json({ success: true });
   });
 
-  // Classic campaign → zone (one room, its characters, premise as the scenario). The campaign stays.
   app.post('/api/campaigns/:id/to-zone', (req, res) => {
     const camp = (loadData(DATA_FILES.campaigns) || []).find(c => c.id === req.params.id);
     if (!camp) return res.status(404).json({ error: 'campaign not found' });
@@ -648,6 +757,8 @@ module.exports = function initZones(ctx) {
       chars.push({ kind: 'persona', sourceId: p.id, id: newId('zc'), roomId: room.id, name: p.displayName || 'Persona', avatar: p.avatar || '', personality: p.personality || '',
         description: [p.appearance, p.background].filter(Boolean).join('\n\n'), gender: pr.startsWith('she') ? 'female' : pr.startsWith('he') ? 'male' : pr.startsWith('they') ? 'nonbinary' : '', inventory: [], equipped: [] });
     }
+    const no = underage(chars);
+    if (no) return res.status(422).json({ error: no, blocked: true });
     const z = saveZone(cleanZone({ id: newId('zone'), name: camp.name, scenario: camp.premise || '', rooms: [room], chars, createdAt: Date.now() }, loadWorld()));
     res.json(z);
   });

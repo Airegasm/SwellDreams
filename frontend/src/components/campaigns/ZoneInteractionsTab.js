@@ -116,7 +116,7 @@ export default function ZoneInteractionsTab({ zone, world, patch, focus }) {
                 </div>
               ))}
               <button type="button" className="btn btn-sm btn-secondary" onClick={() => setIx({ completeWhen: [...(sel.completeWhen || []), { who: sel.members[0] || 'persona', percent: 120 }] })}>+ Capacity checkpoint</button>
-              <p className="section-hint">Any one checkpoint completes it. For anything else (a choice, an item fitted, a turn), use a Story Rule with the step “Complete an interaction”. There's also a ✔ Mark done button in the scene.</p>
+              <p className="section-hint">Any one checkpoint completes it. For anything else (a choice, an item fitted, a turn), use a Campaign Rule with the step “Complete an interaction”. There's also a ✔ Mark done button in the scene.</p>
               <div className="zr-grid">
                 <label className="zn-inline">Offered once completed?
                   <select value={sel.once === false ? 'again' : 'once'} onChange={(e) => setIx({ once: e.target.value === 'once' })}>

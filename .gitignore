@@ -104,3 +104,13 @@ backend/data/.story-devices-seed-rev
 # Long-term memory + campaigns (user data)
 backend/data/memory/
 backend/data/campaigns.json
+
+# Hand-made copies of data files (settings/profile copies hold API keys)
+backend/data/*.pre-*
+backend/data/*.tgz
+backend/data/chars/*.tgz
+
+# World, zones and shared rules (user data)
+backend/data/world.json
+backend/data/zones/
+backend/data/rules-library.json

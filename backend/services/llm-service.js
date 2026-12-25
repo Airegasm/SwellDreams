@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS = {
   contextTokens: 8192,
   streaming: false,
   trimIncompleteSentences: true,
+  enableThinking: false,   // llama.cpp chat mode: let reasoning models think before replying
   temperature: 0.92,
   topK: 0,
   topP: 0.92,
@@ -510,6 +511,17 @@ function buildChatCompletionRequest(messages, settings) {
     // OpenAI allows up to 4 stop sequences — prioritize injected cross-role
     // guards over the static defaults before truncating.
     body.stop = capStopSequences(settings.stopSequences, 4);
+  }
+
+  // llama-server's chat endpoint takes the same native fields as /completion, so send exactly what
+  // text mode sends (min-p, rep-pen, DRY, XTC, top-k 0, seed, grammar, token bans, every stop
+  // sequence). Left out, the server silently falls back to its own defaults with DRY OFF.
+  if (settings.endpointStandard === 'llamacpp') {
+    const { prompt: _p, n_predict: _n, stream: _s, special: _sp, ...native } = buildLlamaCppRequest('', settings);
+    Object.assign(body, native);
+    // Read by the model's own template (others ignore it); must be a real boolean. Short helper calls
+    // (summaries, state tracking) never think: it would eat their whole token budget.
+    body.chat_template_kwargs = { enable_thinking: settings.enableThinking === true && (settings.maxTokens || 0) >= 300 };
   }
 
   // Neutralize samplers if requested (only meaningful when we are sending samplers at all)

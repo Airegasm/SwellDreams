@@ -5,10 +5,11 @@ import { useError } from '../../context/ErrorContext';
 import { apiFetch } from '../../utils/api';
 import { API_BASE } from '../../config';
 import { newId, validTargets, equipPoints, unequip } from './zoneRules';
-import { EMOTIONS } from '../../constants/stateValues';
+import { ATTITUDES, EMOTIONS } from '../../constants/stateValues';
 import ZoneRulesTab from './ZoneRulesTab';
 import ZoneInteractionsTab from './ZoneInteractionsTab';
 import WandText from './WandText';
+import { checkMinorCues } from '../../utils/minorCheck';
 import './Zones.css';
 
 // Zones — MUD-style campaigns: a zone scenario, rooms (sub-scenario, exits, furniture, items on the
@@ -161,7 +162,7 @@ function ZoneEditor({ zone, save, remove, status, world, toWorldFurniture, chara
 
       <Playthroughs zone={zone} />
       <div className="zn-tabs zn-subtabs">
-        {[['zone', 'Zone & Rooms'], ['people', `People (${chars.length})`], ['interactions', `Interactions (${rooms.reduce((n, r) => n + (r.interactions || []).length, 0)})`], ['rules', `Rules (${(zone.rules || []).length})`]].map(([id, label]) => (
+        {[['zone', 'Zone & Rooms'], ['people', `People (${chars.length})`], ['interactions', `Interactions (${rooms.reduce((n, r) => n + (r.interactions || []).length, 0)})`], ['rules', `Campaign Rules (${(zone.rules || []).length})`]].map(([id, label]) => (
           <button key={id} type="button" className={`zn-tab ${tab === id ? 'active' : ''}`} onClick={() => { setTab(id); setFocus('all'); }}>{label}</button>
         ))}
       </div>
@@ -208,7 +209,6 @@ function ZoneEditor({ zone, save, remove, status, world, toWorldFurniture, chara
           </div>
         )}
         <div className="form-group zn-grid">
-          <label className="zn-check"><input type="checkbox" checked={zone.flavorLines !== false} onChange={(e) => patch({ flavorLines: e.target.checked })} /> AI flavor line on small actions</label>
           <label className="zn-check" title="In scenes, the AI may have a character really do one thing per reply: fit an item, start/stop a pump, work a manual pump, squeeze. Aimed at your persona, pumps drive your real pump."><input type="checkbox" checked={!!zone.npcActions} onChange={(e) => patch({ npcActions: e.target.checked })} /> Characters act on their own</label>
           <label className="zn-check" title="After each scene reply, a short AI read keeps everyone's pose, furniture, state, feelings, clothing, restraints, what they're doing and what they'll remember in step with the story. Items, pumps and fullness stay engine-only."><input type="checkbox" checked={zone.autoTrack !== false} onChange={(e) => patch({ autoTrack: e.target.checked })} /> Track scene changes</label>
           <label>People wander (% chance per turn)
@@ -366,9 +366,14 @@ function Playthroughs({ zone }) {
   const play = (sid) => navigate(`/zone-play/${zone.id}/${sid}`);
   const personas = (zone.chars || []).filter(c => c.kind === 'persona' && c.enabled !== false);
   const defaultP = (personas.find(c => c.id === zone.startPersonaId) || personas[0])?.id || '';
-  const [draft, setDraft] = useState(null); // { name, personaId } while starting a new one
+  const { personas: library, settings } = useApp();
+  // Start as: one of your own personas, or somebody written for this campaign. An author's chosen
+  // starter comes first, then your active persona.
+  const activeLib = (library || []).find(p => p.id === settings?.activePersonaId) || (library || [])[0];
+  const firstPick = zone.startPersonaId && defaultP ? `z:${defaultP}` : activeLib ? `l:${activeLib.id}` : defaultP ? `z:${defaultP}` : '';
+  const [draft, setDraft] = useState(null); // { name, as } while starting a new one
   const create = async () => {
-    try { const sv = await apiFetch(base, { method: 'POST', body: JSON.stringify(draft) }); setDraft(null); play(sv.id); } catch (e) { showError(e.message); }
+    try { const sv = await apiFetch(base, { method: 'POST', body: JSON.stringify({ name: draft.name, ...(draft.as.startsWith('l:') ? { libraryId: draft.as.slice(2) } : { personaId: draft.as.slice(2) }) }) }); setDraft(null); play(sv.id); } catch (e) { showError(e.message); }
   };
   const copy = async (s) => { await apiFetch(base, { method: 'POST', body: JSON.stringify({ copyOf: s.id }) }); load(); };
   const rename = async (s) => {
@@ -391,18 +396,17 @@ function Playthroughs({ zone }) {
       {draft ? (
         <div className="zn-row zn-save">
           <input type="text" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} style={{ flex: 1 }} autoFocus />
-          {personas.length > 1 && (
-            <label className="zn-inline">Start as
-              <select value={draft.personaId} onChange={(e) => setDraft({ ...draft, personaId: e.target.value })}>
-                {personas.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </label>
-          )}
+          <label className="zn-inline">Play as
+            <select value={draft.as} onChange={(e) => setDraft({ ...draft, as: e.target.value })}>
+              {(library || []).length > 0 && <optgroup label="Your personas">{library.map(p => <option key={p.id} value={`l:${p.id}`}>{p.displayName}</option>)}</optgroup>}
+              {personas.length > 0 && <optgroup label="Written for this campaign">{personas.map(p => <option key={p.id} value={`z:${p.id}`}>{p.name}</option>)}</optgroup>}
+            </select>
+          </label>
           <button type="button" className="btn btn-sm btn-primary" onClick={create}>▶ Start</button>
           <button type="button" className="btn btn-sm btn-secondary" onClick={() => setDraft(null)}>Cancel</button>
         </div>
       ) : (
-        <button type="button" className="btn btn-sm btn-primary" onClick={() => setDraft({ name: `Playthrough ${(saves?.length || 0) + 1}`, personaId: defaultP })}>+ New playthrough</button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => setDraft({ name: `Playthrough ${(saves?.length || 0) + 1}`, as: firstPick })}>+ New playthrough</button>
       )}
     </Section>
   );
@@ -482,7 +486,18 @@ function ZoneChar({ c, rooms, people = [], zoneBurst, zoneInfo, onRules, ruleCou
           <option value="">on the floor</option>
           {(rooms.find(r => r.id === c.roomId)?.furniture || []).map(f => <option key={f.id} value={f.id}>on the {f.name}</option>)}
         </select>
+        {c.kind === 'persona' && <label className="zn-inline" title="Decides which options you're offered in play. Receiving: the others fit the gear and work the pumps. You can still type anything.">Role
+          <select value={c.role || ''} onChange={(e) => set({ role: e.target.value })}>
+            <option value="">is inflated by others</option>
+            <option value="gives">inflates others</option>
+            <option value="both">both</option>
+          </select>
+        </label>}
         {c.kind === 'char' && <label className="zn-check" title="When the zone lets characters act on their own, this person may"><input type="checkbox" checked={c.initiative !== false} onChange={(e) => set({ initiative: e.target.checked })} /> Takes initiative</label>}
+        {c.kind === 'char' && <label className="zn-check" title="Who may call this person in from another room during a scene, and send them back. Characters only do it when the zone lets them act on their own">Can be called in by <select value={c.callBy || ''} onChange={(e) => set({ callBy: e.target.value })}>
+          <option value="">nobody</option><option value="anyone">anyone</option><option value="player">the player only</option>
+          {people.filter(x => x.kind === 'char' && x.id !== c.id).map(x => <option key={x.id} value={x.id}>{x.name} only</option>)}
+        </select></label>}
         <label className="zn-check" title="Starts unable to speak (can be unmuted in play)"><input type="checkbox" checked={!!c.muted} onChange={(e) => set({ muted: e.target.checked })} /> Starts muted</label>
         <label className="zn-inline" title={`Personal burst modifier: shifts both thresholds. Bursts above ${100 + (Number(c.burstMod) || 0)}% with ${zoneBurst?.points ?? 5} points, or at ${(zoneBurst?.capPercent ?? 130) + (Number(c.burstMod) || 0)}%.`}>
           Burst ±% <input type="number" min="-50" max="50" value={c.burstMod || 0} onChange={(e) => set({ burstMod: Number(e.target.value) || 0 })} style={{ width: 64 }} />
@@ -495,7 +510,17 @@ function ZoneChar({ c, rooms, people = [], zoneBurst, zoneInfo, onRules, ruleCou
         </select>
         <input type="text" value={c.outfit || ''} onChange={(e) => set({ outfit: e.target.value })} placeholder="Outfit (e.g. a hospital gown)" style={{ flex: 1, minWidth: 140 }} />
         <input type="text" value={c.restraint || ''} onChange={(e) => set({ restraint: e.target.value })} placeholder="Restraint (blank = free)" style={{ flex: 1, minWidth: 140 }} />
+        {c.kind !== 'persona' && <select value={c.attitude || ''} onChange={(e) => set({ attitude: e.target.value })} title="Starting attitude towards the player. It shifts as the story goes">
+          <option value="">Attitude —</option>
+          {ATTITUDES.map(a => <option key={a} value={a}>{a}</option>)}
+        </select>}
+        <select value={c.painTolerance || ''} onChange={(e) => set({ painTolerance: e.target.value })} title="How well they take pain as they fill">
+          <option value="">Pain tolerance {c.kind === 'persona' ? 'from persona' : 'normal'}</option>
+          {[['very_low', 'very low'], ['low', 'low'], ['high', 'high'], ['very_high', 'very high']].map(([v, l]) => <option key={v} value={v}>Pain tolerance {l}</option>)}
+        </select>
       </div>
+      {(() => { const m = checkMinorCues([c.name, c.description, c.personality, c.scenario, c.intro]);
+        return m.level === 'block' ? <p className="zn-adult-warn">“{m.match}” describes someone under 18. Everyone must be an adult: this zone can't be played until that's changed.</p> : null; })()}
       <details className="zn-more" open={!c.sourceId && !c.description}>
         <summary>Description &amp; personality</summary>
         {(() => {

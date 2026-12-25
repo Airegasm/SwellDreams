@@ -52,7 +52,7 @@ function HamburgerMenu({ onNewSession, onSaveSession, onLoadSession, onHelpOpen 
   };
 
   // Modal pages that need exit animation before navigation
-  const MODAL_PAGES = ['/characters-personas', '/media-album', '/settings', '/dictionary'];
+  const MODAL_PAGES = ['/characters-personas', '/campaigns', '/media-album', '/settings', '/dictionary'];
 
   // Check if current page is a modal page
   const isOnModalPage = () => {
@@ -162,6 +162,14 @@ function HamburgerMenu({ onNewSession, onSaveSession, onLoadSession, onHelpOpen 
           onClick={(e) => handleNavClick(e, '/characters-personas/characters')}
         >
           Characters
+        </NavLink>
+
+        <NavLink
+          to="/campaigns"
+          className={({ isActive }) => `hamburger-menu-item ${isActive ? 'active' : ''}`}
+          onClick={(e) => handleNavClick(e, '/campaigns')}
+        >
+          Campaigns
         </NavLink>
 
         <NavLink

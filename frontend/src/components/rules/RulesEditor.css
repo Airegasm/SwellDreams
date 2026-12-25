@@ -340,3 +340,9 @@ select.rf-input { padding-right: 28px; }
 
 .re-lib { display: flex; align-items: center; gap: 10px; padding: 8px 6px 8px 10px; border-radius: var(--re-r-sm); }
 .re-lib .re-item-icon { background: color-mix(in srgb, #6ea8ff 15%, transparent); color: #9cc3ff; }
+
+/* Library sets (Dungeon, Clinic…): one switch for the whole group */
+.re-set { display: flex; flex-direction: column; }
+.re-set .re-lib:not(.re-set-head) { padding-left: 14px; }
+.re-set-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 40px; padding: 0; border: 0; background: transparent; color: var(--re-text); font: inherit; text-align: left; cursor: pointer; }
+.re-set-arrow { width: 16px; text-align: center; color: var(--re-muted); flex: none; }

@@ -41,13 +41,25 @@ function genderKey(g) {
 
 const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1);
 
-// Bare-token fallback: pick the slot from the surrounding words (the original [Gender] behaviour).
+// Bare-token fallback ("[Gender]" with no form): the words around it decide the slot. What follows
+// says most: a verb → they ("she breathes"), nothing or a small word → them ("secure her to…"),
+// anything else is a thing they have → their ("her stance").
+const VERB_NEXT = /^(is|are|was|were|has|have|had|can|could|will|would|shall|should|might|may|must|does|did|do|isn't|wasn't|hasn't|hadn't|can't|couldn't|won't|wouldn't|doesn't|didn't|said|says|knew|felt|thought|got|gets|made|took|came|went|gave|kept|let|began|stood|sat|lay|saw|heard|held|told|found|left|ran|always|never|often|still|also|really|usually|sometimes|even|already|rarely|barely|clearly|finally|slowly|suddenly|almost)$/;
+const S_NOUNS = /^(hands|eyes|legs|arms|feet|hips|breasts|lips|thighs|fingers|toes|knees|shoulders|wrists|ankles|clothes|guts|intestines|insides|sides|ribs|cheeks|muscles|nipples|nerves|panties|jeans|pants|shorts|leggings|glasses|shoes|boots|socks|friends|parents|words|moans|thoughts|feelings|limits|abs|nails|ears|teeth|curves|genitals|buttocks|glutes|abdominals|organs|bowels|desires|fantasies|secrets|needs|reactions|movements|breaths|things|belongings|(?:\w+(?:ness|ss|us)))$/;
+const PREP_BEFORE = /\b(at|to|with|for|on|in|of|from|about|against|beside|behind|near|between|around|over|under|across|into|onto|inside|through|along|down|up|toward|towards|above|below|by)\s+$/i;
+const CLAUSE_BEFORE = /(^|[.!?,;:—–*"“(-]\s*|\b(and|but|or|as|when|while|if|that|what|where|how|why|because|since|until|before|after|than|though|so|way|who|once|whenever|then)\s+)$/i;
 function guessForm(before, after) {
-  if (/^'s\b/.test(after)) return 'their';
-  const next = (after.trim().split(/\s+/)[0] || '').toLowerCase().replace(/[^a-z']/g, '');
-  if (['body', 'face', 'hand', 'hands', 'eyes', 'hair', 'skin', 'chest', 'belly', 'back', 'legs', 'arms', 'head', 'neck', 'feet', 'voice', 'heart', 'mind', 'soul', 'stomach', 'waist', 'hips', 'breasts', 'mouth', 'lips'].includes(next)) return 'their';
-  if (/\b(at|to|with|for|on|in|of|from|about|against|beside|behind|near|touch|see|watch|hold|grab|kiss|hug|embrace|push|pull|love|hate|like|want|need|help|follow|chase|catch|tell|tells|ask|asks|give|gives)\s+$/i.test(before)) return 'them';
-  return 'they';
+  if (/^['’]s\b/.test(after) && !/^['’]s\s+(a|an|the|not|\w+ing)\b/i.test(after)) return 'their';
+  if (/^['’](s|d|ll|re|ve)\b/i.test(after)) return 'they';
+  const next = (after.match(/^\s+([A-Za-z][A-Za-z'’]*)/) || [])[1]?.toLowerCase().replace(/’/g, "'") || '';
+  if (!next) return /^\s*$/.test(before) ? 'they' : 'them';
+  if (VERB_NEXT.test(next)) return 'they';
+  // Noun or verb alike ("her moans" / "and she moans"): a new clause makes it the verb.
+  if (/^(moans|needs|desires|limits)$/.test(next) && CLAUSE_BEFORE.test(before) && !PREP_BEFORE.test(before)) return 'they';
+  if (S_NOUNS.test(next)) return 'their';
+  if (AFTER_OBJECT.has(next) && next !== 'back') return CLAUSE_BEFORE.test(before) && !PREP_BEFORE.test(before) ? 'they' : 'them';
+  if (/(s|ed)$/.test(next) && CLAUSE_BEFORE.test(before) && !PREP_BEFORE.test(before)) return 'they';
+  return 'their';
 }
 
 // "they" takes plural verbs: the card was written for "she has / he smiles", so fix the verb that
@@ -256,4 +268,4 @@ function detectUserGender(text, charGender) {
   return '';
 }
 
-module.exports = { FORMS, genderKey, resolveGenderTokens, convertCardPronouns, detectUserGender };
+module.exports = { FORMS, WORDS, NOUNS, RELATIVES, slotFor, genderKey, resolveGenderTokens, convertCardPronouns, detectUserGender };

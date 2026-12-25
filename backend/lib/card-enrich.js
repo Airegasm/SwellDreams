@@ -292,4 +292,10 @@ async function enrichImportedCharacter(character, deps = {}) {
   return { filled: [...new Set(filled)], via };
 }
 
-module.exports = { enrichImportedCharacter };
+// Every imported card (plain or SwellDreams) starts with Auto Reply and scene-state tracking on.
+function applyImportDefaults(character) {
+  for (const st of character?.stories || []) { st.autoReplyEnabled = true; st.autoTrack = true; }
+  return character;
+}
+
+module.exports = { enrichImportedCharacter, applyImportDefaults };

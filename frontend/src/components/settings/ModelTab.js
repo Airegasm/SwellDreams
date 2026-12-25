@@ -1678,6 +1678,27 @@ function ModelTab() {
             </span>
           </div>
 
+          {/* Only the model's own chat template can switch thinking: llama.cpp in chat mode. */}
+          {llmSettings.endpointStandard === 'llamacpp' && llmSettings.apiType === 'chat_completion' && (
+            <div className="form-group">
+              <label className="checkbox-inline">
+                <input type="checkbox" checked={llmSettings.enableThinking ?? false} onChange={(e) => updateSetting('enableThinking', e.target.checked)} />
+                <span>Thinking</span>
+              </label>
+              <span className="form-hint">
+                Let the model reason before it replies. Slower, and it uses up part of the max reply length, so raise that
+                if replies come back short or empty. Needs a max reply length of 300 or more.
+              </span>
+            </div>
+          )}
+
+          <div className="form-group">
+            <label>Writing note for this model</label>
+            <textarea rows={2} maxLength={600} value={llmSettings.modelNote || ''} onChange={(e) => updateSetting('modelNote', e.target.value)}
+              placeholder="One or two sentences of style advice, sent with every roleplay prompt" />
+            <span className="form-hint">Saved with the connection profile. Used in chat (not for instructors) and in campaigns.</span>
+          </div>
+
           {/* Sub-collapsible: DRY Repetition Penalty */}
           <div className="settings-subsection-collapsible">
             <div className="settings-subsection-header" onClick={() => toggleSection('dryPenalty')}>

@@ -588,7 +588,7 @@ function ConversationsTab() {
             <ul className="checklist">
               <li><strong>Player mentions [Char]:</strong> The player's message should reference the character by name at least once</li>
               <li><strong>Character mentions [Player]:</strong> The character's response should reference the player at least once</li>
-              <li><strong>Mix dialogue and actions:</strong> Use "quoted speech" for spoken words and *asterisks* for actions/narration</li>
+              <li><strong>Mix dialogue and actions:</strong> Use "quoted speech" for spoken words and *asterisks* for actions/narration. To stress a word, write &lt;b&gt;word&lt;/b&gt;; asterisks are only for actions</li>
               <li><strong>Show personality:</strong> The character's response should demonstrate their unique voice and mannerisms</li>
             </ul>
 
@@ -645,6 +645,10 @@ function ConversationsTab() {
             <p>
               <code>[CharGender]</code> works the same way but follows the <strong>character's</strong> gender (the
               card's Gender field, or each group member's own), so changing the character's gender rewrites the whole card.
+            </p>
+            <p>
+              To play <em>every</em> character as one gender without editing cards, use{' '}
+              <strong>Settings → Global → Character Gender</strong>. It also converts plain he/she text.
             </p>
             <div className="code-example">
               "[CharGender:They] rubs [CharGender:their] belly and smiles at [Gender:them]."<br/>

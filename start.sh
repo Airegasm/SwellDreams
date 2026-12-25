@@ -50,7 +50,9 @@ else
         TRACK_BRANCH="release"
     fi
     if git fetch origin "$TRACK_BRANCH" 2>/dev/null; then
-        if ! git diff --quiet HEAD 2>/dev/null; then
+        # Edits to the built-in cards/personas (backend/data) don't count: --ff-only below still refuses
+        # to overwrite any of them that the update also changes.
+        if ! git diff --quiet HEAD -- . ':(exclude)backend/data' 2>/dev/null; then
             # Uncommitted changes to tracked files — never discard them. (build/ and node_modules
             # are gitignored, so a clean deploy checkout still updates normally.)
             echo "Local changes present — skipping auto-update to protect your work. Running current version."

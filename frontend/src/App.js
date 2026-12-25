@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Routes, Route, useLocation } from 'react-router-dom';
+import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { useApp } from './context/AppContext';
 import { useError } from './context/ErrorContext';
 import Chat from './pages/Chat';
@@ -11,6 +11,7 @@ const ZonePlay = React.lazy(() => import('./pages/ZonePlay'));
 const Dictionary = React.lazy(() => import('./pages/Dictionary'));
 const Help = React.lazy(() => import('./pages/Help'));
 const CharactersPersonas = React.lazy(() => import('./pages/CharactersPersonas'));
+const Campaigns = React.lazy(() => import('./pages/Campaigns'));
 const MediaAlbum = React.lazy(() => import('./pages/MediaAlbum'));
 const Triggers = React.lazy(() => import('./pages/Triggers'));
 import HamburgerMenu from './components/HamburgerMenu';
@@ -525,6 +526,10 @@ function App() {
               <CharactersPersonas />
             </div>
           } />
+          {/* Campaigns used to be a tab in Characters; old links still work. */}
+          <Route path="/characters-personas/campaigns" element={<Navigate to="/campaigns" replace />} />
+          <Route path="/campaigns" element={<div className="center-modal-overlay"><Campaigns /></div>} />
+          <Route path="/campaigns/:tab" element={<div className="center-modal-overlay"><Campaigns /></div>} />
           <Route path="/characters-personas/:tab" element={
             <div className="center-modal-overlay">
               <CharactersPersonas />

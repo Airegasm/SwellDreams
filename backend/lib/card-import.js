@@ -5,7 +5,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { enrichImportedCharacter } = require('./card-enrich');
+const { enrichImportedCharacter, applyImportDefaults } = require('./card-enrich');
 const { cardProblem, refusal } = require('./minor-check');
 
 module.exports = function initCardImport(ctx) {
@@ -51,6 +51,10 @@ module.exports = function initCardImport(ctx) {
         console.log(`[Import] ZIP unwrapped: card "${cardEntry.entryName}" + ${zipMediaFiles.length} media file(s)`);
       } else {
         fileBuffer = fs.readFileSync(req.file.path); // bare cards (PNG/JSON) are small
+        // The declared type can't be trusted (.swelld and community cards arrive untyped): read it from the bytes.
+        if (head[0] === 0x89 && head[1] === 0x50) fileType = 'image/png';
+        else if (head[0] === 0xff && head[1] === 0xd8) fileType = 'image/jpeg';
+        else if (/^\uFEFF?\s*\{/.test(fileBuffer.toString('utf8', 0, 64))) fileType = 'application/json';
       }
 
       // Handle PNG files - extract metadata
@@ -82,7 +86,8 @@ module.exports = function initCardImport(ctx) {
       // Handle JSON files
       else if (fileType === 'application/json') {
         try {
-          characterData = JSON.parse(fileBuffer.toString('utf-8'));
+          characterData = JSON.parse(fileBuffer.toString('utf-8').replace(/^\uFEFF/, ''));
+          if (characterData?.type === 'swelldreams-character' && characterData.data) { isSwellDImport = true; swelldExportData = characterData; } // our own JSON export
         } catch (error) {
           return res.status(400).json({ error: 'Invalid JSON file' });
         }
@@ -122,6 +127,8 @@ module.exports = function initCardImport(ctx) {
         if (convertedCharacter.avatarData) {
           convertedCharacter.avatar = convertedCharacter.avatarData;
           delete convertedCharacter.avatarData;
+        } else if (fileType === 'application/json') {
+          if (String(convertedCharacter.avatar || '').startsWith('/api/images/')) convertedCharacter.avatar = null; // a picture on the exporter's machine
         } else {
           // Fallback: use the PNG itself as avatar
           convertedCharacter.avatar = `data:${fileType};base64,${fileBuffer.toString('base64')}`;
@@ -216,6 +223,8 @@ module.exports = function initCardImport(ctx) {
         await enrichImportedCharacter(convertedCharacter, { llmService, settings: loadData(DATA_FILES.settings) || {} });
       }
 
+      applyImportDefaults(convertedCharacter);
+
       // Add timestamps
       convertedCharacter.createdAt = Date.now();
       convertedCharacter.updatedAt = Date.now();
@@ -232,7 +241,7 @@ module.exports = function initCardImport(ctx) {
       // Broadcast just the imported character (delta shape)
       broadcastCharacterDelta(convertedCharacter);
 
-      const formatLabel = isSwellDImport ? 'SwellDreams PNG' : (characterConverter.detectFormat(characterData) || 'V2').toUpperCase();
+      const formatLabel = isSwellDImport ? 'SwellDreams' : (characterConverter.detectFormat(characterData) || 'V2').toUpperCase();
       const zipMediaN = importZipMedia(convertedCharacter.id);
 
       res.json({

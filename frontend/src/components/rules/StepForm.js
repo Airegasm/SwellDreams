@@ -1,6 +1,6 @@
 import React from 'react';
 import { ASK_MODES, WAIT_UNTIL, MESSAGE_FROM, PUMP_STATES, SCENE_FIELDS, TRAITS, DESIRES, uid } from './ruleCatalog';
-import { EMOTIONS } from '../../constants/stateValues';
+import { ATTITUDES, EMOTIONS } from '../../constants/stateValues';
 import { PUMP_DEVICE_OPTIONS, PUMP_FLUID_OPTIONS } from '../../utils/pumpOptions';
 
 // ---------------------------------------------------------------- shared field components
@@ -210,11 +210,12 @@ export default function StepForm({ step: s, onChange, ctx }) {
         : f === 'nozzle' ? <Seg value={s.value || 'in'} onChange={(v) => set({ value: v })} options={[{ value: 'in', label: 'Inserted' }, { value: 'out', label: 'Not inserted' }]} small />
         : f === 'pumpDevice' ? <Sel value={s.value} onChange={(v) => set({ value: v })} options={PUMP_DEVICE_OPTIONS.map(o => ({ value: o.value, label: o.label }))} />
         : f === 'pumpFluid' ? <Sel value={s.value} onChange={(v) => set({ value: v })} options={PUMP_FLUID_OPTIONS} />
+        : f === 'attitude' ? <Sel value={s.value} onChange={(v) => set({ value: v })} options={ATTITUDES.map(x => ({ value: x, label: x }))} />
         : f === 'painTolerance' ? <Sel value={s.value} onChange={(v) => set({ value: v })} options={['very_low', 'low', 'normal', 'high', 'very_high'].map(x => ({ value: x, label: x.replace('_', ' ') }))} />
         : f === 'muted' ? <Seg value={s.value === 'off' ? 'off' : 'on'} onChange={(v) => set({ value: v })} options={[{ value: 'on', label: 'Muted' }, { value: 'off', label: 'Speaks' }]} small />
         : f === 'canInflate' || f === 'gauge' ? <Seg value={s.value === 'off' ? 'off' : 'on'} onChange={(v) => set({ value: v })} options={[{ value: 'on', label: f === 'gauge' ? 'Visible' : 'Yes' }, { value: 'off', label: f === 'gauge' ? 'Hidden' : 'No' }]} small />
         : f === 'pumpOperator' ? <Sel value={s.value} onChange={(v) => set({ value: v })} placeholder="— nobody —" options={[{ value: 'self', label: 'Themselves' }, ...people.map(p => ({ value: p.key === 'player' ? '[Player]' : p.name, label: p.name }))]} />
-        : <Txt value={s.value} onChange={(v) => set({ value: v })} placeholder={f === 'outfit' ? 'nude · a hospital gown' : f === 'restraint' ? 'blank = free · wrists cuffed' : ''} />;
+        : <Txt value={s.value} onChange={(v) => set({ value: v })} placeholder={f === 'outfit' ? 'nude · a hospital gown' : f === 'restraint' ? 'blank = free · wrists cuffed' : f === 'pose' ? 'kneeling on the rug' : f === 'activity' ? 'filling in a form' : ''} />;
       return (
         <div className="rf-grid">
           {f !== 'gauge' && <Field label="Whose"><WhoSel value={s.who || 'player'} onChange={(v) => set({ who: v })} people={people} all /></Field>}
@@ -230,6 +231,8 @@ export default function StepForm({ step: s, onChange, ctx }) {
           <Field label="Item" wide><Sel value={s.item} onChange={(v) => set({ item: v, itemName: items.find(i => i.id === v)?.name || '' })} placeholder={s.state === 'off' ? '— whatever they have on —' : 'Pick an item…'} options={items.map(i => ({ value: i.id, label: i.name }))} /></Field>
           <Field label={s.state === 'off' ? 'Taken off' : 'On whom'}><WhoSel value={s.who || 'player'} onChange={(v) => set({ who: v })} people={people} /></Field>
           {s.state !== 'off' && <Field label="By (optional)"><Sel value={s.by} onChange={(v) => set({ by: v })} placeholder="— anyone —" options={people.map(p => ({ value: p.key, label: p.name }))} /></Field>}
+          {s.state !== 'off' && <Field label="Stays on for" hint="0 = until taken off"><Num value={s.replies} onChange={(v) => set({ replies: v })} min={0} max={50} placeholder="3" suffix="replies" /></Field>}
+          {s.state !== 'off' && <Field label="If something is already on them" wide><Check checked={!!s.queue} onChange={(v) => set({ queue: v })} label="Wait until it comes off (otherwise this replaces it)" /></Field>}
         </div>
       );
     case 'character':
@@ -306,6 +309,7 @@ export default function StepForm({ step: s, onChange, ctx }) {
           <Field label="Kind" wide><Seg value={s.mode || 'one'} onChange={(v) => set({ mode: v })} options={[{ value: 'one', label: 'One of several' }, { value: 'chance', label: 'A chance' }]} small /></Field>
           {s.mode === 'chance' && <Field label="Chance"><Num value={s.chance} onChange={(v) => set({ chance: v })} min={0} max={100} suffix="%" /></Field>}
           {s.mode !== 'chance' && <p className="rf-hint rf-wide">Each path below has a weight — higher = more likely.</p>}
+          {s.mode !== 'chance' && <Field label="Repeats" wide><Check checked={!!s.noRepeat} onChange={(v) => set({ noRepeat: v })} label="Don't repeat a path until all have been used" /></Field>}
         </div>
       );
     case 'repeat':

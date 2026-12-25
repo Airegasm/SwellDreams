@@ -8,13 +8,18 @@ const path = require('path');
 const archiver = require('archiver');
 const AdmZip = require('adm-zip');
 const { cardProblem, refusal } = require('./minor-check');
+const { isSafeId } = require('../utils/id-validator');
 
 module.exports = function initCardTransfer(ctx) {
   const { app, DATA_FILES, EXPORT_VERSION, _jsonCache, broadcast, broadcastCharacterDelta, cardUpload,
           characterExporter, cleanupUpload, imageStorage, isLocalRequest, isPerCharStorageActive,
           isPerFlowStorageActive, loadAllCharacters, loadAllPersonas, loadCharacter, loadData,
           loadFlows, loadFlowsIndex, loadMiniGames, runDataMigrations, saveCharacter, saveData,
-          saveFlow, savePersonaAsync, listCharMedia, charMediaDir, uuidv4 } = ctx;
+          saveFlow, savePersonaAsync, listCharMedia, charMediaDir, uuidv4, CHAR_MEDIA_TYPES, DATA_DIR } = ctx;
+
+  // Every key, secret and token, however deep (settings.llm holds working copies of the API keys).
+  const withoutSecrets = (o) => (Array.isArray(o) ? o.map(withoutSecrets) : o && typeof o === 'object'
+    ? Object.fromEntries(Object.entries(o).filter(([k, v]) => !(typeof v === 'string' && /(api_?key|secret|password|passphrase|token|access_?id|credentials?|masked)$/i.test(k))).map(([k, v]) => [k, withoutSecrets(v)])) : o);
 
   // Every call_minigame reference anywhere in a character's data (baked trees, inline button/scope
   // trees, profile refs — a generic deep walk, so no structure is ever missed).
@@ -58,7 +63,7 @@ module.exports = function initCardTransfer(ctx) {
       const archive = archiver('zip', { zlib: { level: 6 } });
       archive.on('error', (err) => { console.error('[Backup]', err); try { res.destroy(); } catch (e) {} });
       archive.pipe(res);
-      archive.glob('**/*', { cwd: path.join(__dirname, 'data'), ignore: ['tmp/**'], dot: false });
+      archive.glob('**/*', { cwd: DATA_DIR, ignore: ['tmp/**'], dot: false });
       archive.finalize();
     } catch (error) {
       console.error('[Backup] Error:', error);
@@ -72,7 +77,7 @@ module.exports = function initCardTransfer(ctx) {
       if (!req.file) return res.status(400).json({ error: 'No backup file uploaded' });
       const AdmZip = require('adm-zip');
       const zip = new AdmZip(req.file.path);
-      const dataDir = path.join(__dirname, 'data');
+      const dataDir = DATA_DIR;
       let restored = 0, skipped = 0;
       for (const entry of zip.getEntries()) {
         if (entry.isDirectory) continue;
@@ -302,11 +307,7 @@ module.exports = function initCardTransfer(ctx) {
     }
 
     // Remove sensitive data from settings export
-    const safeSettings = { ...settings };
-    delete safeSettings.openRouterApiKey;
-    delete safeSettings.goveeApiKey;
-    delete safeSettings.tuyaAccessId;
-    delete safeSettings.tuyaAccessSecret;
+    const safeSettings = withoutSecrets(settings);
 
     const exportData = {
       type: 'swelldreams-backup',

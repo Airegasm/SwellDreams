@@ -1,6 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { PUMP_DEVICE_OPTIONS, PUMP_FLUID_OPTIONS, FLUID_PUMP_DEVICES, OutfitDatalist } from '../../utils/pumpOptions';
+import { ATTITUDES } from '../../constants/stateValues';
 
 // Live Pump Setup (⚙ menu): which device is on each body and who operates it — changes apply to
 // the very next reply. The card/story only provides the starting values; this is the real state.
@@ -79,6 +80,11 @@ function PumpSetupPanel({ onClose }) {
               <OutfitInput value={cur.outfit || ''} onCommit={(v) => setField(b.key, 'outfit', v)} />
               <button type="button" className="pump-setup-nude" onClick={() => setField(b.key, 'outfit', 'nude')} title="Set outfit to nude">Nude</button>
               <RestraintInput value={cur.restraint || ''} onCommit={(v) => setField(b.key, 'restraint', v)} />
+              <input type="text" key={`pose-${cur.pose || ''}`} defaultValue={cur.pose || ''} placeholder="Position (e.g. lying on the bed)" title="Body position" onBlur={(e) => e.target.value !== (cur.pose || '') && setField(b.key, 'pose', e.target.value)} />
+              {b.key !== 'player' && <select value={cur.attitude || ''} onChange={(e) => setField(b.key, 'attitude', e.target.value)} title="How they feel about you overall. Shifts by itself while state tracking is on">
+                <option value="">Attitude to you: not set</option>
+                {ATTITUDES.map(a => <option key={a} value={a}>Attitude to you: {a}</option>)}
+              </select>}
               {b.pumpable && (<>
               <button type="button" className={`pump-setup-nozzle ${cur.nozzle === 'in' ? 'in' : cur.nozzle === 'out' ? 'out' : ''}`}
                 onClick={() => setField(b.key, 'nozzle', cur.nozzle === 'in' ? 'out' : 'in')}

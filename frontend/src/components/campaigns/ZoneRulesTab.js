@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { apiFetch } from '../../utils/api';
+import { API_BASE } from '../../config';
 import { newId } from './zoneRules';
 import WandText from './WandText';
 
@@ -9,9 +11,11 @@ import WandText from './WandText';
 // override a zone-wide rule.
 
 const WHEN = [
+  { type: 'option', label: 'The player picks an option the AI offers' },
   { type: 'enter', label: 'Someone enters a room' },
   { type: 'capacity', label: 'Capacity reaches %' },
   { type: 'burst', label: 'Someone bursts' },
+  { type: 'picked_up', label: 'The player picks up an item' },
   { type: 'fitted', label: 'An item is fitted' },
   { type: 'pump', label: 'A pump is switched on' },
   { type: 'scene_start', label: 'A scene starts' },
@@ -24,6 +28,7 @@ const WHEN = [
 const allIx = (zone) => (zone.rooms || []).flatMap(r => (r.interactions || []).map(x => ({ ...x, roomName: r.name })));
 const STEPS = [
   { type: 'text', label: 'Show text', make: () => ({ text: '', ai: false }) },
+  { type: 'image', label: 'Show an image', make: () => ({ tag: '', caption: '' }) },
   { type: 'choice', label: 'Give the player a choice', make: () => ({ prompt: '', options: [{ id: newId('o'), label: '', do: [] }, { id: newId('o'), label: '', do: [] }] }) },
   { type: 'capacity', label: 'Change capacity', make: () => ({ who: 'self', op: 'inc', value: 10 }) },
   { type: 'points', label: 'Add burst points', make: () => ({ who: 'self', value: 1 }) },
@@ -31,6 +36,7 @@ const STEPS = [
   { type: 'pose', label: 'Set pose', make: () => ({ who: 'self', pose: 'sitting', on: '' }) },
   { type: 'mute', label: 'Mute / unmute', make: () => ({ who: 'self', on: true }) },
   { type: 'activity', label: 'Set activity', make: () => ({ who: 'self', text: '' }) },
+  { type: 'restrain', label: 'Restrain / free', make: () => ({ who: 'persona', text: '' }) },
   { type: 'move', label: 'Move to a room', make: () => ({ who: 'self', roomId: '' }) },
   { type: 'give', label: 'Give an item', make: () => ({ who: 'persona', itemId: '' }) },
   { type: 'ground', label: 'Put an item on the ground', make: () => ({ roomId: '', itemId: '' }) },
@@ -148,13 +154,15 @@ function RuleEditor({ r, set, zone, world, rules, onDelete, onDup }) {
               {WHEN.filter(x => !(personScope && ['turn', 'start', 'ix_done', 'room_state'].includes(x.type))).map(x => <option key={x.type} value={x.type}>{x.label}</option>)}
             </select>
           </L>
-          {!personScope && !['turn', 'start', 'ix_done', 'room_state'].includes(w.type) && (
+          {!personScope && !['turn', 'start', 'ix_done', 'room_state', 'picked_up', 'option'].includes(w.type) && (
             <L label="About whom"><WhoSel zone={zone} value={w.who || (w.type === 'enter' ? 'persona' : 'anyone')} onChange={(v) => setW({ who: v })} self={false} anyone groups={false} /></L>
           )}
+          {w.type === 'option' && <L label="What the option is about" wide><input type="text" value={w.idea || ''} maxLength={200} onChange={(e) => setW({ idea: e.target.value })} placeholder="Let Dr. Vale strap you to the table" /></L>}
+          {w.type === 'option' && <p className="section-hint" style={{ gridColumn: '1 / -1' }}>The AI offers this when it suits the scene and words it itself. Picking it runs the steps below exactly, then the AI writes the scene around them. Use “Only if” to say when it is allowed{sc.type === 'zone' ? ', or tie it to a room or person above' : ''}.</p>}
           {w.type === 'enter' && sc.type !== 'room' && <L label="Which room"><RoomSel zone={zone} value={w.roomId} onChange={(v) => setW({ roomId: v })} any="Any room" /></L>}
           {w.type === 'enter' && <label className="zn-check"><input type="checkbox" checked={!!w.first} onChange={(e) => setW({ first: e.target.checked })} /> First visit only (the persona's first time in)</label>}
           {w.type === 'capacity' && <L label="Reaches %"><input type="number" min="1" max="300" value={w.percent ?? 100} onChange={(e) => setW({ percent: Number(e.target.value) || 100 })} /></L>}
-          {(w.type === 'fitted' || w.type === 'pump') && <L label="Item"><ItemSel world={world} any value={w.itemId} onChange={(v) => setW({ itemId: v })} pumps={w.type === 'pump' ? 'electric' : null} /></L>}
+          {['fitted', 'pump', 'picked_up'].includes(w.type) && <L label="Item"><ItemSel world={world} any value={w.itemId} onChange={(v) => setW({ itemId: v })} pumps={w.type === 'pump' ? 'electric' : null} /></L>}
           {w.type === 'ix_done' && <L label="Interaction"><select value={w.ixId || ''} onChange={(e) => setW({ ixId: e.target.value })}><option value="">Any</option>{allIx(zone).map(x => <option key={x.id} value={x.id}>{x.name} ({x.roomName})</option>)}</select></L>}
           {w.type === 'room_state' && sc.type !== 'room' && <L label="Which room"><RoomSel zone={zone} value={w.roomId} onChange={(v) => setW({ roomId: v })} any="Any room" /></L>}
           {w.type === 'room_state' && <L label="Becomes (blank = any change)"><input type="number" value={w.value ?? ''} onChange={(e) => setW({ value: e.target.value === '' ? '' : Number(e.target.value) })} /></L>}
@@ -163,7 +171,7 @@ function RuleEditor({ r, set, zone, world, rules, onDelete, onDup }) {
         </div>
         <div className="zr-grid">
           <L label="Fires"><select value={r.once === false ? 'every' : 'once'} onChange={(e) => set({ once: e.target.value === 'once' })}><option value="once">Once per playthrough</option><option value="every">Every time</option></select></L>
-          <L label="Chance %"><input type="number" min="1" max="100" value={r.chance || 100} onChange={(e) => set({ chance: Number(e.target.value) >= 100 ? undefined : Number(e.target.value) || undefined })} /></L>
+          {w.type !== 'option' && <L label="Chance %"><input type="number" min="1" max="100" value={r.chance || 100} onChange={(e) => set({ chance: Number(e.target.value) >= 100 ? undefined : Number(e.target.value) || undefined })} /></L>}
           <label className="zn-check" title="When this rule fires, broader rules (room/zone) for the same event don't"><input type="checkbox" checked={!!r.stopBroader} onChange={(e) => set({ stopBroader: e.target.checked })} /> Stop broader rules</label>
         </div>
       </div>
@@ -203,6 +211,11 @@ export function Conditions({ list, onChange, zone, world }) {
             <select value={c.op || 'gte'} onChange={(e) => upd(i, { op: e.target.value })}>{OPS.filter(o => o[0] !== 'eq' && o[0] !== 'ne').map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             <input type="number" value={c.value ?? 100} onChange={(e) => upd(i, { value: Number(e.target.value) || 0 })} /><span>%</span>
           </>)}
+          {(c.type === 'restrained' || c.type === 'inRoom') && (<>
+            {whoSel(c, i)}
+            <select value={c.is === false ? 'no' : 'yes'} onChange={(e) => upd(i, { is: e.target.value === 'yes' })}><option value="yes">is</option><option value="no">is not</option></select>
+            {c.type === 'restrained' ? <span>restrained</span> : <><span>in</span><RoomSel zone={zone} value={c.roomId} onChange={(v) => upd(i, { roomId: v })} /></>}
+          </>)}
           {c.type === 'status' && (<>
             {whoSel(c, i)}
             <select value={c.is === false ? 'no' : 'yes'} onChange={(e) => upd(i, { is: e.target.value === 'yes' })}><option value="yes">is</option><option value="no">is not</option></select>
@@ -217,6 +230,8 @@ export function Conditions({ list, onChange, zone, world }) {
         <option value="ixDone">An interaction is (not) completed</option>
         <option value="capacity">Someone's capacity is…</option>
         <option value="status">Someone's state is…</option>
+        <option value="restrained">Someone is (not) restrained</option>
+        <option value="inRoom">Someone is (not) in a room</option>
       </select>
     </div>
   );
@@ -247,6 +262,21 @@ export function Steps({ steps, onChange, zone, world, rules, depth = 0 }) {
   );
 }
 
+// Images come from the Media Album, by tag.
+function ImagePick({ value, onChange }) {
+  const [list, setList] = useState(null);
+  useEffect(() => { apiFetch(`${API_BASE}/api/media/images`).then(r => setList(Array.isArray(r) ? r : r?.images || [])).catch(() => setList([])); }, []);
+  const tags = (list || []).map(i => i.tag).filter(Boolean);
+  if (list && !tags.length && !value) return <span className="section-hint">Add images under Media Album first.</span>;
+  return (
+    <select value={value || ''} onChange={(e) => onChange(e.target.value)}>
+      <option value="">Pick…</option>
+      {value && !tags.includes(value) && <option value={value}>{value}{list ? ' (missing)' : ''}</option>}
+      {tags.map(t => <option key={t} value={t}>{t}</option>)}
+    </select>
+  );
+}
+
 function StepFields({ s, set, zone, world, rules, depth }) {
   const who = <L label="Who"><WhoSel zone={zone} value={s.who} onChange={(v) => set({ who: v })} /></L>;
   switch (s.type) {
@@ -254,6 +284,11 @@ function StepFields({ s, set, zone, world, rules, depth }) {
       <div className="zr-grid">
         <L label="Text" wide><WandText value={s.text} onChange={(v) => set({ text: v })} field="a story message shown to the player when a rule fires" guide="Second person to [Player], present tense, 1-3 sentences." context={() => ({ Zone: zone.name, 'Zone scenario': zone.scenario })} placeholder="A door slams somewhere upstairs. [Player] can use names." /></L>
         <label className="zn-check"><input type="checkbox" checked={!!s.ai} onChange={(e) => set({ ai: e.target.checked })} /> Let the AI write it up from this</label>
+      </div>);
+    case 'image': return (
+      <div className="zr-grid">
+        <L label="Image"><ImagePick value={s.tag} onChange={(v) => set({ tag: v })} /></L>
+        <L label="Caption (optional)" wide><input type="text" value={s.caption || ''} onChange={(e) => set({ caption: e.target.value })} /></L>
       </div>);
     case 'choice': return (
       <div>
@@ -283,7 +318,10 @@ function StepFields({ s, set, zone, world, rules, depth }) {
       <L label="On"><select value={s.on || ''} onChange={(e) => set({ on: e.target.value })}><option value="">the floor</option>{(zone.rooms || []).flatMap(r => r.furniture.map(f => <option key={f.id} value={f.id}>{f.name} ({r.name})</option>))}</select></L></div>;
     case 'mute': return <div className="zr-grid">{who}<L label="Becomes"><select value={s.on === false ? 'off' : 'on'} onChange={(e) => set({ on: e.target.value === 'on' })}><option value="on">Muted</option><option value="off">Speaks</option></select></L></div>;
     case 'activity': return <div className="zr-grid">{who}<L label="Now doing" wide><input type="text" value={s.text || ''} onChange={(e) => set({ text: e.target.value })} placeholder="counting the squeezes out loud" /></L></div>;
-    case 'move': return <div className="zr-grid">{who}<L label="To"><RoomSel zone={zone} value={s.roomId} onChange={(v) => set({ roomId: v })} /></L></div>;
+    case 'restrain': return <div className="zr-grid">{who}<L label="How (blank = set free)" wide><input type="text" value={s.text || ''} onChange={(e) => set({ text: e.target.value })} placeholder="strapped to the exam table" /></L></div>;
+    case 'move': return <div className="zr-grid">{who}<L label="To"><select value={s.roomId || ''} onChange={(e) => set({ roomId: e.target.value })}>
+      <option value="">Pick…</option><option value="_here">Where the player is (characters)</option><option value="_back">Back where they came from (characters)</option>
+      {(zone.rooms || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></L></div>;
     case 'give': case 'fit': case 'remove': return <div className="zr-grid">{who}<L label="Item"><ItemSel world={world} value={s.itemId} onChange={(v) => set({ itemId: v })} /></L></div>;
     case 'ground': return <div className="zr-grid"><L label="Room"><RoomSel zone={zone} value={s.roomId} onChange={(v) => set({ roomId: v })} any="Where it happened" /></L><L label="Item"><ItemSel world={world} value={s.itemId} onChange={(v) => set({ itemId: v })} /></L></div>;
     case 'pump': return <div className="zr-grid">{who}<L label="Pump"><ItemSel world={world} any pumps="electric" value={s.itemId} onChange={(v) => set({ itemId: v })} /></L>

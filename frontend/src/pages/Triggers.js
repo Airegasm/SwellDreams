@@ -106,7 +106,7 @@ function Triggers() {
         <div className="tab-content" style={{ padding: 12 }}>
           {rules === null
             ? <p className="section-hint">Loading…</p>
-            : <RulesEditor rules={rules} onChange={save} people={people} title="Rule Library"
+            : <RulesEditor rules={rules} onChange={save} people={people} title="Rule Library" sets
                 ctx={{ items, games, devices: [], skins: [] }} />}
         </div>
       </div>

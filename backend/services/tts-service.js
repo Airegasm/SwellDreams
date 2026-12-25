@@ -38,6 +38,7 @@ function isConfigured(cfg) {
 // Prep prose for speech: drop *stage directions*, [device tags], markdown emphasis.
 function speakableText(text) {
   return String(text || '')
+    .replace(/<\/?(?:b|i|em|strong)\s*>/gi, '') // stressed words are spoken, their tags aren't
     .replace(/\*[^*]*\*/g, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/[_#`]/g, '')

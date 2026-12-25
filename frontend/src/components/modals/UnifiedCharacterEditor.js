@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { EMOTIONS } from '../../constants/stateValues';
+import { ATTITUDES, EMOTIONS } from '../../constants/stateValues';
 import { useApp } from '../../context/AppContext';
 import { API_BASE } from '../../config';
 import { apiFetch } from '../../utils/api';
@@ -1245,6 +1245,19 @@ Write only the scenario description itself, no explanations.`;
                         <span>Restraint</span>
                         <input type="text" placeholder="blank = free, e.g. wrists cuffed behind her back" value={v.restraint || ''} onChange={(e) => setSS(r.key, 'restraint', e.target.value)} />
                       </label>
+                      <label className="ss-field ss-wide">
+                        <span>Position</span>
+                        <input type="text" placeholder="e.g. sitting behind the desk" value={v.pose || ''} onChange={(e) => setSS(r.key, 'pose', e.target.value)} />
+                      </label>
+                      {!r.isPlayer && (
+                        <label className="ss-field">
+                          <span>Attitude to player</span>
+                          <select value={v.attitude || ''} onChange={(e) => setSS(r.key, 'attitude', e.target.value)}>
+                            <option value="">not set</option>
+                            {ATTITUDES.map(a => <option key={a} value={a}>{a}</option>)}
+                          </select>
+                        </label>
+                      )}
                       {!r.isPlayer && isGroup && (
                         <label className="ss-field" title="Starts the session muted: no turns or lines until a rule (Scene → Muted) or the member menu un-mutes them">
                           <span>Speaks at start</span>
@@ -1322,7 +1335,7 @@ Write only the scenario description itself, no explanations.`;
                 <input type="checkbox" checked={!!activeStory?.autoTrack} onChange={(e) => updateStoryField('autoTrack', e.target.checked)} />
                 Auto-track scene state from the story
               </label>
-              <p className="section-hint">After each character reply, a quick background check updates outfits (incl. nude), restraints, nozzle in/out, emotions and story devices when the reply clearly changes them — with a 📝 note in chat. One short extra AI call per reply.</p>
+              <p className="section-hint">After each character reply, a quick background check reads what you and the character wrote and updates outfits (incl. nude), restraints, position, what they're doing, emotions, their attitude to you, nozzle in/out and story devices when something clearly changes — with a 📝 note in chat. One short extra AI call per reply.</p>
             </div>
           </>
         )}

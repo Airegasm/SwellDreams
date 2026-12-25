@@ -24,14 +24,18 @@ test('the import route refuses a blocked card before saving it, and takes an adu
   require('../lib/card-import')({ app: { post: (p, mw, h) => { handler = h; } }, cardUpload: { single: () => null }, cleanupUpload: () => {},
     characterConverter: { detectFormat: () => 'v2', convertV2ToSwellD: (c) => ({ id: 'x', name: c.data.name, description: c.data.description, stories: [] }) },
     saveCharacterAsync: async (c) => saved.push(c.name), loadData: () => ({}), DATA_FILES: {}, isPerCharStorageActive: () => true, broadcastCharacterDelta: () => {}, uuidv4: () => 'x', llmService: null });
-  const send = async (data) => {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mc-')), 'card.json'); fs.writeFileSync(file, JSON.stringify({ spec: 'chara_card_v2', data }));
+  const send = async (data, { raw, mimetype = 'application/json' } = {}) => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mc-')), 'card.json'); fs.writeFileSync(file, JSON.stringify(raw || { spec: 'chara_card_v2', data }));
     let code = 200, body; const res = { status(c) { code = c; return res; }, json(b) { body = b; } };
-    await handler({ file: { path: file, mimetype: 'application/json', originalname: 'card.json' } }, res); fs.rmSync(path.dirname(file), { recursive: true });
+    await handler({ file: { path: file, mimetype, originalname: 'card.json' } }, res); fs.rmSync(path.dirname(file), { recursive: true });
     return { code, body };
   };
   const bad = await send({ name: 'Bad', description: 'A nurse.', tags: ['Teenager'] });
   assert.strictEqual(bad.code, 422); assert.match(bad.body.error, /blocked/); assert.deepStrictEqual(saved, []);
   const good = await send({ name: 'Good', description: 'A 25-year-old nurse.', tags: ['Female'] });
   assert.strictEqual(good.code, 200, JSON.stringify(good.body)); assert.deepStrictEqual(saved, ['Good']);
+  // Untyped uploads (community cards, .swelld) are recognised by their contents; our own JSON keeps every story.
+  assert.strictEqual((await send({ name: 'Untyped', description: 'A 30-year-old.', tags: [] }, { mimetype: 'application/octet-stream' })).code, 200);
+  const own = await send(null, { mimetype: 'application/octet-stream', raw: { type: 'swelldreams-character', data: { id: 'o', name: 'Own', description: 'A 40-year-old.', stories: [{ id: 'a', welcomeMessages: [{ id: 'w', text: 'Hi' }] }, { id: 'b' }] } } });
+  assert.strictEqual(own.code, 200, JSON.stringify(own.body)); assert.strictEqual(own.body.character.stories.length, 2); assert.strictEqual(own.body.character.stories[0].welcomeMessages[0].text, 'Hi');
 });

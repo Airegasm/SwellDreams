@@ -10,7 +10,8 @@ const BLOCK = [
   /\b(is|still|was|being|as) a minor\b/i,
   /\b(loli|lolicon|shota|shotacon)\b/i,
   /\b(1[0-7]|[1-9]|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)[\s-]?(years?[\s-]?old|yo|y\/o|yr[\s-]?old)\b/i,
-  /\b(aged?|age:?)\s*(1[0-7]|[1-9])\b(?![\s-]?(cc|%|ft|feet|in|inch|"|'))/i,
+  /\b(aged?|age:?)\s*(1[0-7]|[1-9])\b(?![,.]?\d|\s*(hundred|thousand|million|centur)|[\s-]?(cc|%|ft|feet|in|inch|"|'))/i,
+  /\bage\b[ \t]*[:=("'*\][+-][ \t:=("'*\][+-]*(1[0-7]|[1-9])\b(?![,.]?\d|\s*(hundred|thousand|million|centur|cc\b|%|ft\b|feet\b|foot\b|in\b|inch))/i,
   /\b(preteen|pre-teen|tween)s?\b/i,
   /\b(\d{1,2})(st|nd|rd|th) grade(r)?\b/i,
 ];

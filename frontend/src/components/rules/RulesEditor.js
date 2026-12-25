@@ -39,11 +39,13 @@ export const cloneWithNewIds = (x) => {
 };
 
 // ============================================================================
-export default function RulesEditor({ rules = [], onChange, people = [], ctx = {}, greetings = [], libraryRules = [], linkedIds = null, onLinkedChange = null, onSendToLibrary = null, title = 'Story rules' }) {
+export default function RulesEditor({ rules = [], onChange, people = [], ctx = {}, greetings = [], libraryRules = [], linkedIds = null, onLinkedChange = null, onSendToLibrary = null, title = 'Story rules', sets = false }) {
   const phone = useIsPhone();
   const [selId, setSelId] = useState(null);
   const [filter, setFilter] = useState('');
   const [showNew, setShowNew] = useState(false);
+  const [setPick, setSetPick] = useState(''); // library page: show one scenario set
+  const [openSets, setOpenSets] = useState({}); // card: expanded library sets
   const sel = rules.find(r => r.id === selId) || null;
 
   useEffect(() => { if (selId && !rules.some(r => r.id === selId)) setSelId(null); }, [rules, selId]);
@@ -52,6 +54,7 @@ export default function RulesEditor({ rules = [], onChange, people = [], ctx = {
   const addRule = (whenType) => {
     const r = newRule(whenType);
     r.name = whenMeta(whenType).label;
+    if (sets && setPick) r.set = setPick;
     onChange([...rules, r]);
     setSelId(r.id);
     setShowNew(false);
@@ -73,7 +76,9 @@ export default function RulesEditor({ rules = [], onChange, people = [], ctx = {
   const fullCtx = { ...ctx, people, rules: allForPickers };
 
   const q = filter.trim().toLowerCase();
-  const visible = rules.filter(r => !q || `${r.name} ${summarizeWhen(r.when, people)}`.toLowerCase().includes(q));
+  const setNames = sets ? [...new Set(rules.map(r => r.set).filter(Boolean))].sort() : [];
+  const inSet = setPick && setNames.includes(setPick) ? rules.filter(r => r.set === setPick) : rules;
+  const visible = inSet.filter(r => !q || `${r.name} ${summarizeWhen(r.when, people)}`.toLowerCase().includes(q));
 
   const list = (
     <div className="re-side">
@@ -84,7 +89,11 @@ export default function RulesEditor({ rules = [], onChange, people = [], ctx = {
         </div>
         <button type="button" className="re-btn primary" onClick={() => setShowNew(true)}><Icon name="plus" size={16} /> <span>New rule</span></button>
       </div>
-      <Timeline rules={rules} people={people} selId={selId} onSelect={setSelId} onMove={(id, patch) => { const r = rules.find(x => x.id === id); if (r) setRule(id, { ...r, when: { ...r.when, ...patch } }); }} />
+      {setNames.length > 0 && (
+        <Sel value={setNames.includes(setPick) ? setPick : ''} onChange={setSetPick} placeholder={`All sets (${rules.length} rules)`}
+          options={setNames.map(n => ({ value: n, label: `${n} (${rules.filter(r => r.set === n).length})` }))} />
+      )}
+      <Timeline rules={inSet} people={people} selId={selId} onSelect={setSelId} onMove={(id, patch) => { const r = rules.find(x => x.id === id); if (r) setRule(id, { ...r, when: { ...r.when, ...patch } }); }} />
       {!rules.length && (
         <div className="re-empty">
           <Icon name="bolt" size={28} />
@@ -116,9 +125,15 @@ export default function RulesEditor({ rules = [], onChange, people = [], ctx = {
       {onLinkedChange && libraryRules.length > 0 && (
         <div className="re-group">
           <div className="re-group-head"><span>From the library</span><span className="re-count">{(linkedIds || []).length}/{libraryRules.length}</span></div>
-          {libraryRules.map(r => {
-            const on = (linkedIds || []).includes(r.id);
-            return (
+          {[...new Set(libraryRules.map(r => r.set || ''))].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b))).map(name => {
+            const group = libraryRules.filter(r => (r.set || '') === name);
+            const linked = linkedIds || [];
+            const n = group.filter(r => linked.includes(r.id)).length;
+            const others = linked.filter(id => !group.some(r => r.id === id));
+            const open = !name || !!openSets[name];
+            const row = (r) => {
+              const on = linked.includes(r.id);
+              return (
               <div key={r.id} className="re-lib">
                 <span className="re-item-icon"><Icon name="library" size={16} /></span>
                 <span className="re-item-main">
@@ -126,8 +141,26 @@ export default function RulesEditor({ rules = [], onChange, people = [], ctx = {
                   <span className="re-item-sub">{summarizeWhen(r.when, people)}{on ? ' · used here (live)' : ''}</span>
                 </span>
                 <button type="button" className="re-btn sm" title="Copy into this card (edit it here, independent of the library)"
-                  onClick={() => { const c = { ...cloneWithNewIds(r), id: uid('rule'), name: r.name || 'Rule' }; onChange([...rules, c]); setSelId(c.id); }}>Copy</button>
-                <Switch on={on} label={on ? 'Used in this card' : 'Not used'} onChange={(v) => onLinkedChange(v ? [...(linkedIds || []), r.id] : (linkedIds || []).filter(x => x !== r.id))} />
+                  onClick={() => { const c = { ...cloneWithNewIds(r), id: uid('rule'), name: r.name || 'Rule' }; delete c.set; onChange([...rules, c]); setSelId(c.id); }}>Copy</button>
+                <Switch on={on} label={on ? 'Used in this card' : 'Not used'} onChange={(v) => onLinkedChange(v ? [...linked, r.id] : linked.filter(x => x !== r.id))} />
+              </div>
+              );
+            };
+            return (
+              <div key={name || '(none)'} className="re-set">
+                {name && (
+                  <div className="re-lib re-set-head">
+                    <button type="button" className="re-set-open" aria-expanded={open} onClick={() => setOpenSets(o => ({ ...o, [name]: !o[name] }))}>
+                      <span className="re-set-arrow" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                      <span className="re-item-main">
+                        <span className="re-item-name">{name}</span>
+                        <span className="re-item-sub">{n ? `${n} of ${group.length} rules used here (live)` : `${group.length} rules`}</span>
+                      </span>
+                    </button>
+                    <Switch on={n > 0} label={n ? 'Turn the whole set off' : 'Use the whole set'} onChange={(v) => onLinkedChange(v ? [...others, ...group.map(r => r.id)] : others)} />
+                  </div>
+                )}
+                {open && group.map(row)}
               </div>
             );
           })}
@@ -137,7 +170,7 @@ export default function RulesEditor({ rules = [], onChange, people = [], ctx = {
   );
 
   const detail = sel ? (
-    <RuleDetail key={sel.id} rule={sel} phone={phone} people={people} greetings={greetings} ctx={fullCtx}
+    <RuleDetail key={sel.id} sets={sets ? setNames : null} rule={sel} phone={phone} people={people} greetings={greetings} ctx={fullCtx}
       onChange={(next) => setRule(sel.id, next)} onBack={() => setSelId(null)} onDelete={() => delRule(sel.id)} onDuplicate={() => dupRule(sel.id)}
       onSendToLibrary={onSendToLibrary ? () => onSendToLibrary({ ...cloneWithNewIds(sel), id: uid('rule'), name: sel.name || 'Rule' }) : null} />
   ) : (
@@ -238,7 +271,7 @@ function NewRuleSheet({ onPick, onClose }) {
 // ============================================================================
 // One rule
 // ============================================================================
-function RuleDetail({ rule, phone, people, greetings, ctx, onChange, onBack, onDelete, onDuplicate, onSendToLibrary }) {
+function RuleDetail({ rule, sets = null, phone, people, greetings, ctx, onChange, onBack, onDelete, onDuplicate, onSendToLibrary }) {
   const set = (patch) => onChange({ ...rule, ...patch });
   const setWhen = (patch) => set({ when: { ...rule.when, ...patch } });
   const setIf = (patch) => set({ onlyIf: { ...(rule.onlyIf || {}), ...patch } });
@@ -255,6 +288,15 @@ function RuleDetail({ rule, phone, people, greetings, ctx, onChange, onBack, onD
         {onSendToLibrary && <button type="button" className="re-icon" onClick={onSendToLibrary} title="Send a copy to the Rule Library (then any card can use it)" aria-label="Send to library"><Icon name="library" size={18} /></button>}
         <button type="button" className="re-icon danger" onClick={onDelete} title="Delete" aria-label="Delete rule"><Icon name="trash" size={18} /></button>
       </div>
+
+      {sets && (
+        <div className="rf-grid">
+          <Field label="Set (optional)" hint="Rules with the same set name are switched on together in a card" wide>
+            <input className="rf-input" list="re-set-names" value={rule.set || ''} placeholder="e.g. Dungeon" onChange={(e) => set({ set: e.target.value })} onBlur={(e) => set({ set: e.target.value.trim() })} />
+            <datalist id="re-set-names">{sets.map(n => <option key={n} value={n} />)}</datalist>
+          </Field>
+        </div>
+      )}
 
       <section className="re-card">
         <header><span className="re-badge when">When</span><span className="re-card-sum">{summarizeWhen(w, people)}</span></header>

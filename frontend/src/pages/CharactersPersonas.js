@@ -4,7 +4,6 @@ import CharacterTab from '../components/settings/CharacterTab';
 import PersonaTab from '../components/settings/PersonaTab';
 import CharacterCreatorTab from '../components/settings/CharacterCreatorTab';
 import PersonaGeneratorTab from '../components/settings/PersonaGeneratorTab';
-import CampaignsTab from '../components/settings/CampaignsTab';
 import CardBrowserTab from '../components/settings/CardBrowserTab';
 import './Settings.css';
 
@@ -25,7 +24,6 @@ function GenerateTab() {
 const TABS = [
   { id: 'characters', label: 'Characters' },
   { id: 'personas', label: 'Personas' },
-  { id: 'campaigns', label: 'Campaigns' },
   { id: 'creator', label: 'Generate' },
   { id: 'browse', label: 'Browse' },
 ];
@@ -83,8 +81,6 @@ function CharactersPersonas() {
   const title =
     activeTab === 'personas'
       ? 'Personas - Experience Pressure From Any Perspective'
-      : activeTab === 'campaigns'
-        ? 'Campaigns - Stories That Remember'
       : activeTab === 'creator'
         ? 'Character Creator - Generate a Complete Story Card'
       : activeTab === 'browse'
@@ -117,7 +113,7 @@ function CharactersPersonas() {
           ))}
         </div>
         <div className="tab-content">
-          {activeTab === 'personas' ? <PersonaTab /> : activeTab === 'campaigns' ? <CampaignsTab /> : activeTab === 'creator' ? <GenerateTab /> : activeTab === 'browse' ? <CardBrowserTab /> : <CharacterTab />}
+          {activeTab === 'personas' ? <PersonaTab /> : activeTab === 'creator' ? <GenerateTab /> : activeTab === 'browse' ? <CardBrowserTab /> : <CharacterTab />}
         </div>
       </div>
     </>

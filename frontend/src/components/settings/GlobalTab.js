@@ -699,6 +699,7 @@ function GlobalTab() {
   const [expandedSections, setExpandedSections] = useState({
     controlMode: true,
     characterControls: false,
+    characterGender: false,
     chatMemory: false,
     authorNote: false,
     tokenSwitching: false,
@@ -1030,6 +1031,35 @@ function GlobalTab() {
 
       {/* Global Character Controls Section */}
       {/* Global Character Controls removed: pump/device controls moved to Settings -> Pump Data -> Automatic Pumps -> Settings; "Use" Begins New Chat Session moved to the Characters page. */}
+
+      {/* Character Gender Section */}
+      <div className="settings-section-collapsible">
+        <div className="settings-section-header" onClick={() => toggleSection('characterGender')}>
+          <span>Character Gender</span>
+          <span className="collapse-icon">{expandedSections.characterGender ? '▼' : '▶'}</span>
+        </div>
+        {expandedSections.characterGender && (
+        <div className="settings-section-content">
+          <p className="section-description">
+            Play every character as one gender, whatever their card says. Applies to all cards, group members and
+            zone characters from the next message on. Your cards aren't changed, and neither is your persona.
+            Names, portraits and messages already in the chat stay as they are.
+          </p>
+          <div className="form-group">
+            <label>Play characters as</label>
+            <select
+              value={characterControls.forceCharacterGender || ''}
+              onChange={(e) => handleCharacterControlChange('forceCharacterGender', e.target.value)}
+            >
+              <option value="">As written on the card</option>
+              <option value="female">Female</option>
+              <option value="male">Male</option>
+              <option value="nonbinary">Non-binary</option>
+            </select>
+          </div>
+        </div>
+        )}
+      </div>
 
       {/* Chat Memory Section */}
       <div className="settings-section-collapsible">

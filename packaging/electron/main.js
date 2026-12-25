@@ -94,13 +94,13 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.on('close', (e) => {
-    if (!quitting) { e.preventDefault(); win.hide(); } // close → tray, backend keeps running
+    if (!quitting && tray) { e.preventDefault(); win.hide(); } // close → tray, backend keeps running
   });
   win.on('closed', () => { win = null; });
 }
 
 function createTray() {
-  // Falls back to Electron's default icon when no asset is present yet.
+  // No icon.png yet → no tray: closing the window then quits the app instead of hiding it.
   try { tray = new Tray(path.join(__dirname, 'icon.png')); }
   catch (e) { return; }
   tray.setToolTip('SwellDreams');
@@ -142,6 +142,6 @@ if (!gotLock) {
   app.on('will-quit', async (e) => {
     if (backend) { e.preventDefault(); await stopBackend(); app.quit(); }
   });
-  app.on('window-all-closed', () => { /* stay in tray */ });
+  app.on('window-all-closed', () => { if (!tray) app.quit(); /* else stay in tray */ });
   app.on('activate', () => { if (!win) createWindow(); else { win.show(); } });
 }
