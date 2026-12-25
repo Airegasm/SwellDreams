@@ -27,8 +27,8 @@ export function AppProvider({ children }) {
       repetitionPenalty: 1.05,
       repPenRange: 2048,
       repPenSlope: 1,
-      frequencyPenalty: 0.58,
-      presencePenalty: 0.2,
+      frequencyPenalty: 0,
+      presencePenalty: 0,
       neutralizeSamplers: false,
       samplerOrder: []
     },

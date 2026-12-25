@@ -1630,7 +1630,7 @@ function ModelTab() {
             />
             <Slider
               label="Frequency Penalty"
-              value={llmSettings.frequencyPenalty ?? 0.58}
+              value={llmSettings.frequencyPenalty ?? 0}
               onChange={(v) => updateSetting('frequencyPenalty', v)}
               min={0}
               max={2}
@@ -1639,7 +1639,7 @@ function ModelTab() {
             />
             <Slider
               label="Presence Penalty"
-              value={llmSettings.presencePenalty ?? 0.2}
+              value={llmSettings.presencePenalty ?? 0}
               onChange={(v) => updateSetting('presencePenalty', v)}
               min={0}
               max={2}

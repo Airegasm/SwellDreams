@@ -45,8 +45,8 @@ const DEFAULT_SETTINGS = {
   repetitionPenalty: 1.05,
   repPenRange: 2048,
   repPenSlope: 1,
-  frequencyPenalty: 0.58,
-  presencePenalty: 0.2,
+  frequencyPenalty: 0,
+  presencePenalty: 0,
   neutralizeSamplers: false,
   samplerOrder: [],
   // KoboldCpp advanced samplers
@@ -1096,7 +1096,7 @@ async function generateStream(options) {
     let endpoint;
     let slotLease = null;
 
-    if (useLlamaCppChat(mergedSettings)) {
+    if (await pickLlamaCppChat(mergedSettings, baseUrl)) {
       // Jinja mode: stream via /v1/chat/completions
       let effectiveSettings = mergedSettings;
       if (mergedSettings.supportsSystemRole === undefined) {
@@ -1142,7 +1142,7 @@ async function generateStream(options) {
           console.log(`[LLM] Stream: Resolved template '${mergedSettings.promptTemplate}' → '${template}'`);
         }
       }
-      const fullPrompt = wrapWithTemplate(systemPrompt, userPrompt, template);
+      const fullPrompt = await closeThinking(wrapWithTemplate(systemPrompt, userPrompt, template), template, baseUrl);
       // n_keep must cover the templated system head: on context overflow the
       // server truncates from the front, and with n_keep unset the system
       // block/card is evicted first — the model then "scene-restarts" with
@@ -2155,6 +2155,28 @@ function useLlamaCppChat(settings) {
   return detectApiType(settings.llmUrl, settings.apiType) === 'chat_completion';
 }
 
+// The marker that opens a reply with thinking already finished, when the server's model is a thinking model
+// ('' for any other). Such a template opens every reply inside a <think> block; without the closing marker
+// the model writes its reasoning as the reply.
+function noThinkMarker(caps) {
+  const t = caps?.chatTemplate || '';
+  if (!/<think>/.test(t)) return '';
+  return /<think>(?:\\n|\n){2}<\/think>/.test(t) ? '<think>\n\n</think>\n\n' : '<think></think>';
+}
+
+// Chat or text for this llama.cpp server. On 'auto' a thinking model goes through the chat endpoint, where
+// its own template honours the thinking switch.
+async function pickLlamaCppChat(settings, baseUrl) {
+  if (useLlamaCppChat(settings)) return true;
+  if (settings.apiType && settings.apiType !== 'auto') return false;
+  return !!noThinkMarker(await getLlamaCppCaps(baseUrl));
+}
+
+// Text mode: our own ChatML wrapping has to switch thinking off itself.
+async function closeThinking(fullPrompt, template, baseUrl) {
+  return template === 'chatml' ? fullPrompt + noThinkMarker(await getLlamaCppCaps(baseUrl)) : fullPrompt;
+}
+
 /**
  * Build chat messages array, handling models that don't support system role
  * (e.g. Gemma 2) by merging system content into the first user message.
@@ -2362,7 +2384,7 @@ async function generateLlamaCpp(options) {
   const baseUrl = getLlamaCppBaseUrl(settings.llmUrl);
 
   // Jinja mode: use /v1/chat/completions — llama.cpp applies the model's chat template
-  if (useLlamaCppChat(settings)) {
+  if (await pickLlamaCppChat(settings, baseUrl)) {
     // Auto-detect system role support if not explicitly set
     let effectiveSettings = settings;
     if (settings.supportsSystemRole === undefined) {
@@ -2421,7 +2443,7 @@ async function generateLlamaCpp(options) {
     }
   }
 
-  const fullPrompt = wrapWithTemplate(systemPrompt, userPrompt, template);
+  const fullPrompt = await closeThinking(wrapWithTemplate(systemPrompt, userPrompt, template), template, baseUrl);
   // See the streaming path: n_keep protects the templated system head from
   // front-truncation on context overflow (unset -> model amnesia + "# Scene Restart").
   const nKeepText = (typeof settings.nKeep === 'number' && (settings.nKeep > 0 || settings.nKeep === -1))
