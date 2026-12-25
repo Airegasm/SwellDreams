@@ -449,7 +449,7 @@ function App() {
 
   return (
     <div className={`app chat-layout ${isModalOpen ? 'modal-open' : ''}`}>
-      <span className="version-badge">v10.0.1</span>
+      <span className="version-badge">v10.1.0</span>
       {/* Top metallic frame border */}
       <div className="top-frame-border"></div>
 
