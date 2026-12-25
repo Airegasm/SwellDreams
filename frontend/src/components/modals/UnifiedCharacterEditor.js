@@ -392,7 +392,7 @@ function UnifiedCharacterEditor({ isOpen, onClose, onSave, character, defaultAut
     if (!character?.id) { setSdStatus('Save the character first.'); return; }
     if (!sdPrompt.trim()) { setSdStatus('Write a prompt template first.'); return; }
     setSdBusy(true);
-    const folder = character._isDefault ? 'default' : 'custom';
+    const folder = 'custom'; // never into a base character's shipped folder
     const ranges = [...STAGED_PORTRAIT_RANGES.filter(r => !r.isPop).map(r => r.id), 'burst'];
     let prevSlot = null;
     try {
@@ -422,7 +422,7 @@ function UnifiedCharacterEditor({ isOpen, onClose, onSave, character, defaultAut
   // ---- Staged Portraits: media upload + crop handlers (ported from CharacterEditorModal) ----
   const uploadPortraitMedia = async (file, slot) => {
     if (!character?.id) return null;
-    const folder = character._isDefault ? 'default' : 'custom';
+    const folder = 'custom'; // never into a base character's shipped folder
     const form = new FormData();
     form.append('file', file);
     form.append('slot', slot);
@@ -1069,12 +1069,7 @@ Write only the scenario description itself, no explanations.`;
   const modeButtonSets = buttonSets.filter(s => (s.mode || 'single') === cardMode);
   const activeButtonSet = buttonSets.find(s => s.id === formData.activeButtonSetId && (s.mode || 'single') === cardMode) || null;
 
-  // Shipped default characters are read-only (backend rejects edits too). The editor becomes a
-  // viewer with a "Duplicate to Edit" action that spins off an editable custom copy.
-  const isDefaultReadOnly = !!character?._isDefault;
-
   const handleSave = () => {
-    if (isDefaultReadOnly) return; // guarded in the UI, but never save a default
     // Sync the active set's buttons with the working buttons so edits to a loaded set persist.
     const data = activeButtonSet
       ? { ...formData, buttonSets: buttonSets.map(s => (s.id === activeButtonSet.id ? { ...s, buttons: formData.buttons || [] } : s)) }
@@ -1084,17 +1079,6 @@ Write only the scenario description itself, no explanations.`;
       ...textOf((data.stories || []).map(st => [st.scenarios, st.welcomeMessages]))];
     if (!confirmAdultsOnly(people, 'This character')) return;
     onSave?.(data);
-  };
-
-  const handleDuplicateToEdit = async () => {
-    try {
-      const { id, _isDefault, createdAt, updatedAt, activeVersionId, versions, ...charData } = formData;
-      await api.createCharacter({ ...charData, name: `${formData.name || 'Character'} (Copy)` });
-      onClose?.(); // the new editable copy now appears in the list
-    } catch (e) {
-      console.error('Duplicate failed:', e);
-      alert('Failed to duplicate character.');
-    }
   };
 
   // Tabs depend on mode (the "face" change). Standard and Instructor get SEPARATE Library/Checkpoint tabs.
@@ -1364,12 +1348,8 @@ Write only the scenario description itself, no explanations.`;
           <h3>{character ? 'Edit Character' : 'New Character'} <span className="section-hint">(SwellD unified)</span></h3>
           {/* Phones: the footer's actions live up here (the footer covered the bottom of every tab). × = Cancel. */}
           <div className="char-header-mobile-actions">
-            {isDefaultReadOnly
-              ? <button type="button" className="btn btn-primary btn-sm" onClick={handleDuplicateToEdit}>Duplicate to Edit</button>
-              : <>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowBackups(v => !v)} title="Backups">💾{versions.length ? ` ${versions.length}` : ''}</button>
-                  <button type="button" className="btn btn-primary btn-sm" onClick={handleSave}>Save</button>
-                </>}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowBackups(v => !v)} title="Backups">💾{versions.length ? ` ${versions.length}` : ''}</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleSave}>Save</button>
           </div>
           <button className="modal-close" onClick={onClose}>×</button>
         </div>
@@ -2919,7 +2899,7 @@ Write only the scenario description itself, no explanations.`;
                       const file = e.target.files?.[0];
                       if (!file) return;
                       e.target.value = '';
-                      const folder = character._isDefault ? 'default' : 'custom';
+                      const folder = 'custom';
                       const form = new FormData();
                       form.append('file', file);
                       try {
@@ -3087,7 +3067,7 @@ Write only the scenario description itself, no explanations.`;
           </div>
         )}
 
-        {showBackups && !isDefaultReadOnly && (
+        {showBackups && (
           <div className="backups-panel">
             <p className="section-hint" style={{ margin: '0 0 6px' }}>Card backups — a copy of the <strong>whole card</strong> (every tab) stored inside it. Pick one to roll the editor back to it (asks first); Save to keep the rollback.</p>
             <div className="checkpoint-profile-bar" style={{ margin: 0 }}>
@@ -3107,20 +3087,10 @@ Write only the scenario description itself, no explanations.`;
         )}
 
         <div className="character-modal-footer">
-          {isDefaultReadOnly ? (
-            <>
-              <span className="section-hint" style={{ flex: 1, alignSelf: 'center' }}>🔒 Default character — read-only. Duplicate it to make an editable copy.</span>
-              <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
-              <button type="button" className="btn btn-primary" onClick={handleDuplicateToEdit}>Duplicate to Edit</button>
-            </>
-          ) : (
-            <>
-              <button type="button" className="btn btn-secondary btn-sm" style={{ marginRight: 'auto' }} onClick={() => setShowBackups(v => !v)}
-                title="Full-card save points: store a copy of the whole card and roll back to it later">💾 Backups{versions.length ? ` (${versions.length})` : ''}</button>
-              <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={handleSave}>Save</button>
-            </>
-          )}
+          <button type="button" className="btn btn-secondary btn-sm" style={{ marginRight: 'auto' }} onClick={() => setShowBackups(v => !v)}
+            title="Full-card save points: store a copy of the whole card and roll back to it later">💾 Backups{versions.length ? ` (${versions.length})` : ''}</button>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={handleSave}>Save</button>
         </div>
       </div>
 

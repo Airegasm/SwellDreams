@@ -74,6 +74,17 @@ function PersonaTab() {
     }
   };
 
+  // Built-in personas back to how they shipped: one, or every changed one.
+  const changedBase = personas.filter(p => p._isBase && !p._isDefault);
+  const restoreBase = async (one) => {
+    const list = one ? [one] : changedBase;
+    if (!window.confirm(`Undo all your changes to ${list.map(p => p.displayName).join(', ')} and go back to the original${list.length > 1 ? 's' : ''}? Personas you made are not touched.`)) return;
+    try {
+      const r = await apiFetch(`${API_BASE}/api/personas/restore-base`, { method: 'POST', body: JSON.stringify(one ? { id: one.id } : {}) });
+      showSuccess?.(`Restored ${r.restored.join(', ')}`);
+    } catch (error) { showError?.(error.message || 'Failed to restore base personas'); }
+  };
+
   const handleSetActive = async (id) => {
     try {
       await api.updateSettings({ activePersonaId: id });
@@ -108,7 +119,7 @@ function PersonaTab() {
   const handleCopy = async (persona) => {
     try {
       // Create a copy without the id (server will generate new one)
-      const { id, _isDefault, createdAt, updatedAt, ...personaData } = persona;
+      const { id, _isDefault, _isBase, createdAt, updatedAt, ...personaData } = persona;
       const copyData = {
         ...personaData,
         displayName: `${persona.displayName} (Copy)`
@@ -129,6 +140,14 @@ function PersonaTab() {
           onClick={handleNew}
         >
           + New Persona
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={() => restoreBase()}
+          disabled={!changedBase.length}
+          title={changedBase.length ? `Undo your changes to: ${changedBase.map(p => p.displayName).join(', ')}` : 'All built-in personas are already in their original state'}
+        >
+          Restore Base Personas
         </button>
       </div>
 
@@ -220,9 +239,16 @@ function PersonaTab() {
                   >
                     Export
                   </button>
+                  {persona._isBase && !persona._isDefault && (
+                    <button className="btn btn-sm btn-secondary" onClick={() => restoreBase(persona)} title="Undo your changes to this built-in persona">
+                      Restore
+                    </button>
+                  )}
                   <button
                     className="btn btn-sm btn-danger"
                     onClick={() => handleDelete(persona.id)}
+                    disabled={persona._isBase}
+                    title={persona._isBase ? 'Built-in personas cannot be deleted' : 'Delete persona'}
                   >
                     Delete
                   </button>

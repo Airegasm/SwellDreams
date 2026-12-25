@@ -181,6 +181,7 @@ async function processPersonaImages(persona, isDefault = false) {
   const processed = { ...persona };
   // Never persist runtime-only flags (injected by loadAll*/listAll*).
   delete processed._isDefault;
+  delete processed._isBase;
 
   // Process avatar
   if (processed.avatar && isBase64DataUri(processed.avatar)) {
@@ -215,6 +216,7 @@ async function processCharacterImages(character, isDefault = false) {
   const processed = { ...character };
   // Never persist runtime-only flags (injected by loadAll*/listAll*).
   delete processed._isDefault;
+  delete processed._isBase;
 
   // Process avatar
   if (processed.avatar && isBase64DataUri(processed.avatar)) {

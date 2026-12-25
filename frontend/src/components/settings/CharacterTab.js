@@ -160,6 +160,17 @@ function CharacterTab() {
     }
   };
 
+  // Built-in characters back to how they shipped: one, or every changed one.
+  const changedBase = characters.filter(c => c._isBase && !c._isDefault);
+  const restoreBase = async (one) => {
+    const list = one ? [one] : changedBase;
+    if (!window.confirm(`Undo all your changes to ${list.map(c => c.name).join(', ')} and go back to the original${list.length > 1 ? 's' : ''}? Characters you made or imported are not touched.`)) return;
+    try {
+      const r = await apiFetch(`${API_BASE}/api/characters/restore-base`, { method: 'POST', body: JSON.stringify(one ? { id: one.id } : {}) });
+      showSuccess?.(`Restored ${r.restored.join(', ')}`);
+    } catch (error) { showError?.(error.message || 'Failed to restore base characters'); }
+  };
+
   const handleSetActive = async (id) => {
     try {
       await api.updateSettings({ activeCharacterId: id });
@@ -252,7 +263,7 @@ function CharacterTab() {
   const handleCopy = async (character) => {
     try {
       // Create a copy without the id (server will generate new one)
-      const { id, _isDefault, createdAt, updatedAt, ...charData } = character;
+      const { id, _isDefault, _isBase, createdAt, updatedAt, ...charData } = character;
       const copyData = {
         ...charData,
         name: `${character.name} (Copy)`
@@ -467,6 +478,14 @@ function CharacterTab() {
         >
           🌐 Community
         </button>
+        <button
+          className="btn btn-secondary"
+          onClick={() => restoreBase()}
+          disabled={!changedBase.length}
+          title={changedBase.length ? `Undo your changes to: ${changedBase.map(c => c.name).join(', ')}` : 'All built-in characters are already in their original state'}
+        >
+          Restore Base Chars
+        </button>
       </div>
 
       {/* F6 v1: community card browser — git-backed repo, one-click import */}
@@ -603,7 +622,7 @@ function CharacterTab() {
                     className="btn btn-sm btn-secondary"
                     onClick={() => handleEdit(character)}
                   >
-                    {character._isDefault ? 'View' : 'Edit'}
+                    Edit
                   </button>
                   <button
                     className="btn btn-sm btn-secondary"
@@ -622,8 +641,8 @@ function CharacterTab() {
                   <button
                     className="btn btn-sm btn-danger"
                     onClick={() => handleDelete(character.id)}
-                    disabled={character._isDefault}
-                    title={character._isDefault ? 'Default characters cannot be deleted' : 'Delete character'}
+                    disabled={character._isBase}
+                    title={character._isBase ? 'Built-in characters cannot be deleted' : 'Delete character'}
                   >
                     Delete
                   </button>
@@ -635,8 +654,10 @@ function CharacterTab() {
                   <span className="flow-line-content">
                     {getActiveStoryName(character)}
                   </span>
-                  {character._isDefault && (
-                    <span className="default-char-notice">System character — view only. Copy to edit.</span>
+                  {character._isBase && (
+                    <span className="default-char-notice">
+                      {character._isDefault ? 'Base character' : <>Base character, changed <button type="button" className="btn btn-sm btn-secondary" onClick={() => restoreBase(character)}>Restore</button></>}
+                    </span>
                   )}
                 </div>
                 {/* Linked persona: picked with this character; "auto-load" switches to it on select. */}

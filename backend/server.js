@@ -2205,8 +2205,9 @@ function migratePersonaPortraitMedia(persona) {
   return persona;
 }
 
-// True if this id belongs to a SHIPPED default character (folder or flat form in default/). Default
-// characters are read-only; the editor/API refuse to overwrite them (duplicate-to-edit instead).
+// True if this id belongs to a SHIPPED base character (folder or flat form in default/). They can be edited:
+// the edit is saved as a copy in custom/ that wins over the original, so "Restore Base Chars" only has to
+// set the copy aside.
 function isDefaultCharacterId(charId) {
   if (!isSafeId(charId)) return false;
   return fs.existsSync(path.join(CHARS_DEFAULT_DIR, charId, 'char.json'))
@@ -2236,7 +2237,8 @@ function loadCharacter(charId) {
     try {
       const char = readJsonCached(charPath); // clone — the mutations below never touch the cache
       if (char === undefined) continue;
-      char._isDefault = isDefault;
+      char._isDefault = isDefault;          // the untouched original
+      char._isBase = isDefaultCharacterId(charId); // ships with the app, edited or not
       return migrateCharPortraitMedia(char);
     } catch (e) {
       console.error(`Error loading character ${charId}:`, e);
@@ -2331,7 +2333,7 @@ function saveCharacter(char, forceCustom = false, syncFactory = false) {
   }
 
   // Strip runtime-only fields so they never get persisted (or pushed to factory).
-  const { _isDefault, ...toPersist } = char;
+  const { _isDefault, _isBase, ...toPersist } = char;
   const targetPath = path.join(charDir, 'char.json');
   atomicWriteJson(targetPath, toPersist);
   updateCharIndex(char, writeToDefault ? 'default' : 'custom');
@@ -2590,6 +2592,11 @@ function loadPersona(personaId) {
   return found ? migratePersonaPortraitMedia(found) : null;
 }
 
+// True if this persona ships with the app (edited or not).
+function isDefaultPersonaId(id) {
+  return isSafeId(id) && fs.existsSync(path.join(PERSONAS_DEFAULT_DIR, id, 'persona.json'));
+}
+
 // Save single persona to its own folder + update index
 async function savePersonaAsync(persona, forceCustom = false, syncFactory = false) {
   if (!isSafeId(persona.id)) throw new Error('Invalid persona id');
@@ -2600,6 +2607,10 @@ async function savePersonaAsync(persona, forceCustom = false, syncFactory = fals
   if (!forceCustom && fs.existsSync(defaultFolderPath)) {
     isDefault = true;
   }
+
+  // COPY-ON-WRITE, like characters: an edited base persona is saved in custom/ and wins over the original,
+  // which stays as shipped. Only an explicit syncFactory writes default/ and the factory backup.
+  isDefault = isDefault && syncFactory;
 
   // Process any base64 images and save them to disk
   const processedPersona = await imageStorage.processPersonaImages(persona, isDefault);
@@ -2666,7 +2677,7 @@ function loadAllPersonas() {
   const seenIds = new Set();
 
   // Load from new folder structure
-  for (const [dir, isDefault] of [[PERSONAS_DEFAULT_DIR, true], [PERSONAS_CUSTOM_DIR, false]]) {
+  for (const [dir, isDefault] of [[PERSONAS_CUSTOM_DIR, false], [PERSONAS_DEFAULT_DIR, true]]) {
     if (fs.existsSync(dir)) {
       try {
         const personaIds = fs.readdirSync(dir);
@@ -2675,8 +2686,9 @@ function loadAllPersonas() {
           if (fs.existsSync(personaPath)) {
             try {
               const persona = personaProfile.normalizePersona(JSON.parse(fs.readFileSync(personaPath, 'utf8')));
-              if (seenIds.has(persona.id)) continue; // Skip duplicates (default takes precedence)
+              if (seenIds.has(persona.id)) continue; // an edited copy wins over the original
               persona._isDefault = isDefault;
+              persona._isBase = isDefaultPersonaId(persona.id);
               personas.push(persona);
               seenIds.add(persona.id);
             } catch (e) {
@@ -16900,6 +16912,46 @@ BACKGROUND: [description]`;
   }
 });
 
+// Base characters/personas back to how they shipped: every edited copy (or just body.id) is moved to
+// data/backup/base-restore/<time>/, so a restore can itself be undone by hand.
+function restoreBase(kind, onlyId) {
+  const [customDir, defaultDir, json] = kind === 'chars' ? [CHARS_CUSTOM_DIR, CHARS_DEFAULT_DIR, 'char.json'] : [PERSONAS_CUSTOM_DIR, PERSONAS_DEFAULT_DIR, 'persona.json'];
+  if (!fs.existsSync(customDir)) return [];
+  const ids = fs.readdirSync(customDir).filter(id => (!onlyId || id === onlyId) && fs.existsSync(path.join(defaultDir, id, json)));
+  const keep = path.join(DATA_DIR, 'backup', 'base-restore', new Date().toISOString().replace(/[:.]/g, '-'), kind);
+  for (const id of ids) {
+    fs.mkdirSync(keep, { recursive: true });
+    fs.renameSync(path.join(customDir, id), path.join(keep, id));
+  }
+  return ids;
+}
+app.post('/api/characters/restore-base', (req, res) => {
+  try {
+    const ids = restoreBase('chars', req.body?.id);
+    const chars = loadCharacters(ids);
+    chars.forEach(c => updateCharIndex(c, 'default'));
+    if (chars.length) broadcastCharacterDelta(chars);
+    if (ids.includes(loadData(DATA_FILES.settings)?.activeCharacterId)) activateAssignedFlows();
+    res.json({ restored: chars.map(c => c.name) });
+  } catch (err) {
+    console.error('Error restoring base characters:', err);
+    res.status(500).json({ error: 'Failed to restore base characters' });
+  }
+});
+app.post('/api/personas/restore-base', (req, res) => {
+  try {
+    const ids = restoreBase('personas', req.body?.id);
+    const personas = loadAllPersonas();
+    const back = personas.filter(p => ids.includes(p.id));
+    back.forEach(p => updatePersonaIndex(p, 'default'));
+    if (back.length) broadcast('personas_update', personas);
+    res.json({ restored: back.map(p => p.displayName) });
+  } catch (err) {
+    console.error('Error restoring base personas:', err);
+    res.status(500).json({ error: 'Failed to restore base personas' });
+  }
+});
+
 app.post('/api/personas', mwValidatePersona, async (req, res) => {
   try {
     const newPersona = {
@@ -16931,8 +16983,7 @@ app.put('/api/personas/:id', async (req, res) => {
     }
 
     const personaToSave = { ...existingPersona, ...req.body, id: req.params.id, updatedAt: Date.now() };
-    // Use async version to process images. Explicit user save → sync default personas to factory.
-    const savedPersona = await savePersonaAsync(personaToSave, false, true);
+    const savedPersona = await savePersonaAsync(personaToSave);
     const personas = loadAllPersonas();
     broadcast('personas_update', personas);
     res.json(savedPersona);
@@ -16945,6 +16996,9 @@ app.put('/api/personas/:id', async (req, res) => {
 app.delete('/api/personas/:id', (req, res) => {
   if (!isSafeId(req.params.id)) {
     return res.status(400).json({ error: 'Invalid persona id' });
+  }
+  if (isDefaultPersonaId(req.params.id)) {
+    return res.status(400).json({ error: 'Built-in personas cannot be deleted. Restore one to undo your changes.' });
   }
   // Delete from folder structure
   deletePersonaFolder(req.params.id);
@@ -17356,19 +17410,13 @@ app.put('/api/characters/:id', async (req, res) => {
     if (problem) return res.status(422).json({ error: minorCheck.refusal(problem, 'This character'), blocked: true });
     let updatedCharacter;
 
-    // Default characters are READ-ONLY — reject edits (the UI offers "Duplicate to Edit" instead).
-    // Guards the API directly so a stale client or a direct call can't mutate a shipped default.
-    if (isDefaultCharacterId(req.params.id)) {
-      return res.status(403).json({ error: 'Default characters are read-only. Duplicate it to make an editable copy.' });
-    }
-
     if (isPerCharStorageActive()) {
       const existingCharacter = loadCharacter(req.params.id);
       if (!existingCharacter) {
         return res.status(404).json({ error: 'Character not found' });
       }
       const charToSave = { ...existingCharacter, ...req.body, id: req.params.id, updatedAt: Date.now() };
-      // Normal editor save → custom/ only (never default/ or the factory tree; defaults are immutable).
+      // Normal editor save → custom/ only (never default/ or the factory tree: a base character's original stays as shipped).
       updatedCharacter = await saveCharacterAsync(charToSave, false, false);
     } else {
       const characters = loadData(DATA_FILES.characters) || [];
@@ -17457,8 +17505,8 @@ app.delete('/api/characters/:id', (req, res) => {
   }
   // Block deletion of immutable (ships-with-the-app) characters
   const existingChar = (isPerCharStorageActive() ? loadCharacter(req.params.id) : (loadData(DATA_FILES.characters) || []).find(c => c.id === req.params.id));
-  if (existingChar?.immutable) {
-    return res.status(400).json({ error: 'Cannot delete a built-in character' });
+  if (existingChar?.immutable || isDefaultCharacterId(req.params.id)) {
+    return res.status(400).json({ error: 'Built-in characters cannot be deleted. Restore one to undo your changes.' });
   }
   if (isPerCharStorageActive()) {
     deleteCharacterFile(req.params.id);
