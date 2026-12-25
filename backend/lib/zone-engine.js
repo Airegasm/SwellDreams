@@ -1927,6 +1927,8 @@ Lines:`, 260, 0.2);
           if (save.ixState[x.id]?.done && x.once !== false) continue;
           for (const c of x.completeWhen || []) {
             const who = c.who === 'persona' ? save.activePersonaId : c.who;
+            // Your own fullness only counts while you are in that scene, not wherever you happen to fill up.
+            if (who === save.activePersonaId && save.interaction?.ixId !== x.id) continue;
             if (who === e.who && e.from < c.percent && e.to >= c.percent) { await completeIx(zone, world, save, x.id, `${person(zone, who)?.name} reached ${c.percent}%`); break; }
           }
         }

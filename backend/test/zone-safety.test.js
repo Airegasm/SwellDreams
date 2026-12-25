@@ -47,6 +47,13 @@ test('an every-time rule fires once when the ticker crosses its mark during a re
   await g.act({ type: 'say', text: 'hello' });
   assert.strictEqual(g.save.rulesFired.r, 1); assert.strictEqual(g.save.chars.p.capacity, 61);
 });
+test('your own fullness completes a scene only while you are in it', async () => {
+  const g = setup([], async (a, h) => { h.save.chars.p.capacity += 60; return { text: REPLY }; });
+  g.zone.rooms[0].interactions = [{ id: 'ix', name: 'Fitting', members: ['m'], once: true, completeWhen: [{ who: 'persona', percent: 50 }], onComplete: [], only: [], variants: [] }];
+  await g.act({ type: 'say', text: 'just chatting' }); assert.ok(!g.save.ixState.ix?.done);
+  g.save.chars.p.capacity = 0;
+  await g.act({ type: 'start', ixId: 'ix' }); assert.ok(g.save.ixState.ix?.done);
+});
 test('weight 0 switches a random path off', () => {
   const src = fs.readFileSync(path.join(__dirname, '../services/rules-engine.js'), 'utf8');
   const pick = new Function(`${src.slice(src.indexOf('  const weightOf'), src.indexOf('  const itemInUse'))}; return pickWeighted;`)();
