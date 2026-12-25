@@ -367,3 +367,10 @@ test('talk of leaving always comes with a real way to go, and it moves you both'
   const h = setup(['Mara smiles.\nOPTIONS:\nS | "Hi."']); h.save = h.eng.sync(z, h.eng.newSave(z, 'R')); await h.eng.act(z, world, h.save, { type: 'input', text: 'hello' });
   assert.ok(!h.save.interaction.options.some(o => o.action?.type === 'goWith'));
 });
+
+test('a suggested deed becomes clean first person, one sentence long', async () => {
+  const g = setup(['Mara nods.\nOPTIONS:\nD | Sit down and cross your arms. You\'re enjoying this too much to be trusted.\nD | Tell Dr. Vale you\'re ready and you\'ll hold still for yourself']);
+  await g.type('hello', { to: 'm' });
+  const says = g.save.interaction.options.map(o => o.say);
+  assert.ok(says.includes('*I sit down and cross my arms.*'), says.join()); assert.ok(says.includes("*I tell Dr. Vale I'm ready and I'll hold still for myself.*"), says.join());
+});

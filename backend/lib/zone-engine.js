@@ -829,9 +829,9 @@ module.exports = function createZoneEngine({ llmService, llmSettings, realPump, 
           if (say) options.push({ label: `“${say}”`, say, ...mark });
         } else if (code === 'D') {
           // Gear is never a free-text deed: only the engine moves it.
-          const deed = clip(m[2].replace(/[*"“”]/g, '').replace(/^(?:you|i)\s+/i, '').replace(/[.\s]+$/, ''), 120);
+          const deed = clip(m[2].split(/(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|St)\.)(?<=[.!?])\s+/)[0].replace(/[*"“”]/g, '').replace(/^(?:you|i)\s+/i, '').replace(/[.\s]+$/, ''), 120);
           const gear = new RegExp(`\\b(?:nozzle|tube|hose|pump|bulb|valve|${world.items.map(i => i.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})s?\\b`, 'i');
-          if (deed && !gear.test(deed)) options.push({ label: deed[0].toUpperCase() + deed.slice(1), say: `*I ${deed[0].toLowerCase()}${deed.slice(1).replace(/\byourself\b/gi, 'myself').replace(/\byour\b/gi, 'my').replace(/\byou\b/gi, 'me')}.*`, ...mark });
+          if (deed && !gear.test(deed)) options.push({ label: deed[0].toUpperCase() + deed.slice(1), say: `*I ${deed[0].toLowerCase()}${deed.slice(1).replace(/\byou['’]re\b|\byou are\b/gi, "I'm").replace(/\byou(['’](?:ve|ll|d))\b/gi, 'I$1').replace(/\byourself\b/gi, 'myself').replace(/\byour\b/gi, 'my').replace(/\byou\b/gi, 'me')}.*`, ...mark });
         } else {
           const a = menu.find(x => x.id.toLowerCase() === m[1].toLowerCase());
           if (a && !options.some(o => o.actionId === a.id)) options.push({ label: (honest(a, m[2]) && clip(m[2].replace(/★\s*/g, ''), 110)) || a.label.replace(/★\s*/g, ''), action: a.action, actionId: a.id });
