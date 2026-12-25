@@ -15,6 +15,7 @@ const https = require('https');
 const sharp = require('sharp');
 const AdmZip = require('adm-zip');
 const { embedChunksInPNG } = require('./png-embed');
+const { cardProblem, queryProblem } = require('../lib/minor-check');
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) CardBrowser'; // generic: some sites refuse unfamiliar client names
 const TIMEOUT_MS = 20000;
@@ -94,36 +95,6 @@ async function tryImage(url, allowedHosts) {
   } catch (e) { return null; }
 }
 
-// ---------------------------------------------------------------- Chub
-const chub = {
-  id: 'chub', label: 'Chub', site: 'https://chub.ai',
-  sorts: [['download_count', 'Most downloaded'], ['star_count', 'Most starred'], ['created_at', 'Newest'], ['last_activity_at', 'Recently updated'], ['default', 'Relevance']],
-  common: { popular: 'download_count', newest: 'created_at' },
-  async search({ q, page, sort, nsfw, tags }) {
-    const p = new URLSearchParams({ search: q || '', first: String(PAGE_SIZE), page: String(page), sort: sort || 'download_count', asc: 'false',
-      nsfw: String(!!nsfw), nsfl: String(!!nsfw), namespace: 'characters', include_forks: 'false' });
-    if (tags.length) p.set('tags', tags.join(','));
-    const d = await getJson(`https://api.chub.ai/search?${p}`);
-    const nodes = d?.data?.nodes || d?.nodes || [];
-    return {
-      total: Number(d?.data?.count) || null,
-      hasMore: nodes.length >= PAGE_SIZE,
-      items: nodes.map(n => ({
-        id: n.fullPath, name: n.name, creator: String(n.fullPath || '').split('/')[0],
-        tagline: clip(n.tagline || n.description, 260), tags: (n.topics || []).slice(0, 12),
-        avatar: n.avatar_url || '', pageUrl: `https://chub.ai/characters/${n.fullPath}`, nsfw: !!n.nsfw_image,
-        stats: { downloads: n.starCount != null ? undefined : undefined, stars: n.starCount, chats: n.nChats, tokens: n.nTokens },
-      })),
-    };
-  },
-  async download({ id }) {
-    if (!/^[\w.-]+\/[\w.-]+$/.test(id)) throw new Error('Bad Chub card id');
-    const buffer = await getBuffer(`https://avatars.charhub.io/avatars/${id}/chara_card_v2.png`);
-    if (!isPng(buffer)) throw new Error('Chub did not return a card image');
-    return { buffer, filename: `${safeName(id.split('/')[1])}.png` };
-  },
-};
-
 // ---------------------------------------------------------------- Pygmalion
 const pygmalion = {
   id: 'pygmalion', label: 'Pygmalion', site: 'https://pygmalion.chat',
@@ -144,7 +115,7 @@ const pygmalion = {
       total, hasMore: total ? page * PAGE_SIZE < total : list.length >= PAGE_SIZE,
       items: list.map(c => ({
         id: c.id, name: c.displayName, creator: c.owner?.displayName || c.owner?.username || '',
-        tagline: clip(c.description, 260), tags: (c.tags || []).slice(0, 12),
+        tagline: clip(c.description, 260), tags: (c.tags || []),
         avatar: c.avatarUrl || '', pageUrl: `https://pygmalion.chat/character/${c.id}`, nsfw: !!c.isSensitive,
         stats: { downloads: c.downloads, stars: c.stars, chats: c.chatCount, tokens: c.personalityTokenCount },
       })),
@@ -192,7 +163,7 @@ const risu = {
       total: null, hasMore: cards.length >= 30,
       items: cards.filter(c => c && c.id).map(c => ({
         id: c.id, name: c.name, creator: c.authorname || '',
-        tagline: clip(c.desc, 260), tags: (Array.isArray(c.tags) ? c.tags : []).filter(Boolean).slice(0, 12),
+        tagline: clip(c.desc, 260), tags: (Array.isArray(c.tags) ? c.tags : []).filter(Boolean),
         avatar: c.img ? `https://sv.risuai.xyz/resource/${c.img}` : '', pageUrl: `https://realm.risuai.net/character/${c.id}`, nsfw: false,
         stats: { downloads: c.download },
       })),
@@ -234,7 +205,7 @@ const wyvern = {
       total: Number(d?.total) || null, hasMore: !!d?.hasMore,
       items: list.filter(c => nsfw || !c.rating || c.rating === 'none').map(c => ({
         id: c.id || c._id, name: c.name, creator: c.creator?.displayName || c.creator?.vanityUrl || '',
-        tagline: clip(c.tagline || c.description, 260), tags: (c.tags || []).slice(0, 12),
+        tagline: clip(c.tagline || c.description, 260), tags: (c.tags || []),
         avatar: c.avatar || '', pageUrl: `https://app.wyvern.chat/characters/${c.id || c._id}`, nsfw: !!c.rating && c.rating !== 'none',
         stats: { likes: c.likes, tokens: c.token_count },
       })),
@@ -319,7 +290,7 @@ const datacat = {
       items: list.filter(c => nsfw || !c.isNsfw).map(c => ({
         id: c.characterId, name: c.name, creator: c.creatorName || '',
         tagline: clip(c.description, 260),
-        tags: (String(c.description || '').match(/#[\p{L}\p{N}_-]+/gu) || []).map(t => t.slice(1)).slice(0, 12),
+        tags: (String(c.description || '').match(/#[\p{L}\p{N}_-]+/gu) || []).map(t => t.slice(1)),
         avatar: c.avatarVariantUrls?.thumb || c.avatarDisplayUrl || c.avatar || '', pageUrl: `${DC}/characters/${c.characterId}`, nsfw: !!c.isNsfw,
         stats: { chats: c.stats?.chat, tokens: c.totalTokens },
       })),
@@ -405,7 +376,7 @@ const tavern = {
   },
 };
 
-const PROVIDERS = { chub, pygmalion, risu, wyvern, datacat, tavern };
+const PROVIDERS = { pygmalion, risu, wyvern, datacat, tavern };
 
 // "All sites": one search fanned out to every site. Each site's own sort can't be offered here, so
 // it's a shared Popular / Newest mapped onto each site's equivalent. Results are interleaved so
@@ -423,10 +394,14 @@ async function searchOne(source, { q, page, sort, nsfw, tags }) {
   const p = PROVIDERS[source];
   const okSort = p.sorts.some(([v]) => v === sort) ? sort : p.sorts[0][0];
   const out = await p.search({ q, page, sort: okSort, nsfw, tags });
-  return { ...out, items: out.items.filter(i => i.id && i.name).map(i => ({ ...i, source, sourceLabel: p.label })) };
+  // Adults only: drop cards tagged or described as minors (checked on the full tag list, then trimmed for display).
+  const found = out.items.filter(i => i.id && i.name);
+  const ok = found.filter(i => !cardProblem({ name: i.name, tagline: i.tagline, tags: i.tags }));
+  return { ...out, hidden: found.length - ok.length, items: ok.map(i => ({ ...i, tags: (i.tags || []).slice(0, 12), source, sourceLabel: p.label })) };
 }
 async function search(source, { q = '', page = 1, sort = '', nsfw = false, tags = [] } = {}) {
   const opts = { q: String(q).slice(0, 120), page: Math.max(1, Math.min(500, parseInt(page, 10) || 1)), nsfw: !!nsfw, tags: parseTags(tags) };
+  if (queryProblem(opts.q, opts.tags)) throw new Error('That search is blocked. SwellDreams is adults only.');
   if (source === 'all') {
     const common = sort === 'newest' ? 'newest' : 'popular';
     const ids = Object.keys(PROVIDERS);
@@ -439,7 +414,7 @@ async function search(source, { q = '', page = 1, sort = '', nsfw = false, tags 
     const items = [];
     for (let i = 0; lists.some(l => i < l.items.length); i++) lists.forEach(l => { if (l.items[i]) items.push(l.items[i]); });
     if (!lists.length) throw new Error(errors.map(e => `${e.label}: ${e.error}`).join(' · ') || 'Every site failed');
-    return { source, page: opts.page, total: null, hasMore: lists.some(l => l.hasMore), items, errors };
+    return { source, page: opts.page, total: null, hasMore: lists.some(l => l.hasMore), hidden: lists.reduce((n, l) => n + (l.hidden || 0), 0), items, errors };
   }
   if (!PROVIDERS[source]) throw new Error('Unknown card site');
   return { source, page: opts.page, errors: [], ...(await searchOne(source, { ...opts, sort })) };

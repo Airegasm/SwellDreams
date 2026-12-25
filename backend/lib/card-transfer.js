@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const archiver = require('archiver');
 const AdmZip = require('adm-zip');
+const { cardProblem, refusal } = require('./minor-check');
 
 module.exports = function initCardTransfer(ctx) {
   const { app, DATA_FILES, EXPORT_VERSION, _jsonCache, broadcast, broadcastCharacterDelta, cardUpload,
@@ -80,8 +81,13 @@ module.exports = function initCardTransfer(ctx) {
         if (rel.startsWith('tmp/') || rel.includes('..')) { skipped++; continue; }
         const target = path.join(dataDir, rel);
         if (!target.startsWith(dataDir + path.sep)) { skipped++; continue; }
+        const bytes = entry.getData();
+        if (/^(chars|personas)\/.*\.json$/i.test(rel) && !/-index\.json$/i.test(rel)) {
+          let card = null; try { card = JSON.parse(bytes.toString('utf8')); } catch (e) { /* not a card */ }
+          if (card && cardProblem(card)) { skipped++; continue; } // adults only
+        }
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, entry.getData());
+        fs.writeFileSync(target, bytes);
         restored++;
       }
       _jsonCache.clear(); // every cached file may have changed under us
@@ -328,6 +334,8 @@ module.exports = function initCardTransfer(ctx) {
       if (importData.type !== 'swelldreams-character') {
         return res.status(400).json({ error: 'Invalid import file type. Expected swelldreams-character.' });
       }
+      const problem = cardProblem(importData.data);
+      if (problem) return res.status(422).json({ error: refusal(problem), blocked: true });
 
       // Generate new ID first - needed for saving the image
       const newId = uuidv4();
@@ -402,6 +410,8 @@ module.exports = function initCardTransfer(ctx) {
       if (importData.type !== 'swelldreams-persona') {
         return res.status(400).json({ error: 'Invalid import file type. Expected swelldreams-persona.' });
       }
+      const problem = cardProblem(importData.data);
+      if (problem) return res.status(422).json({ error: refusal(problem, 'This persona'), blocked: true });
 
       const newPersona = {
         ...importData.data,
@@ -438,6 +448,15 @@ module.exports = function initCardTransfer(ctx) {
         flows: 0,
         errors: []
       };
+      // Adults only: leave out blocked people, import the rest, and say which were skipped.
+      for (const kind of ['characters', 'personas']) {
+        if (!Array.isArray(importData.data?.[kind])) continue;
+        importData.data[kind] = importData.data[kind].filter(c => {
+          const problem = cardProblem(c);
+          if (problem) results.errors.push(refusal(problem, `"${c?.name || 'Unnamed'}"`));
+          return !problem;
+        });
+      }
 
       // Import characters
       if (importData.data.characters && Array.isArray(importData.data.characters)) {
@@ -521,7 +540,7 @@ module.exports = function initCardTransfer(ctx) {
 
       res.json({
         success: true,
-        message: `Imported ${results.characters} characters, ${results.personas} personas, ${results.flows} flows`,
+        message: `Imported ${results.characters} characters, ${results.personas} personas, ${results.flows} flows${results.errors.length ? `. ${results.errors.length} blocked (under 18)` : ''}`,
         results
       });
     } catch (error) {

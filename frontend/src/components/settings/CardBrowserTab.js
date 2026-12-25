@@ -115,6 +115,7 @@ function CardBrowserTab() {
       {!error && siteErrors.length > 0 && (
         <div className="cb-warn">{siteErrors.map(e => <div key={e.source}>{e.label}: {e.error}</div>)}</div>
       )}
+      {!error && result?.hidden > 0 && <p className="section-hint cb-hint">{result.hidden} card{result.hidden === 1 ? '' : 's'} hidden on this page: tagged or described as under 18.</p>}
       {!error && result && !result.items.length && !loading && <div className="cb-empty">No cards found{tags.length ? ' with that tag' : ''}.</div>}
 
       <div className="cb-grid">

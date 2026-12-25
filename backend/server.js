@@ -16868,6 +16868,7 @@ require('./lib/card-import')({ app, cardUpload, cleanupUpload, characterConverte
 // Used by the unified editor's "Import V2/V3" member flow to seed a NEW MEMBER from a file
 // (the caller cherry-picks identity fields). Mirrors /api/import/character-card's extraction
 // + conversion but never saves, so importing a member can't spawn a stray standalone card.
+const minorCheck = require('./lib/minor-check');
 app.post('/api/convert/character-card', cardUpload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
@@ -16895,6 +16896,8 @@ app.post('/api/convert/character-card', cardUpload.single('file'), async (req, r
     } else {
       return res.status(400).json({ error: 'Unsupported file type. Use a .png or .json character card.' });
     }
+    const problem = minorCheck.cardProblem(characterData);
+    if (problem) return res.status(422).json({ error: minorCheck.refusal(problem), blocked: true });
 
     let convertedCharacter;
     if (isSwellDImport) {
@@ -17172,6 +17175,8 @@ app.get('/api/characters/:id', (req, res) => {
 
 app.post('/api/characters', mwValidateCharacter, async (req, res) => {
   try {
+    const problem = minorCheck.saveProblem(req.body);
+    if (problem) return res.status(422).json({ error: minorCheck.refusal(problem, 'This character'), blocked: true });
     const newCharacter = {
       ...req.body,
       id: uuidv4(),
@@ -17202,6 +17207,8 @@ app.put('/api/characters/:id', async (req, res) => {
     if (!isSafeId(req.params.id)) {
       return res.status(400).json({ error: 'Invalid character id' });
     }
+    const problem = minorCheck.saveProblem(req.body);
+    if (problem) return res.status(422).json({ error: minorCheck.refusal(problem, 'This character'), blocked: true });
     let updatedCharacter;
 
     // Default characters are READ-ONLY — reject edits (the UI offers "Duplicate to Edit" instead).

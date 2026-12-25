@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { enrichImportedCharacter } = require('./card-enrich');
+const { cardProblem, refusal } = require('./minor-check');
 
 module.exports = function initCardImport(ctx) {
   const { app, cardUpload, cleanupUpload, characterConverter, saveCharacterAsync, saveData, loadData,
@@ -88,6 +89,10 @@ module.exports = function initCardImport(ctx) {
       } else {
         return res.status(400).json({ error: 'Unsupported file type' });
       }
+
+      // Adults only: refuse before anything is converted, sent to the model or saved.
+      const problem = cardProblem(characterData);
+      if (problem) return res.status(422).json({ error: refusal(problem), blocked: true });
 
       let convertedCharacter;
       let importedFlowCount = 0;

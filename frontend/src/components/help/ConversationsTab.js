@@ -687,7 +687,7 @@ function ConversationsTab() {
                 <tr>
                   <td><strong>V2 Card</strong></td>
                   <td>.png</td>
-                  <td>SillyTavern, TavernAI, Chub.ai</td>
+                  <td>SillyTavern, TavernAI</td>
                 </tr>
                 <tr>
                   <td><strong>V3 Card</strong></td>
