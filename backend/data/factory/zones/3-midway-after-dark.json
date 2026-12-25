@@ -1,0 +1,1093 @@
+{
+ "items": [
+  {
+   "id": "retention-nozzle",
+   "name": "Retention nozzle",
+   "description": "",
+   "attachTo": {
+    "slots": [
+     "anal"
+    ],
+    "items": []
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": false,
+   "pumpKind": "",
+   "flow": 0,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "connector",
+   "medium": "",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "",
+   "never": ""
+  },
+  {
+   "id": "bulb",
+   "name": "Hand bulb",
+   "description": "a palm-sized rubber squeeze bulb with a thumb release valve",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "manual",
+   "flow": 0,
+   "ccPerUse": 40,
+   "realDevice": true,
+   "kind": "pump",
+   "medium": "air",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "squeezes the bulb (each squeeze forces in one small puff); opens the thumb valve to let air out",
+   "never": "a switch, a dial, a motor, a handle"
+  },
+  {
+   "id": "helium_tank",
+   "name": "Helium tank",
+   "description": "a pressurised helium cylinder with a regulator valve; light gas that makes the belly drum-tight",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 30,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "pump",
+   "medium": "gas",
+   "stationary": true,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "cracks the valve open or twists it shut, opens it further for more flow",
+   "never": "squeezing, handle strokes, a motor, liquid"
+  }
+ ],
+ "zone": {
+  "burst": {
+   "points": 5,
+   "capPercent": 130
+  },
+  "npcActions": true,
+  "autoTrack": true,
+  "wanderChance": 0,
+  "realPumpSeconds": 3,
+  "id": "builtin-midway",
+  "name": "The Midway After Dark",
+  "startRoomId": "mw-gate",
+  "scenario": "The Midway After Dark: a travelling carnival that opens at midnight, for adults only, and is gone by sunrise. Its oldest tradition is the Dawn Parade, led not by a float but by a person: the Grand Balloon, filled round and proud and walked down the midway on ribbons. The Grand Balloon is whoever wins ribbons at three attractions in one night: the Balloon Tent, the Strongwoman's bellows, the House of Mirrors. Tonight nobody has won any yet. The carnival folk are showpeople, warm and wicked, who coax and never force; the word \"curtain\" stops any act at once.",
+  "lore": "The gatekeeper turns away anyone under 21, no matter how good their story is.\n\nDelphine inherited the carnival from the last Grand Balloon but one. The ringmaster's coat has been let out and taken in so many times that it has its own tailor.\n\nRibbons are gold for the Balloon Tent, red for the bellows, silver for the mirrors. Three ribbons, tied together, make the sash of the Grand Balloon.\n\nKit and Bruna are rivals on paper and engaged in secret. Everyone in the carnival knows. Neither of them knows that everyone knows.\n\nOtto has guessed the size of nine thousand guests and been wrong four times. He keeps the names of those four on a card in his hat, with respect.\n\nMadame Sable's mirrors are only glass. She says so to every guest, and is delighted that none of them believe her.\n\nLast season's parade ended early when the Grand Balloon got the giggles and had to be steered into a hedge.",
+  "intro": "The lane should end at an empty field. Tonight it ends in lanterns: a striped gate, a calliope playing slightly too slowly, and a smell of burnt sugar. The ticket in [Player]'s hand is warm.",
+  "rooms": [
+   {
+    "id": "mw-gate",
+    "name": "Striped Gate",
+    "subScenario": "The entrance to the carnival: a painted arch, a ticket booth like a birdcage and a weighing chair on brass chains. Beyond it the lanterns go on much further than the field does.",
+    "welcome": "A man in a tall hat leans out of the birdcage booth. \"Do not tell me. Let me look.\" Otto looks for a long, serious moment, writes a number on a slip and folds it. \"I will show you that at sunrise.\"",
+    "description": "Lantern light, trampled grass, the slow calliope.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "mw-gate-x1",
+      "label": "Midway",
+      "to": "mw-midway"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "mw-chair",
+      "name": "weighing chair",
+      "description": "red velvet, hung on brass chains from a dial as big as a cartwheel"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "mw-ix-guess",
+      "name": "Guess your weight",
+      "short": "Sit in Otto's chair",
+      "members": [
+       "mw-otto"
+      ],
+      "description": "Otto offers the oldest game on the midway: he guesses what the dial will say when you leave. If he is wrong, you join the four names in his hat.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Otto tears your slip in half, eats one half, and hands you the other. \"For luck,\" he says, still chewing."
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 80
+         }
+        ],
+        "short": "Make Otto's dial spin",
+        "description": "The chains groan. The dial passes every number Otto painted and starts again. He takes off his hat."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "mw-midway",
+    "name": "Midway",
+    "subScenario": "A long avenue of stalls under strings of coloured bulbs: sugar, sawdust, a carousel of swans, barkers calling. All the tents open off it, and at its far end stands a small empty stage hung with ribbons.",
+    "welcome": "A woman in a scarlet tailcoat steps down from the ribboned stage as if she had been waiting for her cue. \"Our missing ticket,\" says Delphine, and bows. \"Three tents. Three ribbons. One parade. Shall we begin?\"",
+    "description": "Coloured bulbs, sawdust, a carousel of swans turning with nobody on it.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "mw-midway-x1",
+      "label": "Striped Gate",
+      "to": "mw-gate"
+     },
+     {
+      "id": "mw-midway-x2",
+      "label": "Balloon Tent",
+      "to": "mw-balloon"
+     },
+     {
+      "id": "mw-midway-x3",
+      "label": "Bellows Tent",
+      "to": "mw-strong"
+     },
+     {
+      "id": "mw-midway-x4",
+      "label": "House of Mirrors",
+      "to": "mw-mirrors"
+     },
+     {
+      "id": "mw-midway-x5",
+      "label": "Painted Wagon",
+      "to": "mw-wagon"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "mw-stage",
+      "name": "ribboned stage",
+      "description": "small and round, with brass rings for tethers"
+     },
+     {
+      "id": "mw-swan",
+      "name": "carousel swan",
+      "description": "a gilded seat for one, or for one and a belly"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "mw-ix-parade",
+      "name": "The Dawn Parade",
+      "short": "Lead the Dawn Parade",
+      "members": [
+       "mw-delphine",
+       "mw-kit",
+       "mw-bruna",
+       "mw-otto"
+      ],
+      "description": "The three ribbons are tied into a sash and the lanterns turn gold. Delphine offers you her arm. All that is left is to fill the part: the Grand Balloon does not walk the midway half empty.",
+      "once": true,
+      "minState": 3,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 100
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Down the whole length of the midway they walk you, on six satin ribbons, round and shining while the band plays and the sky turns pink. At the gate Otto unfolds his slip. The number on it is tonight's, exactly. \"Four names,\" he sighs happily. \"Still four.\""
+       },
+       {
+        "type": "activity",
+        "who": "mw-delphine",
+        "text": "crying openly and blaming the sawdust"
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 110
+         }
+        ],
+        "short": "Lead the parade, rounder than ever",
+        "description": "The tethers are barely holding you to the stage. The band has noticed, and gone up a key."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "mw-balloon",
+    "name": "Balloon Tent",
+    "subScenario": "A round tent packed to the canvas with balloons in every colour, a workbench of valves and ribbons, and a tall helium cylinder painted with stars.",
+    "welcome": "Something squeaks. A hundred balloons bob aside and Kit appears between them, ribbon between their teeth. \"Stand still,\" they say through it, tying an invisible knot in the air around your middle. \"Oh, you would make a lovely one.\"",
+    "description": "Colour from floor to canvas, and everything squeaks.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "mw-balloon-x1",
+      "label": "Midway",
+      "to": "mw-midway"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "mw-bench",
+      "name": "twisting bench",
+      "description": "padded, with ribbon tethers at each end"
+     }
+    ],
+    "groundItems": [
+     {
+      "id": "mw-helium",
+      "itemId": "helium_tank",
+      "name": "Star-painted helium tank"
+     }
+    ],
+    "interactions": [
+     {
+      "id": "mw-ix-gold",
+      "name": "The gold ribbon",
+      "short": "Win the gold ribbon",
+      "members": [
+       "mw-kit"
+      ],
+      "description": "Kit's challenge is simple. They have a hoop. When you are too round to pass through the hoop, the gold ribbon is yours.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 40
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "The hoop sticks fast. Kit gives it a hopeful tug, laughs out loud and ties a gold ribbon to it, right where it is."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "mw-midway"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "mw-strong",
+    "name": "Bellows Tent",
+    "subScenario": "A sawdust ring around an enormous pair of blacksmith's bellows with a platform to stand on, a bell on a pole, and a bench worn smooth by brave volunteers.",
+    "welcome": "A broad woman in a leopard-print leotard sets down a dumbbell the way other people set down teacups. \"Bellows,\" says Bruna, patting them. \"Honest work. You sit there. I jump here. We see who rings the bell first.\"",
+    "description": "Sawdust, chalk and the creak of old leather.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "mw-strong-x1",
+      "label": "Midway",
+      "to": "mw-midway"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "mw-ring",
+      "name": "volunteer's bench",
+      "description": "broad, padded, bolted down"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "mw-ix-red",
+      "name": "The red ribbon",
+      "short": "Take on Bruna's bellows",
+      "members": [
+       "mw-bruna",
+       "mw-rufus"
+      ],
+      "description": "Each of Bruna's jumps sends a great warm breath down the hose and the marker up the pole. Last until the bell rings and the red ribbon is yours. Rufus is taking bets from the crowd, and has bet on you.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 65
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "The bell rings so hard it falls off. Bruna catches it one-handed, ties a red ribbon through it and hangs it round your neck like a medal."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "mw-midway"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "mw-mirrors",
+    "name": "House of Mirrors",
+    "subScenario": "A cool, dim maze of tall mirrors. Each one shows you a little rounder than the last, and the deepest of them are draped in black silk.",
+    "welcome": "Two dozen of you look round when you come in. One of them is not you: she wears a veil, and she is smiling. \"They are only glass,\" says Madame Sable. \"Every one of them. Do keep telling yourself that.\"",
+    "description": "Silver light, your own footsteps, and too many of you.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "mw-mirrors-x1",
+      "label": "Midway",
+      "to": "mw-midway"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "mw-couch",
+      "name": "mirrored couch",
+      "description": "velvet, facing the last draped mirror"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "mw-ix-silver",
+      "name": "The silver ribbon",
+      "short": "Find your true mirror",
+      "members": [
+       "mw-sable"
+      ],
+      "description": "Under the last black silk is a mirror that shows the guest at their roundest. Sable will only unveil it when you match it. She has a warm hand, a cool voice and all night.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 85
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "The silk slides down. For once the mirror shows nothing strange at all: only you, exactly as you are, exactly this round. Sable ties a silver ribbon to your wrist and, very lightly, curtsies."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "mw-midway"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "mw-wagon",
+    "name": "Painted Wagon",
+    "subScenario": "A little wooden wagon behind the tents, lit by one oil lamp, with a deep bed of quilts and a kettle that is always almost boiling. The noise of the carnival sounds far away from here.",
+    "welcome": "The wagon door is already open. \"Sit before you fall,\" says Nell, not looking up from her darning. \"Tea first. Glory after.\"",
+    "description": "Lamplight, quilts, a kettle about to sing.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "mw-wagon-x1",
+      "label": "Midway",
+      "to": "mw-midway"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "mw-quilts",
+      "name": "quilt bed",
+      "description": "deep enough to lose a person in"
+     }
+    ],
+    "groundItems": [],
+    "interactions": []
+   }
+  ],
+  "chars": [
+   {
+    "id": "builtin-midway-you",
+    "kind": "persona",
+    "sourceId": "persona-zara",
+    "name": "Zara",
+    "avatar": "/api/images/personas/default/persona-zara/avatar.png",
+    "description": "Defiant stance with a smirking expression. Her eyes are challenging, arms often crossed, projecting an air of resistance.\n\nZara acts like she doesn't want this, but keeps coming back for more. She challenges authority at every turn while secretly craving the loss of control she pretends to hate.",
+    "personality": "Bratty and resistant, Zara needs convincing and talks back constantly. She enjoys the push-and-pull dynamic and secretly loves losing control but will never admit it easily.",
+    "gender": "female",
+    "scenario": "[Player] found a black-edged ticket in a coat pocket this morning: ADMIT ONE, AFTER DARK. [Player] has no memory of buying it, and came anyway.",
+    "roomId": "mw-gate",
+    "enabled": true,
+    "capacity": 0,
+    "inventory": [],
+    "equipped": [],
+    "status": "awake",
+    "pose": "standing"
+   },
+   {
+    "id": "mw-delphine",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Delphine",
+    "gender": "female",
+    "roomId": "mw-midway",
+    "description": "The ringmaster, a striking woman of 44 in a scarlet tailcoat, with a painted beauty mark that changes sides from night to night.",
+    "personality": "Grand, teasing, generous with praise. Talks as if to a full tent even when whispering. Never lets a guest feel small.",
+    "outfit": "scarlet tailcoat, breeches and tall boots",
+    "activity": "straightening the ribbons on the empty stage",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "mw-kit",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Kit",
+    "gender": "nonbinary",
+    "roomId": "mw-balloon",
+    "description": "A wiry balloon artist of 27 with ink-stained fingers, a patched velvet waistcoat and ribbon behind both ears.",
+    "personality": "Quick, playful, squeaks balloons for emphasis. Gets tender and careful the moment something is truly full.",
+    "outfit": "patched velvet waistcoat",
+    "activity": "twisting a balloon swan",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [
+     {
+      "id": "mw-k-n",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "id": "mw-k-b",
+      "itemId": "bulb"
+     }
+    ],
+    "equipped": []
+   },
+   {
+    "id": "mw-bruna",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Bruna",
+    "gender": "female",
+    "roomId": "mw-strong",
+    "description": "The strongwoman, 39, broad and tattooed, able to lift a pony and quite unable to lie.",
+    "personality": "Blunt, cheerful, gentle with her strength. Counts out loud. Blushes when Kit is mentioned.",
+    "outfit": "leopard-print leotard and wide leather belt",
+    "activity": "oiling the bellows",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "mw-otto",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Otto",
+    "gender": "male",
+    "roomId": "mw-gate",
+    "description": "The gatekeeper and guesser, a thin man of 61 in a very tall hat, with a pencil on a string round his neck.",
+    "personality": "Solemn, precise, enormously polite. Treats every measurement as a sacred trust.",
+    "outfit": "black frock coat and a very tall hat",
+    "activity": "polishing the dial of the weighing chair",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "mw-sable",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Madame Sable",
+    "gender": "female",
+    "roomId": "mw-mirrors",
+    "description": "The keeper of the mirrors, a veiled woman of 50 with silver rings and an unhurried step that makes no sound.",
+    "personality": "Cool, amused, hypnotic. Answers questions with better questions. Kinder than she pretends.",
+    "outfit": "grey silk gown and a fine black veil",
+    "activity": "polishing a mirror that is already perfect",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "mw-nell",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Nell",
+    "gender": "female",
+    "roomId": "mw-wagon",
+    "description": "The wardrobe mistress and nurse, 66, small and square, with pins in her sleeve and the last word on who may go on stage.",
+    "personality": "Gruff, motherly, unshockable. Fusses with quilts instead of saying she is worried.",
+    "outfit": "flannel shirt, apron and carpet slippers",
+    "activity": "darning a very large stocking",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "mw-rufus",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Rufus",
+    "gender": "male",
+    "roomId": "mw-strong",
+    "description": "The barker, a red-bearded man of 33 with a voice like a brass band and a pocket full of betting slips.",
+    "personality": "Loud, charming, terrible at gambling. Bets on the underdog out of principle.",
+    "outfit": "striped waistcoat and rolled sleeves",
+    "activity": "shouting odds at nobody in particular",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   }
+  ],
+  "rules": [
+   {
+    "id": "mw-helium-line",
+    "name": "Kit opens the stars",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "mw-kit"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Kit connect you to the star-painted tank and open the valve"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 90
+     },
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "mw-balloon",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "helium_tank"
+     },
+     {
+      "type": "pump",
+      "who": "persona",
+      "itemId": "helium_tank",
+      "on": true
+     }
+    ]
+   },
+   {
+    "id": "mw-tether",
+    "name": "Tied like a balloon",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "mw-kit"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Kit tie a ribbon around your wrist, \"so you do not float off\""
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 20
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "activity",
+      "who": "mw-kit",
+      "text": "holding the other end of [Player]'s ribbon"
+     },
+     {
+      "type": "text",
+      "text": "The bow is perfect. Kit gives the ribbon one small experimental tug, and beams."
+     }
+    ]
+   },
+   {
+    "id": "mw-jump",
+    "name": "Bruna jumps",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "mw-bruna"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Dare Bruna to jump on the bellows with both feet"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 95
+     },
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "mw-strong",
+      "is": true
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "sitting",
+      "on": "mw-ring"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "inc",
+      "value": 12
+     },
+     {
+      "type": "text",
+      "text": "The platform booms. A long warm breath arrives all at once, and the marker leaps halfway up the pole."
+     }
+    ]
+   },
+   {
+    "id": "mw-rufus",
+    "name": "Beat the odds",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "mw-rufus"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Rufus what odds he is giving on you, and raise them"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "choice",
+      "prompt": "Rufus licks his pencil. \"Say the word and I will write it down.\"",
+      "options": [
+       {
+        "id": "o1",
+        "label": "\"Even money.\"",
+        "do": [
+         {
+          "type": "text",
+          "text": "\"Modest!\" cries Rufus, disappointed, and gives you a paper flower."
+         }
+        ]
+       },
+       {
+        "id": "o2",
+        "label": "\"Three to one I ring that bell.\"",
+        "do": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "inc",
+          "value": 5
+         },
+         {
+          "type": "text",
+          "text": "The crowd roars. Someone gives the bellows an encouraging kick."
+         }
+        ]
+       },
+       {
+        "id": "o3",
+        "label": "\"I will bet on Bruna, actually.\"",
+        "do": [
+         {
+          "type": "activity",
+          "who": "mw-bruna",
+          "text": "trying not to look flattered"
+         },
+         {
+          "type": "text",
+          "text": "Bruna drops her dumbbell. It takes a while for the tent to stop shaking."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "mw-sugar",
+    "name": "Burnt sugar",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "mw-midway"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Share a paper cone of burnt sugar on a carousel swan"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "sitting",
+      "on": "mw-swan"
+     },
+     {
+      "type": "text",
+      "text": "The carousel gives a sleepy creak and starts to turn. The whole midway slides by in ribbons of light."
+     }
+    ]
+   },
+   {
+    "id": "mw-secret",
+    "name": "A secret about Kit and Bruna",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "mw-nell"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Nell what is going on between Kit and Bruna"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Nell bites off a thread. \"Two rings in my button tin since April,\" she says. \"If you win tonight, give them the nudge. They would do it for the Grand Balloon.\""
+     }
+    ]
+   },
+   {
+    "id": "mw-nudge",
+    "name": "The nudge",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "mw-midway"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Announce Kit and Bruna's engagement to the entire midway"
+    },
+    "only": [
+     {
+      "type": "ixDone",
+      "ixId": "mw-ix-parade",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "move",
+      "who": "mw-kit",
+      "roomId": "_here"
+     },
+     {
+      "type": "move",
+      "who": "mw-bruna",
+      "roomId": "_here"
+     },
+     {
+      "type": "text",
+      "text": "One heartbeat of silence. Then every lantern on the midway goes up at once, and Bruna lifts Kit clean off the ground."
+     }
+    ]
+   },
+   {
+    "id": "mw-silk",
+    "name": "Peek under the silk",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "mw-mirrors"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Peek under one of the black silks before Sable says you may"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Under the silk you are vast, radiant and laughing. The you in the glass puts a finger to her lips."
+     },
+     {
+      "type": "activity",
+      "who": "mw-sable",
+      "text": "pretending she did not see that"
+     }
+    ]
+   },
+   {
+    "id": "mw-ease",
+    "name": "Let the pressure down",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "mw-wagon"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Lie back in the quilts and let Nell take some of the pressure off"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 30
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "mw-quilts"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "dec",
+      "value": 20
+     },
+     {
+      "type": "text",
+      "text": "Nell works the valve as if letting down a hem: slowly, evenly, no fuss. \"There. You will last longer for it.\""
+     }
+    ]
+   },
+   {
+    "id": "mw-breather",
+    "name": "Take a breather",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Call for a pause: every line on you is shut off while you catch your breath"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 20
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "text",
+      "text": "\"Curtain!\" calls somebody, and the whole act stops mid-breath. Nobody minds. The calliope fills the gap."
+     }
+    ]
+   },
+   {
+    "id": "mw-two",
+    "name": "Word spreads",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 2
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Two ribbons. The barkers have stopped calling the other acts. Somewhere behind the tents, a band starts to tune up."
+     }
+    ]
+   },
+   {
+    "id": "mw-three",
+    "name": "Three ribbons",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 3
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Three ribbons, gold and red and silver. All along the midway the coloured bulbs turn to gold, one after another, leading to the little stage."
+     },
+     {
+      "type": "move",
+      "who": "mw-kit",
+      "roomId": "mw-midway"
+     },
+     {
+      "type": "move",
+      "who": "mw-bruna",
+      "roomId": "mw-midway"
+     },
+     {
+      "type": "move",
+      "who": "mw-otto",
+      "roomId": "mw-midway"
+     }
+    ]
+   },
+   {
+    "id": "mw-look",
+    "name": "People turn to look",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "mw-midway"
+    },
+    "when": {
+     "type": "capacity",
+     "who": "persona",
+     "percent": 75
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "A stallholder forgets the sugar he is spinning. It drifts off down the midway like a small pink cloud."
+     }
+    ]
+   }
+  ],
+  "startPersonaId": "builtin-midway-you"
+ }
+}

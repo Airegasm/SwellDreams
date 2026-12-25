@@ -1,0 +1,1193 @@
+{
+ "items": [
+  {
+   "id": "retention-nozzle",
+   "name": "Retention nozzle",
+   "description": "",
+   "attachTo": {
+    "slots": [
+     "anal"
+    ],
+    "items": []
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": false,
+   "pumpKind": "",
+   "flow": 0,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "connector",
+   "medium": "",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "",
+   "never": ""
+  },
+  {
+   "id": "bulb",
+   "name": "Hand bulb",
+   "description": "a palm-sized rubber squeeze bulb with a thumb release valve",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "manual",
+   "flow": 0,
+   "ccPerUse": 40,
+   "realDevice": true,
+   "kind": "pump",
+   "medium": "air",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "squeezes the bulb (each squeeze forces in one small puff); opens the thumb valve to let air out",
+   "never": "a switch, a dial, a motor, a handle"
+  },
+  {
+   "id": "fluid_pump",
+   "name": "Electric fluid pump",
+   "description": "a motorized liquid pump with a digital speed readout",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 8,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "pump",
+   "medium": "liquid",
+   "stationary": true,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "presses START or STOP, sets the speed with the plus/minus buttons",
+   "never": "squeezing, handle strokes"
+  },
+  {
+   "id": "helium_tank",
+   "name": "Helium tank",
+   "description": "a pressurised helium cylinder with a regulator valve; light gas that makes the belly drum-tight",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 30,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "pump",
+   "medium": "gas",
+   "stationary": true,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "cracks the valve open or twists it shut, opens it further for more flow",
+   "never": "squeezing, handle strokes, a motor, liquid"
+  }
+ ],
+ "zone": {
+  "id": "zone-mxz5yen44jq0",
+  "name": "The Swell Baths",
+  "scenario": "The Swell Baths: a steamy, adults-only bathhouse where inflation is the house speciality. Guests arrive through the Changing Room, where the owner Marisol hands out robes and rules. The Great Hall is the heart of it: a waist-deep warm pool, Rena's massage tables and Oga's helium tank. Off it lie the Steam Room, for slow heat and secrets, and the Quiet Room, for letting the pressure down. The regulars compare bellies: who can take the most, who stays tight the longest, whose skin creaks first. All evening the hall is working up to the show at the pool, and a newcomer who makes a splash ends up in it. Everyone is here by choice, and anyone who says stop is listened to.",
+  "lore": "Marisol checks every guest's ID at the door. The Swell Baths have been strictly 18 and over since the day they opened.\n\nThe Baths were a failing municipal pool until Marisol bought them for the price of the boiler. The helium tank was left behind by a party supplier who never came back for it. Oga found a use for it within a week.\n\nThe brass gong by the pool is rung once a night, for the show. Whoever stars in it signs the underside of the gong. Cora has signed it six times and will mention this.\n\nCora and Dee have been best friends since they shared a flat at university. Their bets are always for the same stake: the loser buys the pastries and gets one more pump.\n\nPip has written three detective novels on the same lounger. Everyone in the Baths has been murdered in at least one of them. Oga was the killer twice and is very proud.\n\nRena can tell how full somebody is with her eyes closed and one palm. She has never been more than two percent wrong, and Oga has lost money on it.",
+  "intro": "Rain drums on the street outside. Then the heavy door swings shut behind [Player], and there is only warmth, the smell of eucalyptus, and laughter echoing from somewhere deeper in.",
+  "burst": {
+   "points": 5,
+   "capPercent": 130
+  },
+  "npcActions": true,
+  "autoTrack": true,
+  "wanderChance": 0,
+  "realPumpSeconds": 3,
+  "startPersonaId": "zc-mxz5yen9xct8",
+  "startRoomId": "room-change",
+  "rooms": [
+   {
+    "id": "room-hall",
+    "name": "Great Hall",
+    "subScenario": "A cavernous tiled hall: a warm, waist-deep soaking pool in the middle, Rena's massage tables along one wall, a big helium tank by the far pillar, loungers everywhere and a brass gong nobody is allowed to touch.",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-massage",
+      "name": "Massage",
+      "short": "Book a massage with Rena",
+      "description": "Rena pats her table: \"Belly-up or belly-down, love?\"",
+      "completeWhen": [],
+      "members": [
+       "zc-mxz5yene8gbd"
+      ],
+      "once": false,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Rena rests one warm palm on your belly, eyes closed, and names a number. The gauge on the wall agrees with her."
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 100
+         }
+        ],
+        "description": "Rena cracks her knuckles at the sight of you: \"Oh, we can work with that.\"",
+        "short": "Ask Rena to knead your belly"
+       }
+      ]
+     },
+     {
+      "id": "ix-pool",
+      "name": "Belly contest",
+      "short": "Join the belly contest",
+      "description": "Cora and Dee are betting on whose belly can take the most air. The loser gets pumped again.",
+      "completeWhen": [
+       {
+        "who": "zc-mxz5yenkgm7n",
+        "percent": 110
+       },
+       {
+        "who": "zc-mxz5yenpw06q",
+        "percent": 110
+       }
+      ],
+      "members": [
+       "zc-mxz5yenkgm7n",
+       "zc-mxz5yenpw06q"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "A shriek, a splash and a round of applause: the belly contest is decided."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1
+       }
+      ],
+      "only": [],
+      "variants": []
+     },
+     {
+      "id": "ix-tanks",
+      "name": "Tank station",
+      "short": "Try the tank with Oga",
+      "description": "Oga taps the helium tank proudly: \"Pure helium. You roll out of here round as a drum or your money back.\"",
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 80
+       }
+      ],
+      "members": [
+       "zc-mxz5yenvpgqz"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Oga gives you a thumbs-up and a sticker: ROUND AND PROUD."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 60
+         }
+        ],
+        "description": "Oga whistles at your belly: \"Almost there. One more fill?\"",
+        "short": "Ask Oga to finish you off"
+       }
+      ]
+     },
+     {
+      "id": "ix-finale",
+      "name": "Grand finale",
+      "short": "Take the stage",
+      "description": "The whole hall gathers round the pool for the evening show — and they want you in it.",
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 100
+       }
+      ],
+      "members": [
+       "zc-mxz5yene8gbd",
+       "zc-mxz5yenkgm7n",
+       "zc-mxz5yenpw06q",
+       "zc-mxz5yenvpgqz"
+      ],
+      "once": true,
+      "minState": 2,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "The gong rings until the tiles hum. The whole hall is on its feet. Marisol appears with a marker pen, tips the gong up and points to an empty space beside Cora's sixth signature."
+       },
+       {
+        "type": "activity",
+        "who": "zc-mxz5yenkgm7n",
+        "text": "pretending not to be jealous of the new signature"
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 110
+         }
+        ],
+        "description": "The crowd chants as you waddle up — you are clearly the main event.",
+        "short": "Be the star of the show"
+       }
+      ]
+     }
+    ],
+    "welcome": "The hall is enormous. Every few seconds, somewhere, a tank valve hisses.",
+    "description": "Steam, echoing laughter, the slap of water on tile.",
+    "exits": [
+     {
+      "id": "x-change",
+      "label": "Changing Room",
+      "to": "room-change"
+     },
+     {
+      "id": "x-steam",
+      "label": "Steam Room",
+      "to": "room-steam"
+     },
+     {
+      "id": "x-quiet",
+      "label": "Quiet Room",
+      "to": "room-quiet"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-pool",
+      "name": "pool edge",
+      "description": "warm wet tile"
+     },
+     {
+      "id": "f-mt",
+      "name": "massage table",
+      "description": "padded, with a hole for a round belly"
+     },
+     {
+      "id": "f-lounger",
+      "name": "lounger",
+      "description": "striped canvas"
+     },
+     {
+      "id": "f-gong",
+      "name": "brass gong",
+      "description": "as wide as a cartwheel, its underside covered in signatures"
+     }
+    ],
+    "groundItems": [
+     {
+      "id": "inst-mxz5yeo8ct77",
+      "itemId": "helium_tank"
+     }
+    ]
+   },
+   {
+    "id": "room-change",
+    "name": "Changing Room",
+    "subScenario": "A warm, wood-panelled changing room: brass lockers, a wall of robes in every size and then several sizes beyond, and a tall mirror with a measuring scale painted up the frame.",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-robe",
+      "name": "The fitting",
+      "short": "Get fitted for a robe",
+      "description": "Marisol unrolls her tape. She has to choose a robe for the size you are, or the size you plan to be, and wants to hear you say which.",
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 10
+       }
+      ],
+      "members": [
+       "zc-marisol"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Marisol skips three hangers and hands you the fourth. \"You will grow into it,\" she says, and writes your name in the ledger."
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 60
+         }
+        ],
+        "description": "Your robe no longer closes. Marisol is delighted and already has the next one over her arm.",
+        "short": "Swap for a bigger robe"
+       }
+      ]
+     }
+    ],
+    "welcome": "A woman in a green silk robe looks up from the ledger and takes you in, top to toe. \"First time,\" Marisol decides. \"Good. I love a first time.\"",
+    "description": "Cedar, brass and folded towels. The mirror makes everyone look a little rounder.",
+    "exits": [
+     {
+      "id": "x-hall1",
+      "label": "Great Hall",
+      "to": "room-hall"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-bench2",
+      "name": "cedar bench",
+      "description": "smooth, warm and very solid"
+     },
+     {
+      "id": "f-mirror",
+      "name": "tall mirror",
+      "description": "a painted scale runs up the frame, with names and dates"
+     }
+    ],
+    "groundItems": []
+   },
+   {
+    "id": "room-steam",
+    "name": "Steam Room",
+    "subScenario": "A small domed steam room with tiered marble benches. The steam is so thick that voices arrive before faces do. People say things in here they would not say in the hall. A saline line, kept at blood heat, hangs from a hook by the door.",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-secret",
+      "name": "Steam confessions",
+      "short": "Trade secrets with Pip",
+      "description": "The rule of the top tier is a secret for a secret. Pip has a good one about tonight's show, and closes the soggy paperback to listen.",
+      "completeWhen": [],
+      "members": [
+       "zc-mxz5yeo08tr8"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "\"The show picks whoever the hall is already talking about,\" Pip says, and opens the book again. \"Win the bet. Ride the tank. Then stand near the gong and look innocent.\""
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ],
+    "welcome": "The heat closes around you like a hand. Somewhere above, on the top tier, a page turns wetly.",
+    "description": "White steam, hot marble, the slow drip of the dome.",
+    "exits": [
+     {
+      "id": "x-hall2",
+      "label": "Great Hall",
+      "to": "room-hall"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-marble",
+      "name": "marble bench",
+      "description": "hot at the top, merciful at the bottom"
+     }
+    ],
+    "groundItems": [
+     {
+      "id": "inst-sb-saline",
+      "itemId": "fluid_pump",
+      "name": "Warm saline line"
+     }
+    ]
+   },
+   {
+    "id": "room-quiet",
+    "name": "Quiet Room",
+    "subScenario": "A dim room of low beds, wool blankets and one long window streaming with rain. No betting, no shouting. People come here to let the pressure down and be looked after.",
+    "stateStart": 0,
+    "interactions": [],
+    "welcome": "The noise of the hall drops away behind the curtain. A lamp, a blanket, a pot of mint tea already poured.",
+    "description": "Rain on glass, wool blankets, mint tea.",
+    "exits": [
+     {
+      "id": "x-hall3",
+      "label": "Great Hall",
+      "to": "room-hall"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-daybed",
+      "name": "low daybed",
+      "description": "wide enough for any belly"
+     }
+    ],
+    "groundItems": []
+   }
+  ],
+  "chars": [
+   {
+    "id": "zc-mxz5yen9xct8",
+    "kind": "persona",
+    "sourceId": "persona-zara",
+    "name": "Zara",
+    "description": "Defiant stance with a smirking expression. Her eyes are challenging, arms often crossed, projecting an air of resistance.\n\nZara acts like she doesn't want this, but keeps coming back for more. She challenges authority at every turn while secretly craving the loss of control she pretends to hate.",
+    "personality": "Bratty and resistant, Zara needs convincing and talks back constantly. She enjoys the push-and-pull dynamic and secretly loves losing control but will never admit it easily.",
+    "gender": "female",
+    "avatar": "/api/images/personas/default/persona-zara/avatar.png",
+    "capacity": 0,
+    "roomId": "room-change",
+    "activity": "",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "role": "",
+    "scenario": "[Player] has a day pass to the bathhouse and has never been inflated here before.",
+    "intro": "",
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-mxz5yene8gbd",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Rena",
+    "description": "A broad-shouldered masseuse of 41 with oiled forearms and close-cropped hair. She trained as a sports physio, and reads a belly by touch better than any gauge in the building.",
+    "personality": "Calm, sensual, unhurried; slow hands, slower voice. Says little, and means it. Stops the moment something feels wrong to her.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-hall",
+    "activity": "oiling the massage table",
+    "equipped": [],
+    "inventory": [
+     {
+      "id": "inst-g0n44jq0",
+      "itemId": "retention-nozzle"
+     }
+    ],
+    "enabled": true,
+    "muted": false,
+    "callBy": "anyone",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "sleeveless linen tunic",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-mxz5yenkgm7n",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Cora",
+    "description": "A tanned 31-year-old charter-boat captain and long-time regular who treats the pool like her kingdom. Six-time star of the evening show.",
+    "personality": "Loud, splashy, competitive. Trash-talks everyone and hugs whoever beats her. Cannot refuse a dare.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 60,
+    "roomId": "room-hall",
+    "activity": "patting her tight belly and daring people to beat it",
+    "equipped": [
+     {
+      "id": "coran",
+      "itemId": "retention-nozzle",
+      "on": {
+       "slot": "anal"
+      }
+     }
+    ],
+    "inventory": [
+     {
+      "id": "inst-mxz5yp3bhlb0",
+      "itemId": "bulb",
+      "name": "Cora's bulb"
+     }
+    ],
+    "enabled": true,
+    "muted": false,
+    "callBy": "",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "red one-piece swimsuit",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "sitting",
+    "burstMod": 0,
+    "volume": 5000,
+    "poseOn": "f-pool"
+   },
+   {
+    "id": "zc-mxz5yenpw06q",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Dee",
+    "description": "A round-cheeked baker of 30 in a frilly swimsuit, Cora's best friend since university. She brings the pastries whether she lost the bet or not.",
+    "personality": "Giggly, warm, goes along with everything, then quietly wins. Far more competitive than Cora realises.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 70,
+    "roomId": "room-hall",
+    "activity": "rubbing her full belly, feet in the warm water",
+    "equipped": [
+     {
+      "id": "deen",
+      "itemId": "retention-nozzle",
+      "on": {
+       "slot": "anal"
+      }
+     }
+    ],
+    "inventory": [
+     {
+      "id": "inst-mxz5yp3b6wf7",
+      "itemId": "bulb",
+      "name": "Dee's bulb"
+     }
+    ],
+    "enabled": true,
+    "muted": false,
+    "callBy": "",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "frilly yellow swimsuit",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "sitting",
+    "burstMod": 0,
+    "volume": 4000,
+    "poseOn": "f-pool"
+   },
+   {
+    "id": "zc-mxz5yenvpgqz",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Oga",
+    "description": "A huge man of 48 in a staff polo, wrench on his belt, reading glasses on a cord. He polishes the helium tank every morning and calls it \"the old girl\".",
+    "personality": "Gruff, literal, secretly sentimental. Explains every valve before he touches it. Hands out stickers with great seriousness.",
+    "gender": "male",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-hall",
+    "activity": "checking tank pressures",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "navy staff polo and shorts",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-mxz5yeo08tr8",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Pip",
+    "description": "A lanky novelist of 36 who has written three books on the same lounger, usually half-asleep, always listening.",
+    "personality": "Sleepy, dry, observant. Knows everybody's business and trades it only for better gossip.",
+    "gender": "nonbinary",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-steam",
+    "activity": "reading a soggy paperback on the top tier",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "striped bath robe",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "sitting",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": "f-marble"
+   },
+   {
+    "id": "zc-marisol",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Marisol",
+    "description": "The owner, a statuesque woman of 52 in a green silk robe, rings on every finger and a pencil through her silver-streaked hair. She remembers every guest's name, robe size and best night.",
+    "personality": "Gracious, sly, impossible to shock. Runs the house by raising one eyebrow. Protective of her guests, and merciless about unpaid bar tabs.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-change",
+    "activity": "writing in the guest ledger",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "anyone",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "green silk robe",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   }
+  ],
+  "rules": [
+   {
+    "id": "r-finale-open",
+    "name": "Finale opens",
+    "scope": {
+     "type": "room",
+     "id": "room-hall"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 2
+    },
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "A gong sounds. \"Ladies, gents and balloons — the evening show is about to begin!\""
+     }
+    ]
+   },
+   {
+    "id": "sb-bet",
+    "name": "Back a belly",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-hall"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Put a bet on Cora or Dee in the belly contest"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "choice",
+      "prompt": "Cora flexes. Dee waves shyly. Oga holds out a tin for the stakes.",
+      "options": [
+       {
+        "id": "b1",
+        "label": "Back Cora",
+        "do": [
+         {
+          "type": "activity",
+          "who": "zc-mxz5yenkgm7n",
+          "text": "gloating about [Player]'s bet"
+         },
+         {
+          "type": "text",
+          "text": "Cora slaps the water. \"Finally, somebody with taste!\" Dee only smiles, and that should worry you."
+         }
+        ]
+       },
+       {
+        "id": "b2",
+        "label": "Back Dee",
+        "do": [
+         {
+          "type": "activity",
+          "who": "zc-mxz5yenpw06q",
+          "text": "beaming at [Player]"
+         },
+         {
+          "type": "text",
+          "text": "Dee goes pink to the ears. Cora stares at you, betrayed, and calls for more air."
+         }
+        ]
+       },
+       {
+        "id": "b3",
+        "label": "Back yourself (+10%)",
+        "do": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "inc",
+          "value": 10
+         },
+         {
+          "type": "text",
+          "text": "The hall goes \"ooooh\". Oga gives you one careful measured puff to seal the bet."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "sb-tank",
+    "name": "Oga connects the tank",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-mxz5yenvpgqz"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Oga connect you to the helium tank and open the valve"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 90
+     },
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "room-hall",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "helium_tank"
+     },
+     {
+      "type": "pump",
+      "who": "persona",
+      "itemId": "helium_tank",
+      "on": true
+     }
+    ]
+   },
+   {
+    "id": "sb-float",
+    "name": "Float in the pool",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-hall"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Slip into the warm pool and see how well you float"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 40
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "f-pool"
+     },
+     {
+      "type": "text",
+      "text": "The water takes your weight. Your belly rises out of it like a small island, and somebody applauds."
+     }
+    ]
+   },
+   {
+    "id": "sb-knead",
+    "name": "Rena finds more room",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-mxz5yene8gbd"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Rena's slow hands work the tightness out of your belly"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 50
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "f-mt"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "dec",
+      "value": 10
+     },
+     {
+      "type": "text",
+      "text": "Long strokes, warm oil. Something inside you settles, and there is room where there was none."
+     }
+    ]
+   },
+   {
+    "id": "sb-saline",
+    "name": "The warm line",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-steam"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Take the warm saline line down from its hook and let it run slowly"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 90
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "fluid_pump"
+     },
+     {
+      "type": "pump",
+      "who": "persona",
+      "itemId": "fluid_pump",
+      "on": true
+     }
+    ]
+   },
+   {
+    "id": "sb-mirror",
+    "name": "Sign the mirror",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-change"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Measure yourself against the painted scale on the tall mirror and sign your mark"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 30
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Marisol hands you the brush. Your name dries on the frame between two strangers, with plenty of scale left above it."
+     }
+    ]
+   },
+   {
+    "id": "sb-quiet",
+    "name": "Go somewhere quiet",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-hall"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Slip away to the Quiet Room with Rena for a while"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 60
+     },
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "move",
+      "who": "persona",
+      "roomId": "room-quiet"
+     },
+     {
+      "type": "move",
+      "who": "zc-mxz5yene8gbd",
+      "roomId": "room-quiet"
+     }
+    ]
+   },
+   {
+    "id": "sb-ease",
+    "name": "Let the pressure down",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-quiet"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Lie back and let the pressure down a little"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 30
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "f-daybed"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "dec",
+      "value": 20
+     },
+     {
+      "type": "text",
+      "text": "A long, slow sigh of a valve. The blanket settles lower. Outside, the rain keeps time."
+     }
+    ]
+   },
+   {
+    "id": "sb-breather",
+    "name": "Take a breather",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Call for a pause: every line on you is shut off while you catch your breath"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 20
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "text",
+      "text": "A valve squeaks shut. The hall politely finds something else to look at."
+     }
+    ]
+   },
+   {
+    "id": "sb-notice",
+    "name": "The hall notices",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "capacity",
+     "who": "persona",
+     "percent": 60
+    },
+    "only": [
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "room-hall",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Conversations trail off, one lounger at a time. Someone near the gong says, not quietly, \"Who is that?\""
+     }
+    ]
+   },
+   {
+    "id": "sb-full",
+    "name": "Marisol comes to see",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-hall"
+    },
+    "when": {
+     "type": "capacity",
+     "who": "persona",
+     "percent": 100
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "move",
+      "who": "zc-marisol",
+      "roomId": "_here"
+     },
+     {
+      "type": "text",
+      "text": "A green silk robe parts the steam. Marisol has left her ledger, which nobody here has seen before."
+     }
+    ]
+   }
+  ]
+ }
+}

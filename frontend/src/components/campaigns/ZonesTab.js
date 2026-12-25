@@ -27,7 +27,11 @@ function ZonesTab() {
   const timer = useRef(null);
   const pending = useRef(null);
 
-  const loadList = useCallback(() => apiFetch(`${API_BASE}/api/zones`).then(d => setList(d?.zones || [])).catch(() => {}), []);
+  const [missing, setMissing] = useState([]); // built-in campaigns that were deleted
+  const loadList = useCallback(() => {
+    apiFetch(`${API_BASE}/api/zones/builtin`).then(d => setMissing((d?.campaigns || []).filter(c => !c.installed))).catch(() => {});
+    return apiFetch(`${API_BASE}/api/zones`).then(d => setList(d?.zones || [])).catch(() => {});
+  }, []);
   useEffect(() => {
     loadList();
     apiFetch(`${API_BASE}/api/world`).then(setWorld).catch(() => {});
@@ -56,6 +60,11 @@ function ZonesTab() {
     await flush();
     const z = await apiFetch(`${API_BASE}/api/zones`, { method: 'POST', body: JSON.stringify({ name: 'New zone' }) });
     setZone(z); loadList();
+  };
+  const addBack = async (id) => {
+    await flush();
+    try { setZone(await apiFetch(`${API_BASE}/api/zones/builtin/${id}`, { method: 'POST' })); apiFetch(`${API_BASE}/api/world`).then(setWorld).catch(() => {}); loadList(); }
+    catch (e) { showError(e?.message || 'Could not add it back'); }
   };
   const remove = async () => {
     if (!window.confirm(`Delete zone “${zone.name}” and everything in it?`)) return;
@@ -92,6 +101,12 @@ function ZonesTab() {
             </button>
           ))}
         </div>
+        {missing.length > 0 && (
+          <div className="zn-list" style={{ marginTop: 12 }}>
+            <p className="section-hint">Built-in campaigns you removed:</p>
+            {missing.map(c => <button key={c.id} type="button" className="btn btn-sm btn-secondary" onClick={() => addBack(c.id)}>+ {c.name}</button>)}
+          </div>
+        )}
       </div>
 
       <div className="zn-editor">

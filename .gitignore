@@ -114,3 +114,4 @@ backend/data/chars/*.tgz
 backend/data/world.json
 backend/data/zones/
 backend/data/rules-library.json
+backend/data/.campaigns-installed.json

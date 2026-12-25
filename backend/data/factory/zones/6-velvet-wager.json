@@ -1,0 +1,1123 @@
+{
+ "items": [
+  {
+   "id": "retention-nozzle",
+   "name": "Retention nozzle",
+   "description": "",
+   "attachTo": {
+    "slots": [
+     "anal"
+    ],
+    "items": []
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": false,
+   "pumpKind": "",
+   "flow": 0,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "connector",
+   "medium": "",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "",
+   "never": ""
+  },
+  {
+   "id": "bulb",
+   "name": "Hand bulb",
+   "description": "a palm-sized rubber squeeze bulb with a thumb release valve",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "manual",
+   "flow": 0,
+   "ccPerUse": 40,
+   "realDevice": true,
+   "kind": "pump",
+   "medium": "air",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "squeezes the bulb (each squeeze forces in one small puff); opens the thumb valve to let air out",
+   "never": "a switch, a dial, a motor, a handle"
+  }
+ ],
+ "zone": {
+  "burst": {
+   "points": 5,
+   "capPercent": 130
+  },
+  "npcActions": true,
+  "autoTrack": true,
+  "wanderChance": 0,
+  "realPumpSeconds": 3,
+  "id": "builtin-wager",
+  "name": "The Velvet Wager",
+  "startRoomId": "vw-foyer",
+  "scenario": "The Velvet Wager: a private casino under a respectable hotel, where nobody plays for money. The stake is air. Win a hand and the house owes you a velvet chip; lose one and you take a measured puff from the brass line at your table, to polite applause. Three chips buy a seat at the High Table opposite Vivienne, the owner, who has not lost in six years. Whoever beats her wins anything in the Vault. Everyone is an adult and a willing player, the staff are immaculate, and \"fold\" ends any game on the spot with no questions and a glass of something cold.",
+  "lore": "The Velvet Wager admits nobody under 21. The doorman has never been fooled and has a very good memory.\n\nLosing is not embarrassing here. The regulars consider an empty player either very lucky or very dull.\n\nVivienne's secret is that she loves losing. In six years nobody has managed it, and she is desperately bored.\n\nDex the croupier does not cheat. He does, however, talk to the wheel, and the wheel has favourites.\n\nSilas is the best card player in the city and has been trying to reach the High Table for a year. He keeps losing on purpose, because Lola works the bar on the way out.\n\nLola knows. She is waiting to see how round he is prepared to get before he simply says hello.\n\nIn the Vault there are crown jewels, a racehorse's papers and somebody's lighthouse. The most valuable thing in it is a blank card, signed by Vivienne: ONE FAVOUR.",
+  "intro": "Behind the coats in the hotel cloakroom there is another door, and behind that a staircase carpeted in deep red. The music gets better with every step. At the bottom, someone has already poured [Player] a drink.",
+  "rooms": [
+   {
+    "id": "vw-foyer",
+    "name": "Velvet Foyer",
+    "subScenario": "A small round foyer lined entirely in red velvet, with a gilded desk, a weighing scale disguised as a throne and a curtain that hides the noise of the casino.",
+    "welcome": "The doorman looks at your chip, at you, and finally at a small brass tape measure. \"House rules,\" says Monty, in a voice like distant thunder. \"Nobody is hurried. Nobody is laughed at unless they are funny. And the word is fold.\"",
+    "description": "Red velvet, gilt, the murmur of a full room behind a curtain.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "vw-foyer-x1",
+      "label": "Casino Floor",
+      "to": "vw-floor"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "vw-throne",
+      "name": "gilded scale",
+      "description": "a throne that whispers your weight to the desk"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "vw-ix-rules",
+      "name": "House rules",
+      "short": "Hear the rules from Monty",
+      "members": [
+       "vw-monty"
+      ],
+      "description": "Monty explains the game, the stakes and the word. New players take one complimentary puff from the welcome line, \"so that everybody starts honest\".",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 8
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Monty stamps the back of your hand with a small gold balloon. The curtain draws itself aside."
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "vw-floor",
+    "name": "Casino Floor",
+    "subScenario": "A low golden room of green tables, slow ceiling fans and evening dress. Every seat has its own polished brass line, neatly coiled. The roulette wheel sits in the middle like an altar.",
+    "welcome": "Heads turn, in the politest possible way. The croupier spins an ivory ball across his knuckles. \"A fresh face,\" says Dex. \"She likes those.\" He seems to mean the wheel.",
+    "description": "Green baize, gold light, the rattle of the ball.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "vw-floor-x1",
+      "label": "Velvet Foyer",
+      "to": "vw-foyer"
+     },
+     {
+      "id": "vw-floor-x2",
+      "label": "Bar",
+      "to": "vw-bar"
+     },
+     {
+      "id": "vw-floor-x3",
+      "label": "High Table",
+      "to": "vw-high"
+     },
+     {
+      "id": "vw-floor-x4",
+      "label": "Powder Room",
+      "to": "vw-back"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "vw-seat",
+      "name": "roulette seat",
+      "description": "plush, with a brass line coiled on its arm"
+     },
+     {
+      "id": "vw-card",
+      "name": "card table",
+      "description": "green baize, two chairs, a fresh deck"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "vw-ix-silas",
+      "name": "A friendly hand",
+      "short": "Play cards with Silas",
+      "members": [
+       "vw-silas"
+      ],
+      "description": "Silas shuffles without looking. He is offering a private game: no chips, only questions. Lose the hand and you answer one, or take a puff instead.",
+      "once": false,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Silas squares the deck and slides you the top card. The queen of hearts. On the back someone has written, in pencil, the opening hours of the bar."
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "vw-bar",
+    "name": "Bar",
+    "subScenario": "A curved bar of dark wood and mirrors. The drinks are cold, fizzy and served in very tall glasses. The stools are generously built.",
+    "welcome": "\"Sit. You look like you are winning, so you are doing it wrong.\" The bartender slides a tall, furiously bubbling glass along the bar without spilling any of it. Her badge says Lola.",
+    "description": "Mirrors, ice, bubbles rising.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "vw-bar-x1",
+      "label": "Casino Floor",
+      "to": "vw-floor"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "vw-stool",
+      "name": "reinforced stool",
+      "description": "velvet, wide, with a discreet steel frame"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "vw-ix-fizz",
+      "name": "The Velvet Fizz",
+      "short": "Take on the Velvet Fizz",
+      "members": [
+       "vw-lola"
+      ],
+      "description": "Lola's signature drink arrives in five glasses, each fizzier than the last. Finish the set and the house pays out one velvet chip.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 35
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Five empty glasses in a row. Lola rings a little silver bell, and a velvet chip slides down the bar and stops exactly in front of you."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "vw-vault"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "vw-high",
+    "name": "High Table",
+    "subScenario": "A private room above the floor: one table, two chairs, a chandelier and a wall of glass looking down on the game. The brass line here is plated in gold.",
+    "welcome": "The woman on the far side of the table is building a tower out of velvet chips, and does not look up. \"Three of these buys that chair,\" says Vivienne. \"Do hurry. I am so terribly bored.\"",
+    "description": "One table, two chairs, the whole casino glittering below.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "vw-high-x1",
+      "label": "Casino Floor",
+      "to": "vw-floor"
+     },
+     {
+      "id": "vw-high-x2",
+      "label": "Vault",
+      "to": "vw-vault"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "vw-chair",
+      "name": "challenger's chair",
+      "description": "deep, gilded, wide enough for a serious player"
+     }
+    ],
+    "groundItems": [],
+    "interactions": []
+   },
+   {
+    "id": "vw-back",
+    "name": "Powder Room",
+    "subScenario": "A hushed lounge of rose marble and long couches, with a well-stocked trolley and one attendant who has seen everything twice.",
+    "welcome": "\"Shoes off, feet up,\" says the attendant, before the door has closed. She already has a cushion in each hand. \"I am Coral. Out there you are a player. In here you are a guest.\"",
+    "description": "Rose marble, long couches, no clocks.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "vw-back-x1",
+      "label": "Casino Floor",
+      "to": "vw-floor"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "vw-couch",
+      "name": "rose couch",
+      "description": "long, low and entirely forgiving"
+     }
+    ],
+    "groundItems": [],
+    "interactions": []
+   },
+   {
+    "id": "vw-vault",
+    "name": "Vault",
+    "subScenario": "A round steel room lined with small brass doors, lit like a jewellery box. In its centre stands a single velvet table, laid for the last game.",
+    "welcome": "The great door swings open without a sound. A hundred little brass doors glitter, and every one of them is something somebody could not bear to lose.",
+    "description": "Steel, brass and hush.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "vw-vault-x1",
+      "label": "High Table",
+      "to": "vw-high"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "vw-last",
+      "name": "last table",
+      "description": "velvet, round, two gold lines and no cards"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "vw-ix-final",
+      "name": "The last wager",
+      "short": "Play Vivienne for everything",
+      "members": [
+       "vw-vivienne",
+       "vw-dex"
+      ],
+      "description": "Three chips on the velvet. No cards and no wheel, says Vivienne, only two gold lines and two players: the last one to say fold wins the Vault. For the first time tonight she looks wide awake.",
+      "once": true,
+      "minState": 3,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 100
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Vivienne holds your gaze, trembling, round as a pearl and shining with joy. \"Fold,\" she whispers. The whole casino hears it. She presses a blank card into your hand, signed at the bottom. ONE FAVOUR. \"Six years,\" she says. \"Please, please come back tomorrow.\""
+       },
+       {
+        "type": "activity",
+        "who": "vw-vivienne",
+        "text": "laughing helplessly, one hand on her own round belly"
+       },
+       {
+        "type": "capacity",
+        "who": "vw-vivienne",
+        "op": "set",
+        "value": 92
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 90
+         }
+        ],
+        "short": "Finish what you started",
+        "description": "Vivienne looks at how far ahead you already are, and slowly, delightedly, begins to smile."
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "chars": [
+   {
+    "id": "builtin-wager-you",
+    "kind": "persona",
+    "sourceId": "persona-zara",
+    "name": "Zara",
+    "avatar": "/api/images/personas/default/persona-zara/avatar.png",
+    "description": "Defiant stance with a smirking expression. Her eyes are challenging, arms often crossed, projecting an air of resistance.\n\nZara acts like she doesn't want this, but keeps coming back for more. She challenges authority at every turn while secretly craving the loss of control she pretends to hate.",
+    "personality": "Bratty and resistant, Zara needs convincing and talks back constantly. She enjoys the push-and-pull dynamic and secretly loves losing control but will never admit it easily.",
+    "gender": "female",
+    "scenario": "[Player] has been sent a single velvet chip by courier, with an address and a time. Everyone in the city knows what it means: the Velvet Wager wants a new player.",
+    "roomId": "vw-foyer",
+    "enabled": true,
+    "capacity": 0,
+    "inventory": [],
+    "equipped": [],
+    "status": "awake",
+    "pose": "standing"
+   },
+   {
+    "id": "vw-vivienne",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Vivienne",
+    "gender": "female",
+    "roomId": "vw-high",
+    "description": "The owner, 45, in a column of midnight satin, with a voice like good whisky and not one hair out of place.",
+    "personality": "Elegant, languid, razor sharp. Hides her hopes behind boredom. Plays absolutely fair and is thrilled by anyone who surprises her.",
+    "outfit": "midnight satin gown and long gloves",
+    "activity": "building a tower of velvet chips",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "vw-dex",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Dex",
+    "gender": "male",
+    "roomId": "vw-floor",
+    "description": "The croupier, 32, quick-handed and immaculate, with a gold tooth and a habit of whispering to the roulette wheel.",
+    "personality": "Smooth, superstitious, kind to beginners. Never touches a player's line without a nod first.",
+    "outfit": "white shirt, black waistcoat, gold sleeve garters",
+    "activity": "walking an ivory ball across his knuckles",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [
+     {
+      "id": "vw-d-n",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "id": "vw-d-b",
+      "itemId": "bulb"
+     }
+    ],
+    "equipped": []
+   },
+   {
+    "id": "vw-lola",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Lola",
+    "gender": "female",
+    "roomId": "vw-bar",
+    "description": "The bartender, 36, with rolled sleeves, a crooked smile and a memory for every order ever placed.",
+    "personality": "Wry, fast, warm underneath. Gives excellent advice disguised as insults.",
+    "outfit": "rolled white sleeves and a leather apron",
+    "activity": "polishing a very tall glass",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "vw-silas",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Silas",
+    "gender": "male",
+    "roomId": "vw-floor",
+    "description": "A card player of 40 with tired eyes, a beautiful suit and rather a round waistcoat for somebody so good at cards.",
+    "personality": "Quiet, courtly, hopeless at feelings. Tells the truth when he loses, and arranges to lose.",
+    "outfit": "charcoal three-piece suit, waistcoat straining",
+    "activity": "shuffling a deck without looking at it",
+    "avatar": "",
+    "capacity": 45,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "vw-monty",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Monty",
+    "gender": "male",
+    "roomId": "vw-foyer",
+    "description": "The doorman, 58, built like a wardrobe, in white gloves. He was an opera bass and still warms up at sunset.",
+    "personality": "Courteous, immovable, sentimental about regulars. The house rules matter to him more than the house.",
+    "outfit": "crimson greatcoat and white gloves",
+    "activity": "brushing the velvet the right way",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "vw-coral",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Coral",
+    "gender": "female",
+    "roomId": "vw-back",
+    "description": "The powder room attendant, 64, tiny and silver-haired, who trained half the staff and frightens the other half.",
+    "personality": "Brisk, tender, full of gossip. Can tell from the doorway how much somebody can still take, and says so.",
+    "outfit": "rose-pink uniform dress",
+    "activity": "plumping cushions",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   }
+  ],
+  "rules": [
+   {
+    "id": "vw-red",
+    "name": "Red or black",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "vw-floor"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Put a wager on red"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 95
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "text",
+      "text": "Dex nods to the wheel, spins it, and lets the ball go. It runs round the rim with a sound like rain. It has not landed yet."
+     },
+     {
+      "type": "roomState",
+      "op": "set",
+      "value": 7,
+      "roomId": "vw-floor"
+     }
+    ]
+   },
+   {
+    "id": "vw-red-win",
+    "name": "Red or black: win",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "vw-floor"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 7
+    },
+    "only": [],
+    "once": false,
+    "do": [
+     {
+      "type": "text",
+      "text": "Red. A sigh goes round the table. Dex slides one velvet chip across the baize. \"She likes you.\""
+     },
+     {
+      "type": "roomState",
+      "op": "set",
+      "value": 0,
+      "roomId": "vw-floor"
+     },
+     {
+      "type": "roomState",
+      "op": "inc",
+      "value": 1,
+      "roomId": "vw-vault"
+     }
+    ],
+    "chance": 55,
+    "stopBroader": true
+   },
+   {
+    "id": "vw-red-lose",
+    "name": "Red or black: lose",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 7
+    },
+    "only": [
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "vw-floor",
+      "is": true
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "text",
+      "text": "Black. Polite applause. Dex raises an eyebrow, waits for your nod, and opens the brass line: one measured, unhurried puff."
+     },
+     {
+      "type": "roomState",
+      "op": "set",
+      "value": 0,
+      "roomId": "vw-floor"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "inc",
+      "value": 10
+     }
+    ]
+   },
+   {
+    "id": "vw-num",
+    "name": "A single number",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "vw-floor"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Stake everything on a single number"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 85
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "text",
+      "text": "The table goes quiet. Dex whispers something to the wheel before he spins it, and does not tell you what. The ball is still running."
+     },
+     {
+      "type": "roomState",
+      "op": "set",
+      "value": 8,
+      "roomId": "vw-floor"
+     }
+    ]
+   },
+   {
+    "id": "vw-num-win",
+    "name": "A single number: win",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "vw-floor"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 8
+    },
+    "only": [],
+    "once": false,
+    "do": [
+     {
+      "type": "text",
+      "text": "The ball drops, hops twice and settles on your number. The room forgets its manners and cheers."
+     },
+     {
+      "type": "roomState",
+      "op": "set",
+      "value": 0,
+      "roomId": "vw-floor"
+     },
+     {
+      "type": "roomState",
+      "op": "inc",
+      "value": 1,
+      "roomId": "vw-vault"
+     }
+    ],
+    "chance": 25,
+    "stopBroader": true
+   },
+   {
+    "id": "vw-num-lose",
+    "name": "A single number: lose",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 8
+    },
+    "only": [
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "vw-floor",
+      "is": true
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "text",
+      "text": "One slot away. The whole table groans with you. The line hisses, long and warm, and somebody buys you a drink."
+     },
+     {
+      "type": "roomState",
+      "op": "set",
+      "value": 0,
+      "roomId": "vw-floor"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "inc",
+      "value": 18
+     }
+    ]
+   },
+   {
+    "id": "vw-welcome",
+    "name": "The welcome line",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "vw-monty"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Accept the complimentary welcome puff"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "inc",
+      "value": 8
+     },
+     {
+      "type": "text",
+      "text": "A short, warm breath. \"There,\" rumbles Monty. \"Now you are one of us.\""
+     }
+    ]
+   },
+   {
+    "id": "vw-toast",
+    "name": "Second glass",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "vw-lola"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Drink the next tall glass in one go"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 80
+     },
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "vw-bar",
+      "is": true
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "inc",
+      "value": 9
+     },
+     {
+      "type": "text",
+      "text": "The bubbles go down cold and come up warm. Lola tops up the glass before it touches the bar."
+     }
+    ]
+   },
+   {
+    "id": "vw-silas",
+    "name": "Silas and the bar",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "vw-silas"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Silas who he keeps losing for"
+    },
+    "only": [
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "vw-floor",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "choice",
+      "prompt": "Silas looks at the bar, then very hard at his cards.",
+      "options": [
+       {
+        "id": "o1",
+        "label": "\"Go and say hello.\"",
+        "do": [
+         {
+          "type": "move",
+          "who": "vw-silas",
+          "roomId": "vw-bar"
+         },
+         {
+          "type": "activity",
+          "who": "vw-silas",
+          "text": "saying hello to Lola, at last"
+         },
+         {
+          "type": "text",
+          "text": "He stands, straightens his waistcoat as far as it will go, and crosses the floor like a man walking to the gallows. Lola has already poured two glasses."
+         }
+        ]
+       },
+       {
+        "id": "o2",
+        "label": "\"Your secret is safe.\"",
+        "do": [
+         {
+          "type": "text",
+          "text": "\"Thank you,\" says Silas, with great dignity, and deals you the queen of hearts by accident."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "vw-monty",
+    "name": "Opera",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "vw-monty"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Monty to sing something"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "He removes his hat. The note that comes out is so low that the velvet trembles, and so does your belly."
+     }
+    ]
+   },
+   {
+    "id": "vw-viv",
+    "name": "Call her bluff",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "vw-vivienne"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Tell Vivienne you do not believe she is bored"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "One chip slips from the top of the tower. She catches it without looking. \"How very rude,\" says Vivienne, and for the first time tonight she smiles."
+     }
+    ]
+   },
+   {
+    "id": "vw-goldline",
+    "name": "The gold line",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "vw-vivienne"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Vivienne to turn the valve on your gold line herself"
+    },
+    "only": [
+     {
+      "type": "roomState",
+      "roomId": "vw-vault",
+      "op": "gte",
+      "value": 3
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 95
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "sitting",
+      "on": "vw-last"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "inc",
+      "value": 12
+     },
+     {
+      "type": "text",
+      "text": "Her gloved hand is perfectly steady. Her voice is not. \"Tell me when,\" she says."
+     }
+    ]
+   },
+   {
+    "id": "vw-ease",
+    "name": "Let the pressure down",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "vw-back"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Put your feet up and let Coral ease the pressure"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 30
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "vw-couch"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "dec",
+      "value": 20
+     },
+     {
+      "type": "text",
+      "text": "Coral turns the little valve with two fingers and tells you a scandalous story about a duke until it is done."
+     }
+    ]
+   },
+   {
+    "id": "vw-breather",
+    "name": "Take a breather",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Call for a pause: every line on you is shut off while you catch your breath"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 20
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "text",
+      "text": "\"Fold,\" the dealer calls clearly, and every hand comes off every valve. A glass of cold water appears at your elbow."
+     }
+    ]
+   },
+   {
+    "id": "vw-one",
+    "name": "First chip",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 1
+    },
+    "only": [
+     {
+      "type": "roomState",
+      "roomId": "vw-vault",
+      "op": "eq",
+      "value": 1
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "A velvet chip is heavier than it looks. Across the room, Silas lifts his glass to you."
+     }
+    ]
+   },
+   {
+    "id": "vw-three",
+    "name": "A seat upstairs",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 3
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Three chips. The music stops in the middle of a bar. High above the floor, behind the glass, a tower of velvet chips falls over. \"The Vault,\" calls Vivienne, not sounding bored at all. \"Now, please.\""
+     },
+     {
+      "type": "move",
+      "who": "vw-vivienne",
+      "roomId": "vw-vault"
+     },
+     {
+      "type": "move",
+      "who": "vw-dex",
+      "roomId": "vw-vault"
+     }
+    ]
+   },
+   {
+    "id": "vw-round",
+    "name": "A serious player",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "vw-floor"
+    },
+    "when": {
+     "type": "capacity",
+     "who": "persona",
+     "percent": 60
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "The chair creaks. Without a word, two attendants replace it with a larger one. It is, you realise, a mark of respect."
+     }
+    ]
+   }
+  ],
+  "startPersonaId": "builtin-wager-you"
+ }
+}

@@ -1,0 +1,1702 @@
+{
+ "items": [
+  {
+   "id": "inflatable-corset",
+   "name": "Inflatable corset",
+   "description": "a laced corset with air chambers and its own little squeeze bulb",
+   "attachTo": {
+    "slots": [
+     "upper-belly",
+     "lower-belly"
+    ],
+    "items": []
+   },
+   "burstPoints": 0.5,
+   "activeOnly": false,
+   "pump": false,
+   "pumpKind": "",
+   "flow": 0,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "restraint",
+   "medium": "",
+   "stationary": false,
+   "usage": "laced on, then puffed up so it hugs tighter from every side while the belly pushes back",
+   "roundNotes": "a few puffs and the chambers firm up all round\nthe corset and the belly fight for the same space\none more puff; the laces creak and breath comes in sips",
+   "endText": "the valve hisses, the corset goes slack and the belly surges forward",
+   "operate": "",
+   "never": ""
+  },
+  {
+   "id": "retention-nozzle",
+   "name": "Retention nozzle",
+   "description": "",
+   "attachTo": {
+    "slots": [
+     "anal"
+    ],
+    "items": []
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": false,
+   "pumpKind": "",
+   "flow": 0,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "connector",
+   "medium": "",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "",
+   "never": ""
+  },
+  {
+   "id": "electric_fixed",
+   "name": "Electric air pump (on/off)",
+   "description": "a solid-state electric air pump with only an on/off switch; it always runs at the same constant rate",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 25,
+   "ccPerUse": 0,
+   "realDevice": true,
+   "kind": "pump",
+   "medium": "air",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "switches it on or off — nothing else; its speed never changes",
+   "never": "a speed dial, turning it up or down, faster/harder/higher settings"
+  },
+  {
+   "id": "bulb",
+   "name": "Hand bulb",
+   "description": "a palm-sized rubber squeeze bulb with a thumb release valve",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "manual",
+   "flow": 0,
+   "ccPerUse": 40,
+   "realDevice": true,
+   "kind": "pump",
+   "medium": "air",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "squeezes the bulb (each squeeze forces in one small puff); opens the thumb valve to let air out",
+   "never": "a switch, a dial, a motor, a handle"
+  },
+  {
+   "id": "fluid_pump",
+   "name": "Electric fluid pump",
+   "description": "a motorized liquid pump with a digital speed readout",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 8,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "pump",
+   "medium": "liquid",
+   "stationary": true,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "presses START or STOP, sets the speed with the plus/minus buttons",
+   "never": "squeezing, handle strokes"
+  },
+  {
+   "id": "helium_tank",
+   "name": "Helium tank",
+   "description": "a pressurised helium cylinder with a regulator valve; light gas that makes the belly drum-tight",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 30,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "pump",
+   "medium": "gas",
+   "stationary": true,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "cracks the valve open or twists it shut, opens it further for more flow",
+   "never": "squeezing, handle strokes, a motor, liquid"
+  }
+ ],
+ "zone": {
+  "id": "zone-mxz5yelqgch7",
+  "name": "The Bellwether Clinic",
+  "scenario": "The Bellwether Clinic is a discreet private clinic for \"expansion therapy\". Everyone here is a consenting adult. Staff are professional, kind, and a little too enthusiastic about their work. Reception checks people in, Dr. Vale treats them in the Lab, and from there a patient may be taken to the Restraint Suite (Mistress Vesna), the Demonstration Theatre (Professor Quill and the trainee Juno) or the Compressor Room (Bex the technician), then to Recovery (Luna). Staff call each other over the intercom when they need a hand, and always let a patient out of restraints who asks.",
+  "lore": "The clinic is for adults only: Mara checks every visitor's ID at the desk, and nobody under 18 gets past the front door.\n\nDr. Vale founded the Bellwether nine years ago after leaving a hospital that found her research embarrassing. She keeps a leather book of every patient's best result and never shows anyone more than their own page.\n\nThe house rule is painted over the lab door: \"You may stop at any time. You may also change your mind about stopping.\" Every member of staff honours the first half without question.\n\nMara and Bex have a running bet on each new patient's final measurement. The loser buys lunch. Mara is four lunches ahead, and Bex insists the gauges at reception are off.\n\nMistress Vesna and Professor Quill disagree about method. Vesna thinks patients hold more when they are kept still and quiet; Quill thinks they hold more when they are watched. Dr. Vale lets them argue because the results are excellent either way.\n\nIvy was a one-time volunteer who kept coming back. She holds the clinic record for a petite patient and is shyly protective of it.",
+  "intro": "The automatic doors hiss shut behind [Player]. Soft music, the smell of antiseptic, and a faint rhythmic hiss from somewhere deeper inside.",
+  "burst": {
+   "points": 5,
+   "capPercent": 130
+  },
+  "npcActions": true,
+  "autoTrack": true,
+  "wanderChance": 0,
+  "realPumpSeconds": 3,
+  "startPersonaId": "zc-mxz5yelzqyz5",
+  "startRoomId": "room-reception",
+  "rooms": [
+   {
+    "id": "room-reception",
+    "name": "Reception",
+    "subScenario": "A bright waiting room with a front desk, plants, and a rack of brochures about inflation therapy.",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-checkin",
+      "name": "Check-in",
+      "short": "Check in at the desk",
+      "description": "Nurse Mara waves you over to fill in your intake form.",
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 10
+       }
+      ],
+      "members": [
+       "zc-mxz5yem4hfco"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Mara stamps your form: APPROVED. \"The doctor will see you in the lab.\""
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 50
+         }
+        ],
+        "description": "Mara gawks at your belly: \"You did NOT come in like that!\"",
+        "short": "Show Mara your belly"
+       }
+      ]
+     },
+     {
+      "id": "ix-checkout",
+      "name": "Discharge",
+      "short": "Check out with Mara",
+      "description": "Mara slides your file across the desk and uncaps a gold pen. She wants your final measurement, your honest review, and to know whether she won her bet.",
+      "completeWhen": [],
+      "members": [
+       "zc-mxz5yem4hfco"
+      ],
+      "once": false,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [],
+      "only": [
+       {
+        "type": "ixDone",
+        "ixId": "ix-checkin",
+        "is": true
+       },
+       {
+        "type": "ixDone",
+        "ixId": "ix-recovery",
+        "is": true
+       }
+      ],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 80
+         }
+        ],
+        "description": "Mara looks at your belly, then at the door, then measures the door. \"Take your time. We are open late.\"",
+        "short": "Check out, somehow"
+       }
+      ]
+     }
+    ],
+    "welcome": "A bell chimes as you enter. Nurse Mara looks up from her forms and smiles like she has been expecting you.",
+    "description": "Pastel walls, the front desk, and a door marked LAB.",
+    "exits": [
+     {
+      "id": "x1",
+      "label": "Lab",
+      "to": "room-lab"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-sofa",
+      "name": "waiting sofa",
+      "description": "overstuffed and squeaky"
+     }
+    ],
+    "groundItems": []
+   },
+   {
+    "id": "room-lab",
+    "name": "Lab",
+    "subScenario": "A cold, sterile lab: steel exam table, hoses, gauges and a humming compressor.",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-session",
+      "name": "Ivy's session",
+      "short": "Assist with Ivy's session",
+      "description": "Dr. Vale is about to push Ivy past her limit and could use a hand.",
+      "completeWhen": [
+       {
+        "who": "zc-mxz5yemf6d24",
+        "percent": 120
+       }
+      ],
+      "members": [
+       "zc-mxz5yemasl96",
+       "zc-mxz5yemf6d24"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Dr. Vale beams: \"Textbook. Recovery is through there — Luna will look after you.\""
+       },
+       {
+        "type": "roomState",
+        "op": "set",
+        "value": 1
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 100
+         }
+        ],
+        "description": "Dr. Vale eyes your stretched belly: \"Two for one today, then?\"",
+        "short": "Join Ivy on the table"
+       }
+      ]
+     }
+    ],
+    "welcome": "The lab is freezing. Ivy is already strapped to the table, belly round, while Dr. Vale taps a gauge.",
+    "description": "Fluorescent light, steel and the hiss of hoses.",
+    "exits": [
+     {
+      "id": "x2",
+      "label": "Reception",
+      "to": "room-reception"
+     },
+     {
+      "id": "x3",
+      "label": "Recovery",
+      "to": "room-recovery"
+     },
+     {
+      "id": "x-restraint",
+      "label": "Restraint Suite",
+      "to": "room-restraint"
+     },
+     {
+      "id": "x-theatre",
+      "label": "Demonstration Theatre",
+      "to": "room-theatre"
+     },
+     {
+      "id": "x-comp",
+      "label": "Compressor Room",
+      "to": "room-compressor"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-table",
+      "name": "exam table",
+      "description": "padded steel with straps"
+     }
+    ],
+    "groundItems": []
+   },
+   {
+    "id": "room-recovery",
+    "name": "Recovery",
+    "subScenario": "A dim, cosy recovery room with beanbags, warm towels and soft lamps.",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-recovery",
+      "name": "Recovery check",
+      "short": "Let Luna measure you",
+      "description": "Luna wants to measure your belly before you go home.",
+      "completeWhen": [],
+      "members": [
+       "zc-mxz5yemlcf6g"
+      ],
+      "once": false,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Luna writes the number on a little card, draws a heart under it and tucks it into your hand. \"Mara will want this at the front desk. No hurry.\""
+       }
+      ],
+      "only": [
+       {
+        "type": "capacity",
+        "who": "persona",
+        "op": "gte",
+        "value": 30
+       }
+      ],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 110
+         }
+        ],
+        "description": "Luna gasps at the size of you and reaches for the release valve.",
+        "short": "Beg Luna to stop the swelling"
+       }
+      ]
+     }
+    ],
+    "welcome": "Luna looks up from a stack of towels and pats a beanbag invitingly.",
+    "description": "Low lamps, warm towels, the scent of lavender.",
+    "exits": [
+     {
+      "id": "x4",
+      "label": "Lab",
+      "to": "room-lab"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-bean",
+      "name": "giant beanbag",
+      "description": "sinks under you like a cloud"
+     }
+    ],
+    "groundItems": []
+   },
+   {
+    "id": "room-restraint",
+    "name": "Restraint Suite",
+    "subScenario": "A soundproofed private room off the lab: black leather, chrome rings, a padded cross and a reclining bondage chair, with clinic hoses running in through the wall.",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-stillness",
+      "name": "The stillness test",
+      "short": "Take Vesna's stillness test",
+      "description": "Vesna sets a sand timer beside the chair. Stay still and silent while the line runs, and she will say something nice about you. She has done that twice this year.",
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 60
+       }
+      ],
+      "members": [
+       "zc-vesna"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "The last grain drops. Vesna turns the timer on its side and rests one gloved finger on the tightest strap. \"Good,\" she says. It is the whole review."
+       }
+      ],
+      "only": [
+       {
+        "type": "restrained",
+        "who": "persona",
+        "is": true
+       }
+      ],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 90
+         }
+        ],
+        "description": "Vesna studies how the straps sit around your belly and lets each one out a single notch. \"Now we see what still means.\"",
+        "short": "Hold still for Vesna"
+       }
+      ]
+     }
+    ],
+    "welcome": "The door seals behind you with a soft thump. Mistress Vesna looks you over from head to toe and picks up a cuff.",
+    "description": "Low red light, the smell of leather, straps laid out in neat rows.",
+    "exits": [
+     {
+      "id": "x-restraint-back",
+      "label": "Lab",
+      "to": "room-lab"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-cross",
+      "name": "padded cross",
+      "description": "upright, with cuffs at every limb"
+     },
+     {
+      "id": "f-chair",
+      "name": "bondage chair",
+      "description": "reclines, with straps from ankles to chest"
+     }
+    ],
+    "groundItems": []
+   },
+   {
+    "id": "room-theatre",
+    "name": "Demonstration Theatre",
+    "subScenario": "A small round lecture theatre: a display table under a ring lamp, a projector showing the patient's fullness, and two rows of seats with a handful of adult trainees taking notes.",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-demo",
+      "name": "Live demonstration",
+      "short": "Be the demonstration",
+      "description": "Professor Quill wants to show the class what a willing patient can hold.",
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 70
+       }
+      ],
+      "members": [
+       "zc-quill",
+       "zc-juno"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "The trainees applaud. Professor Quill writes your name on the board and underlines it twice."
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ],
+    "welcome": "The murmuring stops as the door opens. Professor Quill taps her pointer against the display table. \"Ah. Our volunteer.\"",
+    "description": "Rows of seats, a bright ring lamp, the scratch of pencils.",
+    "exits": [
+     {
+      "id": "room-theatre-back",
+      "label": "Lab",
+      "to": "room-lab"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-display",
+      "name": "display table",
+      "description": "slowly rotates so every seat gets a view"
+     },
+     {
+      "id": "f-seats",
+      "name": "front row seat",
+      "description": "folding, squeaky"
+     }
+    ],
+    "groundItems": []
+   },
+   {
+    "id": "room-compressor",
+    "name": "Compressor Room",
+    "subScenario": "A warm basement plant room full of pipes, dials and slow machines. Bex runs every line in the clinic from here and keeps one padded bench for \"calibration\".",
+    "stateStart": 0,
+    "interactions": [
+     {
+      "id": "ix-calibrate",
+      "name": "Calibration",
+      "short": "Help Bex calibrate",
+      "description": "Bex pats the padded bench. Her newest gauge needs a real reading, and the test dummy \"has no conversation\".",
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 75
+       }
+      ],
+      "members": [
+       "zc-bex"
+      ],
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "The needle settles dead on the mark. Bex chalks your number on the boiler, under a column of others, and draws a small star next to it."
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 100
+         }
+        ],
+        "description": "Bex taps the gauge, then your belly, then the gauge again. \"One of you is lying, and I built the gauge.\"",
+        "short": "Break Bex's gauge"
+       }
+      ]
+     }
+    ],
+    "welcome": "Bex pulls one ear protector aside and looks at your belly the way other people look at an engine. \"Right. What are we rated for?\"",
+    "description": "Heat, a deep steady thrum, dials everywhere.",
+    "exits": [
+     {
+      "id": "room-compressor-back",
+      "label": "Lab",
+      "to": "room-lab"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "f-bench",
+      "name": "calibration bench",
+      "description": "padded, bolted to the floor"
+     }
+    ],
+    "groundItems": [
+     {
+      "id": "inst-cl-fluid",
+      "itemId": "fluid_pump",
+      "name": "Saline line"
+     },
+     {
+      "id": "inst-cl-helium",
+      "itemId": "helium_tank"
+     }
+    ]
+   }
+  ],
+  "chars": [
+   {
+    "id": "zc-mxz5yelzqyz5",
+    "kind": "persona",
+    "sourceId": "persona-zara",
+    "name": "Zara",
+    "description": "Defiant stance with a smirking expression. Her eyes are challenging, arms often crossed, projecting an air of resistance.\n\nZara acts like she doesn't want this, but keeps coming back for more. She challenges authority at every turn while secretly craving the loss of control she pretends to hate.",
+    "personality": "Bratty and resistant, Zara needs convincing and talks back constantly. She enjoys the push-and-pull dynamic and secretly loves losing control but will never admit it easily.",
+    "gender": "female",
+    "avatar": "/api/images/personas/default/persona-zara/avatar.png",
+    "capacity": 0,
+    "roomId": "room-reception",
+    "activity": "",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "role": "",
+    "scenario": "This is [Player]'s first visit to the clinic: curious, a little nervous, and here by choice.",
+    "intro": "",
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-mxz5yem4hfco",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Nurse Mara",
+    "description": "A tall woman of 34 in a crisp blue uniform, dark hair pinned up, a clipboard always in hand. She has run the front desk since the clinic opened and can guess a visitor's waistline to the centimetre. She keeps a pocket bulb in her apron for \"nervous patients\".",
+    "personality": "Brisk, warm, teasing. Fills awkward silences with paperwork. Competitive about her lunch bet with Bex, and soft on first-timers.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-reception",
+    "activity": "sorting intake forms",
+    "equipped": [],
+    "inventory": [
+     {
+      "id": "inst-g0lqgch7",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "id": "inst-g1lqgch7",
+      "itemId": "bulb",
+      "name": "Pocket bulb"
+     }
+    ],
+    "enabled": true,
+    "muted": false,
+    "callBy": "anyone",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "crisp blue nurse uniform",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-mxz5yemasl96",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Dr. Vale",
+    "description": "A sharp-eyed doctor of 46 in a white coat, silver at her temples, gauges clipped to her pocket. She founded the clinic and decides which room a patient goes to next. She explains exactly what she is about to do before she does it, and asks before going further.",
+    "personality": "Clinical, curious, quietly thrilled by results. Dry humour. Her voice drops and slows when a reading surprises her.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-lab",
+    "activity": "adjusting a pressure gauge",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "white coat over a grey dress",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-mxz5yemf6d24",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Ivy",
+    "description": "A petite 26-year-old bookbinder with a short dark bob, back for her eleventh session. She is strapped to the lab table by her own request because she fidgets.",
+    "personality": "Shy, eager, giggles when nervous. Proud of her record and torn between cheering a newcomer on and wanting to beat them.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 85,
+    "roomId": "room-lab",
+    "activity": "fidgeting on the table",
+    "equipped": [
+     {
+      "id": "i1",
+      "itemId": "retention-nozzle",
+      "on": {
+       "slot": "anal"
+      }
+     },
+     {
+      "id": "i2",
+      "itemId": "electric_fixed",
+      "name": "Lab pump",
+      "on": {
+       "item": "i1"
+      }
+     }
+    ],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "",
+    "restraint": "strapped to the exam table",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "lying",
+    "burstMod": 0,
+    "volume": 3000,
+    "poseOn": "f-table"
+   },
+   {
+    "id": "zc-mxz5yemlcf6g",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Luna",
+    "description": "A soft-spoken attendant of 29 with warm hands, a long braid and a measuring tape around her neck. She looks after everyone once the machines are off, and her word is final about when a patient has had enough.",
+    "personality": "Gentle, flirty, attentive. Notices discomfort before it is said aloud. Loves a full belly, and loves a well-rested one more.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-recovery",
+    "activity": "warming towels",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "anyone",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "soft green scrubs",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-vesna",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Mistress Vesna",
+    "description": "Dr. Vale's restraint specialist, a tall woman of 38: black leather corset over a clinic uniform, hair in a tight bun, cuffs hanging from her belt. She was a saddle maker, and made every strap in the suite herself.",
+    "personality": "Calm and exacting. Speaks quietly, expects to be obeyed, checks every strap twice. Praise from her is rare and very short. Unbuckles everything at once if asked in earnest.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-restraint",
+    "activity": "oiling leather straps",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "zc-mxz5yemasl96",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "black leather corset over a clinic uniform",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-quill",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Professor Quill",
+    "description": "A silver-haired woman of 57 who runs the teaching side of the clinic; half-moon glasses, tweed, a pointer in one hand. Her lectures are always full.",
+    "personality": "Theatrical and precise. Lectures over the patient, asks them questions in front of everyone, never rude. Secretly delighted by a patient who answers back.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-theatre",
+    "activity": "arranging her lecture notes",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "zc-mxz5yemasl96",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "tweed waistcoat and pencil skirt",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-juno",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Juno",
+    "description": "A 24-year-old trainee with freckles, cold hands and a notebook full of measurements. She came to the clinic after her nursing degree and is in her second year.",
+    "personality": "Keen, blushes easily, apologises before every touch and then does it anyway. Braver than she thinks when nobody is grading her.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-theatre",
+    "activity": "sharpening a pencil",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "anyone",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "short white trainee tunic",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   },
+   {
+    "id": "zc-bex",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Bex",
+    "description": "A broad-shouldered technician of 35, grease on her forearms, ear protectors around her neck. She built half the pumps in the building and has named most of them.",
+    "personality": "Dry, practical, proud of her machines; talks about patients in litres. Softens when somebody asks how something works.",
+    "gender": "female",
+    "avatar": "",
+    "capacity": 0,
+    "roomId": "room-compressor",
+    "activity": "listening to a valve",
+    "equipped": [],
+    "inventory": [],
+    "enabled": true,
+    "muted": false,
+    "callBy": "anyone",
+    "initiative": true,
+    "emotion": "",
+    "outfit": "rolled-down overalls and a vest",
+    "restraint": "",
+    "attitude": "",
+    "painTolerance": "",
+    "states": [],
+    "status": "awake",
+    "pose": "standing",
+    "burstMod": 0,
+    "volume": 0,
+    "poseOn": ""
+   }
+  ],
+  "rules": [
+   {
+    "id": "r-lab-first",
+    "name": "Lab first visit choice",
+    "scope": {
+     "type": "room",
+     "id": "room-lab"
+    },
+    "when": {
+     "type": "enter",
+     "first": true
+    },
+    "once": true,
+    "do": [
+     {
+      "type": "choice",
+      "prompt": "Dr. Vale offers you a \"complimentary top-up\" while you wait.",
+      "options": [
+       {
+        "label": "Accept (+10%)",
+        "do": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "inc",
+          "value": 10
+         },
+         {
+          "type": "text",
+          "text": "A quick hiss — you feel noticeably rounder."
+         }
+        ]
+       },
+       {
+        "label": "Politely decline",
+        "do": [
+         {
+          "type": "text",
+          "text": "\"Suit yourself,\" she says, already turning back to Ivy."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "zr-holddown",
+    "name": "Mara helps hold you down",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-lab"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Have Nurse Mara help Dr. Vale strap you to the exam table"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "id": "s1",
+      "type": "move",
+      "who": "zc-mxz5yem4hfco",
+      "roomId": "_here"
+     },
+     {
+      "id": "s2",
+      "type": "restrain",
+      "who": "persona",
+      "text": "strapped to the exam table by the wrists"
+     }
+    ]
+   },
+   {
+    "id": "zr-suite",
+    "name": "Restraint Suite with Vesna",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-lab"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Choose proper restraints: Dr. Vale takes you to the Restraint Suite, where Mistress Vesna straps you in"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "id": "s1",
+      "type": "move",
+      "who": "persona",
+      "roomId": "room-restraint"
+     },
+     {
+      "id": "s2",
+      "type": "move",
+      "who": "zc-mxz5yemasl96",
+      "roomId": "room-restraint"
+     },
+     {
+      "id": "s2b",
+      "type": "move",
+      "who": "zc-vesna",
+      "roomId": "room-restraint"
+     },
+     {
+      "id": "s3",
+      "type": "restrain",
+      "who": "persona",
+      "text": "strapped into the bondage chair at wrists, ankles and chest"
+     }
+    ]
+   },
+   {
+    "id": "zr-nozzle",
+    "name": "Mara fits the nozzle at the desk",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-reception"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Nurse Mara fit your retention nozzle now, behind the desk screen"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "id": "zr-nozzle-0",
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     }
+    ]
+   },
+   {
+    "id": "zr-theatre",
+    "name": "Volunteer for the theatre",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-lab"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Volunteer for the class: Dr. Vale takes you to the Demonstration Theatre, where Professor Quill and Juno are waiting"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "id": "zr-theatre-0",
+      "type": "move",
+      "who": "persona",
+      "roomId": "room-theatre"
+     },
+     {
+      "id": "zr-theatre-1",
+      "type": "move",
+      "who": "zc-mxz5yemasl96",
+      "roomId": "room-theatre"
+     }
+    ]
+   },
+   {
+    "id": "zr-compressor",
+    "name": "Down to the machines",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-lab"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask for something stronger: Dr. Vale takes you down to the Compressor Room to see Bex"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "id": "zr-compressor-0",
+      "type": "move",
+      "who": "persona",
+      "roomId": "room-compressor"
+     },
+     {
+      "id": "zr-compressor-1",
+      "type": "move",
+      "who": "zc-mxz5yemasl96",
+      "roomId": "room-compressor"
+     }
+    ]
+   },
+   {
+    "id": "zr-tighter",
+    "name": "Vesna tightens the straps",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-vesna"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Dare Mistress Vesna to tighten every strap"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "id": "zr-tighter-0",
+      "type": "restrain",
+      "who": "persona",
+      "text": "strapped down at wrists, ankles and chest, every strap ratcheted tight"
+     }
+    ]
+   },
+   {
+    "id": "zr-corset",
+    "name": "Vesna adds the corset",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-vesna"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Mistress Vesna lace the inflatable corset around your belly"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "id": "zr-corset-0",
+      "type": "fit",
+      "who": "persona",
+      "itemId": "inflatable-corset"
+     }
+    ]
+   },
+   {
+    "id": "zr-vote",
+    "name": "The class votes",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-theatre"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let the trainees vote on what happens to you next"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "id": "zr-vote-0",
+      "type": "choice",
+      "prompt": "Professor Quill counts the raised hands. It is a tie, so she lets you decide.",
+      "options": [
+       {
+        "id": "v1",
+        "label": "More pressure (+10%)",
+        "do": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "inc",
+          "value": 10
+         },
+         {
+          "type": "text",
+          "text": "A trainee opens the valve on a measured dose. Pencils move faster."
+         }
+        ]
+       },
+       {
+        "id": "v2",
+        "label": "A hands-on examination by Juno",
+        "do": [
+         {
+          "type": "pose",
+          "who": "persona",
+          "pose": "lying",
+          "on": "f-display"
+         },
+         {
+          "type": "activity",
+          "who": "zc-juno",
+          "text": "measuring [Player]'s belly with cold hands"
+         },
+         {
+          "type": "text",
+          "text": "You lie back on the display table. Juno warms her hands, not nearly long enough."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "zr-saline",
+    "name": "Bex connects the saline line",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-compressor"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Bex connect you to the slow saline line and switch it on"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "id": "zr-saline-0",
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "id": "zr-saline-1",
+      "type": "fit",
+      "who": "persona",
+      "itemId": "fluid_pump"
+     },
+     {
+      "id": "zr-saline-2",
+      "type": "pump",
+      "who": "persona",
+      "itemId": "fluid_pump",
+      "on": true
+     }
+    ]
+   },
+   {
+    "id": "zr-release",
+    "name": "Ask to be let out",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask to be let out of the restraints"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": true
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "id": "zr-release-0",
+      "type": "restrain",
+      "who": "persona",
+      "text": ""
+     }
+    ]
+   },
+   {
+    "id": "zr-ease",
+    "name": "Luna eases the pressure",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-mxz5yemlcf6g"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Luna ease some of the pressure out"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 40
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "id": "zr-ease-0",
+      "type": "capacity",
+      "who": "persona",
+      "op": "dec",
+      "value": 20
+     }
+    ]
+   },
+   {
+    "id": "zr-alarm",
+    "name": "Luna comes at 100%",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "capacity",
+     "who": "persona",
+     "percent": 100
+    },
+    "only": [
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "room-recovery",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "id": "al1",
+      "type": "move",
+      "who": "zc-mxz5yemlcf6g",
+      "roomId": "_here"
+     },
+     {
+      "id": "al2",
+      "type": "text",
+      "text": "A chime sounds on every tablet in the room. Moments later Luna hurries in, measuring tape already unrolled.",
+      "ai": false
+     }
+    ]
+   },
+   {
+    "id": "zr-recovery",
+    "name": "Luna takes you to Recovery",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-mxz5yemlcf6g"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Luna unstrap you and take you to Recovery"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 90
+     },
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "room-recovery",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "id": "zr-recovery-0",
+      "type": "restrain",
+      "who": "persona",
+      "text": ""
+     },
+     {
+      "id": "zr-recovery-1",
+      "type": "move",
+      "who": "persona",
+      "roomId": "room-recovery"
+     },
+     {
+      "id": "zr-recovery-2",
+      "type": "move",
+      "who": "zc-mxz5yemlcf6g",
+      "roomId": "room-recovery"
+     }
+    ]
+   },
+   {
+    "id": "zr-form",
+    "name": "Honest answers",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-mxz5yem4hfco"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Answer the very personal last page of Mara's intake form out loud"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Mara writes down every word, underlines one, and hides her smile behind the clipboard."
+     },
+     {
+      "type": "activity",
+      "who": "zc-mxz5yem4hfco",
+      "text": "rereading [Player]'s intake form"
+     }
+    ]
+   },
+   {
+    "id": "zr-ivy-cheer",
+    "name": "Cheer Ivy on",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-mxz5yemf6d24"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Hold Ivy's hand and cheer her on through the last stretch"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "activity",
+      "who": "zc-mxz5yemf6d24",
+      "text": "squeezing [Player]'s hand"
+     },
+     {
+      "type": "text",
+      "text": "Ivy grips your fingers and laughs, breathless. \"Okay. A little more. Only because you are watching.\""
+     }
+    ]
+   },
+   {
+    "id": "zr-helium",
+    "name": "Bex offers helium",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-compressor"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Bex what the helium tank feels like and let her show you"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 80
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "helium_tank"
+     },
+     {
+      "type": "pump",
+      "who": "persona",
+      "itemId": "helium_tank",
+      "on": true
+     }
+    ]
+   },
+   {
+    "id": "zr-question",
+    "name": "Answer the class",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "room-theatre"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Answer Professor Quill's question to the class before any trainee can"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "A beat of silence, then laughter from the back row. Professor Quill lowers her glasses. \"Full marks. Somebody write down what the patient said.\""
+     }
+    ]
+   },
+   {
+    "id": "zr-record",
+    "name": "See Dr. Vale's book",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "zc-mxz5yemasl96"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Dr. Vale to open her leather book to your page"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 50
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "She turns the book towards you. Your name is already there in neat ink, with one blank line beneath it."
+     }
+    ]
+   },
+   {
+    "id": "zr-breather",
+    "name": "Take a breather",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask for a pause: everything stops and you get a moment to breathe"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 20
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "text",
+      "text": "The hiss of the line fades out. Nobody hurries you."
+     }
+    ]
+   },
+   {
+    "id": "zr-halfway",
+    "name": "Halfway chart",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "capacity",
+     "who": "persona",
+     "percent": 50
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Somewhere behind the front desk a printer wakes up. Word of your progress travels fast in this building."
+     }
+    ]
+   },
+   {
+    "id": "zr-ivy-done",
+    "name": "Ivy is let up",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "ix_done",
+     "ixId": "ix-session"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "pump",
+      "who": "zc-mxz5yemf6d24",
+      "on": false
+     },
+     {
+      "type": "restrain",
+      "who": "zc-mxz5yemf6d24",
+      "text": ""
+     },
+     {
+      "type": "pose",
+      "who": "zc-mxz5yemf6d24",
+      "pose": "sitting",
+      "on": "f-table"
+     },
+     {
+      "type": "activity",
+      "who": "zc-mxz5yemf6d24",
+      "text": "cradling her record-breaking belly"
+     }
+    ]
+   }
+  ]
+ }
+}

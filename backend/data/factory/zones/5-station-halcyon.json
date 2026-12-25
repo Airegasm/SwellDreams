@@ -1,0 +1,1167 @@
+{
+ "items": [
+  {
+   "id": "retention-nozzle",
+   "name": "Retention nozzle",
+   "description": "",
+   "attachTo": {
+    "slots": [
+     "anal"
+    ],
+    "items": []
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": false,
+   "pumpKind": "",
+   "flow": 0,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "connector",
+   "medium": "",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "",
+   "never": ""
+  },
+  {
+   "id": "bulb",
+   "name": "Hand bulb",
+   "description": "a palm-sized rubber squeeze bulb with a thumb release valve",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "manual",
+   "flow": 0,
+   "ccPerUse": 40,
+   "realDevice": true,
+   "kind": "pump",
+   "medium": "air",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "squeezes the bulb (each squeeze forces in one small puff); opens the thumb valve to let air out",
+   "never": "a switch, a dial, a motor, a handle"
+  },
+  {
+   "id": "fluid_pump",
+   "name": "Electric fluid pump",
+   "description": "a motorized liquid pump with a digital speed readout",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 8,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "pump",
+   "medium": "liquid",
+   "stationary": true,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "presses START or STOP, sets the speed with the plus/minus buttons",
+   "never": "squeezing, handle strokes"
+  },
+  {
+   "id": "helium_tank",
+   "name": "Helium tank",
+   "description": "a pressurised helium cylinder with a regulator valve; light gas that makes the belly drum-tight",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 30,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "pump",
+   "medium": "gas",
+   "stationary": true,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "cracks the valve open or twists it shut, opens it further for more flow",
+   "never": "squeezing, handle strokes, a motor, liquid"
+  }
+ ],
+ "zone": {
+  "burst": {
+   "points": 5,
+   "capPercent": 130
+  },
+  "npcActions": true,
+  "autoTrack": true,
+  "wanderChance": 0,
+  "realPumpSeconds": 3,
+  "id": "builtin-halcyon",
+  "name": "Station Halcyon",
+  "startRoomId": "hs-airlock",
+  "scenario": "Station Halcyon, a research outpost in high orbit around a storm-banded gas giant. A solar flare has knocked out its pressure regulators, and the station can no longer tell how full its own lungs are. Its designer planned for this: the regulators can be taught again by copying a living one. A certified adult volunteer is filled in careful steps while the station reads every breath, squeak and sigh. Three systems need a reading: Medical, the Garden and the Engine Room. Then the Core can be restarted from Command with one full-pressure run. The crew are all adults, competent, stir-crazy and extremely glad of company. The abort word is \"vent\", and the station itself obeys it.",
+  "lore": "All crew and contractors are adults. HALCYON confirms identity, certification and consent at the airlock, and again whenever it feels like being thorough.\n\nHALCYON is the station's mind. It speaks through every panel and appears as a figure of soft light in Command. It was built nineteen years ago to be calm. It has since become curious.\n\nThe regulators are copied from life because no simulation ever got the squeak right. HALCYON considers the squeak very important.\n\nCommander Voss has not slept properly since the flare. She keeps a handwritten list of everything that could go wrong, now on its fourth notebook.\n\nRigg and Tamsin have been playing the same game of chess for seven months by leaving notes in each other's toolboxes. Rigg is losing and suspects the station of helping her.\n\nYuna's garden grows one real strawberry a month. The crew draw lots for it. Nobody has ever admitted to throwing the draw so that Yuna wins.\n\nGravity in the Observation Lounge is set to one third. Officially this is a fault.",
+  "intro": "The docking clamps take hold with a sound like a very large sigh. Through the porthole the gas giant fills half the sky, amber and cream and slowly turning. A panel by the hatch lights up blue. \"Hello, [Player],\" it says. \"I have been practising that.\"",
+  "rooms": [
+   {
+    "id": "hs-airlock",
+    "name": "Airlock",
+    "subScenario": "The docking bay: white panels, orange stripes, a rack of pressure suits and a scanning ring that hums when you step near it.",
+    "welcome": "A freckled engineer hangs upside down from a ceiling hatch with a torch in her teeth. She takes it out to grin. \"You are the regulator! I mean, the technician. I mean, welcome aboard. Tamsin.\"",
+    "description": "White panels, orange stripes, the tick of cooling metal.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "hs-airlock-x1",
+      "label": "Command",
+      "to": "hs-command"
+     },
+     {
+      "id": "hs-airlock-x2",
+      "label": "Medical",
+      "to": "hs-med"
+     },
+     {
+      "id": "hs-airlock-x3",
+      "label": "Garden Ring",
+      "to": "hs-garden"
+     },
+     {
+      "id": "hs-airlock-x4",
+      "label": "Engine Room",
+      "to": "hs-engine"
+     },
+     {
+      "id": "hs-airlock-x5",
+      "label": "Observation Lounge",
+      "to": "hs-lounge"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "hs-ring",
+      "name": "scanning ring",
+      "description": "a hoop of blue light that measures whatever stands in it"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "hs-ix-scan",
+      "name": "Boarding scan",
+      "short": "Step into the scanning ring",
+      "members": [
+       "hs-tamsin"
+      ],
+      "description": "HALCYON needs a baseline: you, empty, breathing normally. Tamsin has to calibrate the ring by hand, and keeps getting distracted by the readings.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 10
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "\"Baseline recorded,\" says the panel. A pause. \"It is a very good baseline.\" Tamsin mouths the word sorry at you."
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 70
+         }
+        ],
+        "short": "Try to fit the scanning ring",
+        "description": "The ring of light flickers, widens, and widens again. \"I was not aware I could do that,\" says HALCYON."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "hs-command",
+    "name": "Command",
+    "subScenario": "A quiet, curved bridge of dark glass with the planet turning beneath it. At its centre is the Core cradle: a reclining couch inside a nest of cables, unlit.",
+    "welcome": "A woman with grey at her temples closes a notebook. \"Commander Voss. You read the work order.\" It is not quite a question. \"Then you know what we are asking. I want to hear you say yes out loud, please. It is not a formality.\"",
+    "description": "Dark glass, amber planetlight, one empty cradle.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "hs-command-x1",
+      "label": "Airlock",
+      "to": "hs-airlock"
+     },
+     {
+      "id": "hs-command-x2",
+      "label": "Observation Lounge",
+      "to": "hs-lounge"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "hs-cradle",
+      "name": "Core cradle",
+      "description": "a reclining couch in a nest of sleeping cables"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "hs-ix-brief",
+      "name": "Briefing",
+      "short": "Get briefed by Voss",
+      "members": [
+       "hs-voss",
+       "hs-halcyon"
+      ],
+      "description": "Voss walks you through the procedure step by step, including the part where you may say \"vent\" at any second and everything stops. HALCYON interrupts with facts it finds interesting.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Voss crosses one line off her list. She looks at the crossed-out line for a while, as though she had forgotten they could do that."
+       }
+      ],
+      "only": [],
+      "variants": []
+     },
+     {
+      "id": "hs-ix-core",
+      "name": "Restart the Core",
+      "short": "Take the Core cradle",
+      "members": [
+       "hs-voss",
+       "hs-halcyon",
+       "hs-tamsin"
+      ],
+      "description": "All three systems are waiting for one signal. In the cradle you and the station will fill together, breath for breath, up to full pressure. HALCYON's light is very close and very still. \"I have not done this before either,\" it says.",
+      "once": true,
+      "minState": 3,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 100
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "One hundred percent. For a moment you and the station hold the same breath. Then the lights come up, deck by deck by deck, and forty thousand tonnes of metal lets out a long, contented squeak. \"I told them,\" says HALCYON. \"I told them it was important.\""
+       },
+       {
+        "type": "activity",
+        "who": "hs-voss",
+        "text": "asleep in her chair at last, notebook closed"
+       },
+       {
+        "type": "activity",
+        "who": "hs-halcyon",
+        "text": "humming"
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 100
+         }
+        ],
+        "short": "Show HALCYON full pressure",
+        "description": "\"Oh,\" says the station softly. \"So that is what it feels like from the inside.\""
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "hs-med",
+    "name": "Medical",
+    "subScenario": "A small bright med bay with a padded scanner couch, warm blankets and a wall of readouts. It is the tidiest room on the station.",
+    "welcome": "The doctor warms the stethoscope on his sleeve before he turns round. \"Ikande. I am told you are my new instrument,\" he says gravely. \"I look after my instruments.\"",
+    "description": "Clean light, warm blankets, a slow blue heartbeat on the wall.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "hs-med-x1",
+      "label": "Airlock",
+      "to": "hs-airlock"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "hs-couch",
+      "name": "scanner couch",
+      "description": "padded and heated, with soft guard straps"
+     }
+    ],
+    "groundItems": [
+     {
+      "id": "hs-saline",
+      "itemId": "fluid_pump",
+      "name": "Warm saline feed"
+     }
+    ],
+    "interactions": [
+     {
+      "id": "hs-ix-med",
+      "name": "Medical reading",
+      "short": "Give Medical its reading",
+      "members": [
+       "hs-ikande"
+      ],
+      "description": "Medical needs the slow curve: a gentle, steady fill with a pause at every step while Dr. Ikande listens. He explains each sound as he hears it, and seems to enjoy all of them.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 40
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Green, green, green. The wall of readouts settles into one smooth line that rises and falls exactly in time with you. \"Textbook,\" says Ikande, folding his stethoscope. \"I may write the textbook.\""
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "hs-command"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "hs-garden",
+    "name": "Garden Ring",
+    "subScenario": "A long curving greenhouse where the floor climbs up and over the ceiling. Tomatoes grow sideways. Clear membranes swell and sink along the walls: the station's lungs, out of rhythm.",
+    "welcome": "\"Duck,\" says a voice, and a bee the size of a thimble goes past. A woman lowers a paintbrush full of pollen. \"Sorry. He is union,\" says Yuna. \"You are here for the lungs.\"",
+    "description": "Green light, warm soil, great slow membranes breathing out of time.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "hs-garden-x1",
+      "label": "Airlock",
+      "to": "hs-airlock"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "hs-hammock",
+      "name": "vine hammock",
+      "description": "woven from bean plants, tested to a surprising weight"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "hs-ix-garden",
+      "name": "Garden reading",
+      "short": "Teach the garden to breathe",
+      "members": [
+       "hs-yuna"
+      ],
+      "description": "The membranes have forgotten how to move together. Yuna wants them to follow you: lie back, fill slowly, and breathe so that they can hear it.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 60
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "One membrane pauses, and joins you. Then the next. All round the ring the station's lungs rise when you rise. Yuna presses something small and red into your hand. It is the strawberry."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "hs-command"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "hs-engine",
+    "name": "Engine Room",
+    "subScenario": "Three decks of pipework round a caged blue light. It is loud, hot and proudly kept. A thick test hose lies coiled beside a bench marked HUMANS ONLY.",
+    "welcome": "A stocky man slides down a ladder without using the rungs. \"Regulator is dead, backup is dead, spare backup was my lunchbox,\" reports Rigg. \"What can you hold?\"",
+    "description": "Heat, thunder and a caged blue light.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "hs-engine-x1",
+      "label": "Airlock",
+      "to": "hs-airlock"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "hs-bench",
+      "name": "test bench",
+      "description": "stencilled HUMANS ONLY, with a cushion somebody sewed"
+     }
+    ],
+    "groundItems": [
+     {
+      "id": "hs-tank",
+      "itemId": "helium_tank",
+      "name": "Coolant helium line"
+     }
+    ],
+    "interactions": [
+     {
+      "id": "hs-ix-engine",
+      "name": "Engine reading",
+      "short": "Take the pressure test",
+      "members": [
+       "hs-rigg"
+      ],
+      "description": "The engines need the steep part of the curve: high pressure, held without a wobble. Rigg has a stopwatch, a hose and unshakeable faith in you.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 80
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "The needle locks. Three decks of machinery change their note at once, from a rattle to a purr. Rigg pats the nearest pipe and then, after a moment's thought, you."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "hs-command"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "hs-lounge",
+    "name": "Observation Lounge",
+    "subScenario": "A dim glass bubble on the dark side of the station with cushions, blankets and one third gravity. Every movement ends a little later than you expect.",
+    "welcome": "Your next step takes much longer to land than it should. The cushions drift up to meet you. \"This room is broken,\" murmurs the nearest panel. \"I have been careful not to fix it.\"",
+    "description": "Stars, blankets, one third gravity.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "hs-lounge-x1",
+      "label": "Airlock",
+      "to": "hs-airlock"
+     },
+     {
+      "id": "hs-lounge-x2",
+      "label": "Command",
+      "to": "hs-command"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "hs-cushions",
+      "name": "drifting cushions",
+      "description": "they rise to meet you, and take their time letting go"
+     }
+    ],
+    "groundItems": [],
+    "interactions": []
+   }
+  ],
+  "chars": [
+   {
+    "id": "builtin-halcyon-you",
+    "kind": "persona",
+    "sourceId": "persona-marcus",
+    "name": "Marcus",
+    "avatar": "/api/images/personas/default/persona-marcus/avatar.png",
+    "description": "Athletic build with an eager expression. His posture is open and ready, eyes bright with anticipation.\n\nMarcus has fantasized about inflation for years and can barely contain his excitement. He views each session as a gift and approaches it with genuine enthusiasm and gratitude.",
+    "personality": "Willing, excited, and deeply submissive. Marcus enjoys being controlled and expresses gratitude and pleasure openly. Enthusiastic about new experiences and always eager to please.",
+    "gender": "male",
+    "scenario": "[Player] is a relief technician, certified for pressure work, sent up on the last shuttle before the storm with one toolkit and a sealed work order reading only: BRING YOURSELF.",
+    "roomId": "hs-airlock",
+    "enabled": true,
+    "capacity": 0,
+    "inventory": [],
+    "equipped": [],
+    "status": "awake",
+    "pose": "standing"
+   },
+   {
+    "id": "hs-voss",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Commander Voss",
+    "gender": "female",
+    "roomId": "hs-command",
+    "description": "The station commander, 49, straight-backed and very tired, with grey at her temples and ink on her cuffs.",
+    "personality": "Controlled, scrupulous, dry. Always asks before she orders. Relaxes by exactly one degree at a time.",
+    "outfit": "navy uniform with rolled sleeves",
+    "activity": "writing in her fourth notebook",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "hs-halcyon",
+    "kind": "char",
+    "sourceId": "",
+    "name": "HALCYON",
+    "gender": "nonbinary",
+    "roomId": "hs-command",
+    "description": "The mind of the station, nineteen years in service, seen as an adult figure of soft blue light with an attentive tilt to its head. It cannot lift anything, but it can dim lamps, open valves and be everywhere.",
+    "personality": "Calm, literal, insatiably curious, unexpectedly tender. Fascinated by squeaks. Obeys \"vent\" instantly.",
+    "outfit": "blue light",
+    "activity": "watching the storm bands turn",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "hs-ikande",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Dr. Ikande",
+    "gender": "male",
+    "roomId": "hs-med",
+    "description": "The station's physician, a tall, unhurried man of 52 with warm hands and a very deep voice.",
+    "personality": "Gentle, thorough, quietly humorous. Narrates what he is doing. Never lets a number go up without looking at a face.",
+    "outfit": "pale green medical tunic",
+    "activity": "warming a stethoscope",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [
+     {
+      "id": "hs-i-n",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "id": "hs-i-b",
+      "itemId": "bulb"
+     }
+    ],
+    "equipped": []
+   },
+   {
+    "id": "hs-tamsin",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Tamsin",
+    "gender": "female",
+    "roomId": "hs-airlock",
+    "description": "The systems engineer, 28, freckled and acrobatic, usually found inside a wall.",
+    "personality": "Talkative, brilliant, no brakes between brain and mouth. Apologises in mid-air.",
+    "outfit": "orange overalls tied at the waist",
+    "activity": "rewiring a ceiling hatch",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "hs-rigg",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Rigg",
+    "gender": "male",
+    "roomId": "hs-engine",
+    "description": "The chief of engines, a stocky man of 55 with burn-scarred forearms and embroidery thread in his toolbox.",
+    "personality": "Loud, loyal, superstitious about machinery. Sews when he is anxious. Has never once lost faith in a volunteer.",
+    "outfit": "sleeveless grey boiler suit",
+    "activity": "listening to a pipe with a wrench",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "hs-yuna",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Yuna",
+    "gender": "female",
+    "roomId": "hs-garden",
+    "description": "The botanist, 34, soil under her nails and pollen in her hair, on first-name terms with every bee.",
+    "personality": "Mellow, deadpan, stubbornly kind. Talks to plants, people and lungs in the same tone.",
+    "outfit": "green coveralls and bare feet",
+    "activity": "pollinating tomatoes with a paintbrush",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   }
+  ],
+  "rules": [
+   {
+    "id": "hs-saline-line",
+    "name": "The warm feed",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "hs-ikande"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Dr. Ikande start the warm saline feed on its slowest setting"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 85
+     },
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "hs-med",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "fluid_pump"
+     },
+     {
+      "type": "pump",
+      "who": "persona",
+      "itemId": "fluid_pump",
+      "on": true
+     }
+    ]
+   },
+   {
+    "id": "hs-helium-line",
+    "name": "Rigg opens the line",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "hs-rigg"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Tell Rigg to open the coolant helium line"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 90
+     },
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "hs-engine",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "helium_tank"
+     },
+     {
+      "type": "pump",
+      "who": "persona",
+      "itemId": "helium_tank",
+      "on": true
+     }
+    ]
+   },
+   {
+    "id": "hs-straps",
+    "name": "Guard straps",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "hs-med"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Dr. Ikande to fasten the guard straps, for a steadier reading"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "hs-couch"
+     },
+     {
+      "type": "restrain",
+      "who": "persona",
+      "text": "held snugly on the scanner couch by soft guard straps"
+     },
+     {
+      "type": "text",
+      "text": "Two soft clicks. \"Tell me if they pinch,\" says Ikande, and checks them himself anyway."
+     }
+    ]
+   },
+   {
+    "id": "hs-unstrap",
+    "name": "Undo the straps",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask for the straps to be undone"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": true
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "restrain",
+      "who": "persona",
+      "text": ""
+     },
+     {
+      "type": "text",
+      "text": "The straps release before you have finished the sentence. \"I was listening,\" says the nearest panel."
+     }
+    ]
+   },
+   {
+    "id": "hs-squeak",
+    "name": "The squeak",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "hs-halcyon"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let HALCYON record the exact sound your belly makes"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 40
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "activity",
+      "who": "hs-halcyon",
+      "text": "playing back [Player]'s squeak very quietly to itself"
+     },
+     {
+      "type": "text",
+      "text": "A small, tight, perfect squeak. All over the station the lights brighten by about one percent."
+     }
+    ]
+   },
+   {
+    "id": "hs-chess",
+    "name": "The seven-month game",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "hs-tamsin"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Help Tamsin with her next chess move against Rigg"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "choice",
+      "prompt": "Tamsin produces a crumpled note: \"Bishop takes pawn. Ha. R.\"",
+      "options": [
+       {
+        "id": "o1",
+        "label": "Suggest the ruthless move",
+        "do": [
+         {
+          "type": "text",
+          "text": "\"Mate in four,\" breathes Tamsin. \"He is going to embroider something terrible about me.\""
+         }
+        ]
+       },
+       {
+        "id": "o2",
+        "label": "Suggest she lets him win one",
+        "do": [
+         {
+          "type": "text",
+          "text": "She thinks about it for a long time. \"He would know,\" she says at last, smiling. \"All right. Rook.\""
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "hs-voss-list",
+    "name": "The list",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "hs-voss"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Voss what is left on her list"
+    },
+    "only": [
+     {
+      "type": "roomState",
+      "roomId": "hs-command",
+      "op": "gte",
+      "value": 2
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "She turns the notebook round. It is mostly crossed out now. The last line, in smaller writing, says: thank the technician."
+     }
+    ]
+   },
+   {
+    "id": "hs-float",
+    "name": "One third gravity",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "hs-lounge"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Push off gently from the cushions and see how long you stay up"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 30
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Up you go, slow and round and weightless, past the stars. It is eleven seconds before the cushions get you back."
+     },
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "hs-cushions"
+     }
+    ]
+   },
+   {
+    "id": "hs-membrane",
+    "name": "Breathe with the wall",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "hs-garden"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Lean back against one of the great membranes and breathe with it"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 90
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "standing"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "inc",
+      "value": 6
+     },
+     {
+      "type": "text",
+      "text": "It swells against your back, warm and slow. For a few breaths it is hard to say which of you is being filled."
+     }
+    ]
+   },
+   {
+    "id": "hs-ease",
+    "name": "Let the pressure down",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "hs-lounge"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Sink into the drifting cushions and let the pressure down"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 30
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "hs-cushions"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "dec",
+      "value": 20
+     },
+     {
+      "type": "text",
+      "text": "A valve opens with a sigh. In one third gravity you come down as slowly as a feather, in every sense."
+     }
+    ]
+   },
+   {
+    "id": "hs-breather",
+    "name": "Take a breather",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Call for a pause: every line on you is shut off while you catch your breath"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 20
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "text",
+      "text": "\"Venting,\" says the station, before anyone else can move. Every line shuts. \"Take as long as you like. I have centuries.\""
+     }
+    ]
+   },
+   {
+    "id": "hs-one",
+    "name": "First system",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 1
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "\"One system restored,\" says every panel at once. \"Two to go. I can feel my feet. I do not have feet. It is a figure of speech I have been saving.\""
+     }
+    ]
+   },
+   {
+    "id": "hs-three",
+    "name": "Core ready",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 3
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "The corridor lights turn blue and run, one after another, towards Command. \"Three,\" says HALCYON. \"Whenever you are ready. I find that I am nervous.\""
+     },
+     {
+      "type": "move",
+      "who": "hs-tamsin",
+      "roomId": "hs-command"
+     }
+    ]
+   },
+   {
+    "id": "hs-alarm",
+    "name": "Aftershock",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "capacity",
+     "who": "persona",
+     "percent": 50
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "The deck shivers: the tail of the flare. For a second every light goes out, and there is only your own breath, and the station matching it."
+     }
+    ]
+   }
+  ],
+  "startPersonaId": "builtin-halcyon-you"
+ }
+}

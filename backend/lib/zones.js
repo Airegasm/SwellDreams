@@ -419,6 +419,34 @@ module.exports = function initZones(ctx) {
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }
 
+  // ---- Built-in campaigns: data/factory/zones/<name>.json = { zone, items } (items = World items it uses).
+  // Each is installed once. After that it is the user's: never overwritten, and not put back if deleted
+  // (the Zones tab offers to add missing ones again).
+  const FACTORY_ZONES = ctx.factoryZonesDir || path.join(DATA_DIR, 'factory', 'zones');
+  const INSTALLED = path.join(DATA_DIR, '.campaigns-installed.json');
+  const builtIns = () => (fs.existsSync(FACTORY_ZONES) ? fs.readdirSync(FACTORY_ZONES).filter(f => f.endsWith('.json')).sort().map(f => readJson(path.join(FACTORY_ZONES, f))) : [])
+    .filter(b => b?.zone && SAFE_ID.test(String(b.zone.id || '')));
+  function installBuiltIn(b) {
+    const w = loadWorld();
+    const missing = (b.items || []).filter(i => i?.id && !w.items.some(x => x.id === i.id));
+    if (missing.length) { w.items.push(...missing); atomicWriteJson(WORLD_PATH, { ...cleanWorld(w), rev: 3 }); }
+    return saveZone(cleanZone({ ...b.zone, createdAt: Date.now() }, loadWorld()));
+  }
+  try {
+    const done = new Set(readJson(INSTALLED) || []);
+    const fresh = builtIns().filter(b => !done.has(b.zone.id));
+    for (const b of fresh) { if (!fs.existsSync(zonePath(b.zone.id))) installBuiltIn(b); done.add(b.zone.id); }
+    if (fresh.length) { atomicWriteJson(INSTALLED, [...done]); console.log(`[Zones] built-in campaigns ready: ${fresh.map(b => b.zone.name).join(', ')}`); }
+  } catch (e) { console.error('[Zones] built-in campaigns:', e.message); }
+  // Before /api/zones/:id, or "builtin" would be read as a zone id.
+  app.get('/api/zones/builtin', (req, res) => res.json({ campaigns: builtIns().map(b => ({ id: b.zone.id, name: b.zone.name, installed: fs.existsSync(zonePath(b.zone.id)) })) }));
+  app.post('/api/zones/builtin/:id', (req, res) => {
+    const b = builtIns().find(x => x.zone.id === req.params.id);
+    if (!b) return res.status(404).json({ error: 'no such built-in campaign' });
+    if (fs.existsSync(zonePath(b.zone.id))) return res.status(409).json({ error: `${b.zone.name} is already here. Delete it first to get the original back.` });
+    res.json(installBuiltIn(b));
+  });
+
   app.get('/api/world', (req, res) => res.json(loadWorld()));
   app.put('/api/world', (req, res) => {
     const w = { ...cleanWorld(req.body || {}), rev: 3 };

@@ -1,0 +1,1131 @@
+{
+ "items": [
+  {
+   "id": "retention-nozzle",
+   "name": "Retention nozzle",
+   "description": "",
+   "attachTo": {
+    "slots": [
+     "anal"
+    ],
+    "items": []
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": false,
+   "pumpKind": "",
+   "flow": 0,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "connector",
+   "medium": "",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "",
+   "never": ""
+  },
+  {
+   "id": "bulb",
+   "name": "Hand bulb",
+   "description": "a palm-sized rubber squeeze bulb with a thumb release valve",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "manual",
+   "flow": 0,
+   "ccPerUse": 40,
+   "realDevice": true,
+   "kind": "pump",
+   "medium": "air",
+   "stationary": false,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "squeezes the bulb (each squeeze forces in one small puff); opens the thumb valve to let air out",
+   "never": "a switch, a dial, a motor, a handle"
+  },
+  {
+   "id": "fluid_pump",
+   "name": "Electric fluid pump",
+   "description": "a motorized liquid pump with a digital speed readout",
+   "attachTo": {
+    "slots": [],
+    "items": [
+     "retention-nozzle",
+     "peritoneal-catheter"
+    ]
+   },
+   "burstPoints": 0,
+   "activeOnly": false,
+   "pump": true,
+   "pumpKind": "electric",
+   "flow": 8,
+   "ccPerUse": 0,
+   "realDevice": false,
+   "kind": "pump",
+   "medium": "liquid",
+   "stationary": true,
+   "usage": "",
+   "roundNotes": "",
+   "endText": "",
+   "operate": "presses START or STOP, sets the speed with the plus/minus buttons",
+   "never": "squeezing, handle strokes"
+  }
+ ],
+ "zone": {
+  "burst": {
+   "points": 5,
+   "capPercent": 130
+  },
+  "npcActions": true,
+  "autoTrack": true,
+  "wanderChance": 0,
+  "realPumpSeconds": 3,
+  "id": "builtin-blackwood",
+  "name": "Blackwood Manor",
+  "startRoomId": "bw-hall",
+  "scenario": "Blackwood Manor, on a cliff, in a storm. The late Dr. Ambrose Blackwood was a brilliant and scandalous inventor whose last machine, the Aeolian Engine, is said to fill a willing person with such perfect pressure that they hear music. Nobody has seen it: his laboratory is sealed and the lock has three parts. His will invites one stranger to find them: the Verse in the Library, the Vial in the Conservatory and the Voice at the Dining table. By dawn the engine belongs to whoever it sings for. The household are all adults with secrets, courteous, eccentric, and a little too interested in the guest's waistline. Nothing here is truly haunted. Probably. Whoever says \"daylight\" ends any experiment at once.",
+  "lore": "Every member of the household and every guest is an adult. The will insists that the heir be \"of full age, sound mind and generous capacity\".\n\nThe Verse is written in the margin of the one book in the Library that was never dusted. The Vial is a blue glass stopper grown over by the night-blooming vine. The Voice is a note, the exact note a full belly makes when tapped, which opens the last lock.\n\nIsolde wants the engine destroyed. She was its first subject, and has never heard anything so beautiful since. She is afraid of wanting it again.\n\nEdmund is penniless and has been selling the silver one spoon at a time. Mrs. Agatha has been buying it back.\n\nDr. Blackwood is not dead. He is living very comfortably in the gatehouse, disguised as the solicitor Mr. Crane, because he wished to choose his heir in person. His false moustache is the only clue, and it slips when he laughs.\n\nThe organ pipes running through the walls carry the engine's breath. When the wind is in the east the whole house hums in B flat.",
+  "intro": "Lightning shows the house all at once: too many chimneys, one lit window. The door opens before [Player] can knock, and every candle in the hall leans towards the draught as if to get a better look.",
+  "rooms": [
+   {
+    "id": "bw-hall",
+    "name": "Entrance Hall",
+    "subScenario": "A cavernous hall of black oak and guttering candles. Brass organ pipes climb the walls and vanish into the ceiling. Behind the staircase stands a copper door with three empty hollows in its lock.",
+    "welcome": "A woman in black silk closes the door against the storm with one finger. \"You are late,\" says Mrs. Agatha. \"Or he was early. It comes to the same thing. Do not touch the copper door. You will, of course, but I am obliged to say it.\"",
+    "description": "Candles, black oak, brass pipes that seem to breathe.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "bw-hall-x1",
+      "label": "Library",
+      "to": "bw-library"
+     },
+     {
+      "id": "bw-hall-x2",
+      "label": "Conservatory",
+      "to": "bw-conserv"
+     },
+     {
+      "id": "bw-hall-x3",
+      "label": "Dining Room",
+      "to": "bw-dining"
+     },
+     {
+      "id": "bw-hall-x4",
+      "label": "Blue Bedroom",
+      "to": "bw-blue"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "bw-door",
+      "name": "copper door",
+      "description": "cold, seamless, with three empty hollows in its lock"
+     },
+     {
+      "id": "bw-settle",
+      "name": "carved settle",
+      "description": "black oak, carved with fat rolling clouds"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "bw-ix-will",
+      "name": "The reading of the will",
+      "short": "Hear the will",
+      "members": [
+       "bw-crane",
+       "bw-agatha"
+      ],
+      "description": "Mr. Crane, the solicitor, unrolls the will by candlelight. He would like you to understand every clause, and he seems very eager to hear why you came.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Mr. Crane rolls up the will and bows. His moustache arrives upright a moment after the rest of him. \"Verse, Vial and Voice,\" he says. \"Do be thorough.\""
+       }
+      ],
+      "only": [],
+      "variants": []
+     },
+     {
+      "id": "bw-ix-door",
+      "name": "The copper door",
+      "short": "Open the copper door",
+      "members": [
+       "bw-crane",
+       "bw-agatha"
+      ],
+      "description": "Three hollows, three answers. The Verse is spoken, the Vial is set in place, and the last lock is waiting to hear the Voice.",
+      "once": true,
+      "minState": 3,
+      "maxState": null,
+      "completeWhen": [],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Three soft clicks, like knuckles. The copper door breathes out, and swings open on a stair of blue light."
+       },
+       {
+        "type": "move",
+        "who": "persona",
+        "roomId": "bw-lab"
+       },
+       {
+        "type": "move",
+        "who": "bw-isolde",
+        "roomId": "bw-lab"
+       },
+       {
+        "type": "move",
+        "who": "bw-crane",
+        "roomId": "bw-lab"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "bw-library",
+    "name": "Library",
+    "subScenario": "Two storeys of books, a rolling ladder and a fire that burns faintly green. Dr. Blackwood's notebooks fill a whole wall, and in the hearth-side chair sits his nephew, pretending to read.",
+    "welcome": "A handsome man in a frayed velvet jacket turns a page without looking at it. His book is upside down. \"Ah. The competition,\" says Edmund. \"Do sit. I bite only when asked.\"",
+    "description": "Green firelight, leather bindings, dust everywhere but one shelf.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "bw-library-x1",
+      "label": "Entrance Hall",
+      "to": "bw-hall"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "bw-ladder",
+      "name": "rolling ladder",
+      "description": "brass, and inclined to roll by itself"
+     },
+     {
+      "id": "bw-chaise",
+      "name": "reading chaise",
+      "description": "worn velvet, with a curious brass valve in its arm"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "bw-ix-verse",
+      "name": "The Verse",
+      "short": "Search for the Verse",
+      "members": [
+       "bw-edmund"
+      ],
+      "description": "One of ten thousand books holds the Verse, and Edmund knows more than he says. He will trade hints for company: the notebooks say the words only make sense to a reader \"with a little pressure behind the eyes\".",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 30
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "In the margin of the undusted book, in tiny violet ink: \"Not breath but held breath sings.\" Edmund reads it over your shoulder and, for once, has nothing clever to say."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "bw-hall"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "bw-conserv",
+    "name": "Conservatory",
+    "subScenario": "A glass jungle under lashing rain. Night-blooming vines, warm wet air, and copper irrigation lines that Dr. Blackwood adapted for purposes other than orchids.",
+    "welcome": "Something heavy moves behind the ferns. It turns out to be a wheelbarrow, followed by a very large man with a very small watering can. \"Mind the vine,\" rumbles Thorne. \"She is curious.\"",
+    "description": "Rain on glass, dark leaves, flowers opening in the dark.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "bw-conserv-x1",
+      "label": "Entrance Hall",
+      "to": "bw-hall"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "bw-moss",
+      "name": "mossy bench",
+      "description": "soft, damp and surprisingly warm"
+     }
+    ],
+    "groundItems": [
+     {
+      "id": "bw-line",
+      "itemId": "fluid_pump",
+      "name": "Orchid irrigation line"
+     }
+    ],
+    "interactions": [
+     {
+      "id": "bw-ix-vial",
+      "name": "The Vial",
+      "short": "Coax the Vial from the vine",
+      "members": [
+       "bw-thorne"
+      ],
+      "description": "The vine has grown around a stopper of blue glass and will not give it up to force. Thorne says she only opens for warmth: a warm, round, patient belly to lean against, held quite still.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 50
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "Leaf by leaf, the vine lets go. A blue glass vial rolls into your palm, warm as an egg. Thorne wipes his eyes with a fern."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "bw-hall"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "bw-dining",
+    "name": "Dining Room",
+    "subScenario": "A table laid for thirteen, crystal glasses filled to thirteen different heights, and a portrait of Dr. Blackwood whose eyes are, on inspection, perfectly ordinary paint.",
+    "welcome": "A pale woman at the far end of the table draws one wet fingertip round the rim of a glass, and the room fills with a single clear note. \"Everything hollow has a voice,\" says Lenore. \"Shall we find yours?\"",
+    "description": "Silver, crystal, one note still fading.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "bw-dining-x1",
+      "label": "Entrance Hall",
+      "to": "bw-hall"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "bw-table",
+      "name": "long table",
+      "description": "oak, cleared at one end, with a cushion laid ready"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "bw-ix-voice",
+      "name": "The Voice",
+      "short": "Find your note with Lenore",
+      "members": [
+       "bw-lenore"
+      ],
+      "description": "Lenore tunes glasses for a living and people for pleasure. She taps, listens and shakes her head: flat, still flat. A belly must be drum-tight before it rings true.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 70
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "She taps once more. The note is low, round and perfectly clear, and all thirteen glasses answer it. In the hall, something copper shivers."
+       },
+       {
+        "type": "roomState",
+        "op": "inc",
+        "value": 1,
+        "roomId": "bw-hall"
+       }
+      ],
+      "only": [],
+      "variants": []
+     }
+    ]
+   },
+   {
+    "id": "bw-blue",
+    "name": "Blue Bedroom",
+    "subScenario": "The guest room: a vast four-poster, a coal fire and blue curtains drawn against the storm. The one room in the house without a single brass pipe.",
+    "welcome": "The bed is turned down. On the pillow is a card in neat black ink: REST IS ALSO PERMITTED. A.",
+    "description": "Coal glow, blue velvet, the storm made small.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "bw-blue-x1",
+      "label": "Entrance Hall",
+      "to": "bw-hall"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "bw-bed",
+      "name": "four-poster",
+      "description": "feather mattress, blue canopy"
+     }
+    ],
+    "groundItems": [],
+    "interactions": []
+   },
+   {
+    "id": "bw-lab",
+    "name": "Sealed Laboratory",
+    "subScenario": "A domed laboratory below the house. In its centre stands the Aeolian Engine: a throne of padded leather cradled by copper bellows and organ pipes, already breathing, slowly, in its sleep.",
+    "welcome": "Blue lamps wake one by one. The engine takes a deep, slow breath, and every pipe in the house above takes it too.",
+    "description": "Blue light, copper, the patient breathing of the engine.",
+    "stateStart": 0,
+    "exits": [
+     {
+      "id": "bw-lab-x1",
+      "label": "Entrance Hall",
+      "to": "bw-hall"
+     }
+    ],
+    "furniture": [
+     {
+      "id": "bw-throne",
+      "name": "engine's throne",
+      "description": "padded leather, shaped for somebody very round"
+     }
+    ],
+    "groundItems": [],
+    "interactions": [
+     {
+      "id": "bw-ix-engine",
+      "name": "The Aeolian Engine",
+      "short": "Take the engine's throne",
+      "members": [
+       "bw-isolde",
+       "bw-crane"
+      ],
+      "description": "The throne is waiting. Isolde stands with one hand on the lever, unsure whether to pull it or break it. She asks what you want to hear.",
+      "once": true,
+      "minState": null,
+      "maxState": null,
+      "completeWhen": [
+       {
+        "who": "persona",
+        "percent": 100
+       }
+      ],
+      "onComplete": [
+       {
+        "type": "text",
+        "text": "At the very top of the breath, the engine sings: every pipe in the house, one enormous golden chord, and the note in the middle of it is yours. Outside, the storm simply stops. Mr. Crane peels off his moustache with tears in his eyes. \"Oh, well done,\" says Dr. Ambrose Blackwood. \"Well done, my heir.\""
+       },
+       {
+        "type": "activity",
+        "who": "bw-isolde",
+        "text": "laughing and crying with her hand still on the lever"
+       }
+      ],
+      "only": [],
+      "variants": [
+       {
+        "only": [
+         {
+          "type": "capacity",
+          "who": "persona",
+          "op": "gte",
+          "value": 100
+         }
+        ],
+        "short": "Let the engine sing",
+        "description": "The engine does not need to fill you. It leans in, listens to what is already there, and begins to tune itself."
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "chars": [
+   {
+    "id": "builtin-blackwood-you",
+    "kind": "persona",
+    "sourceId": "persona-marcus",
+    "name": "Marcus",
+    "avatar": "/api/images/personas/default/persona-marcus/avatar.png",
+    "description": "Athletic build with an eager expression. His posture is open and ready, eyes bright with anticipation.\n\nMarcus has fantasized about inflation for years and can barely contain his excitement. He views each session as a gift and approaches it with genuine enthusiasm and gratitude.",
+    "personality": "Willing, excited, and deeply submissive. Marcus enjoys being controlled and expresses gratitude and pleasure openly. Enthusiastic about new experiences and always eager to please.",
+    "gender": "male",
+    "scenario": "[Player] has been named in the will of Dr. Ambrose Blackwood, an inventor [Player] never met, on one condition: spend a single night in the house.",
+    "roomId": "bw-hall",
+    "enabled": true,
+    "capacity": 0,
+    "inventory": [],
+    "equipped": [],
+    "status": "awake",
+    "pose": "standing"
+   },
+   {
+    "id": "bw-agatha",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Mrs. Agatha",
+    "gender": "female",
+    "roomId": "bw-hall",
+    "description": "The housekeeper, 63, upright as a candle in black silk, with a ring of keys that never jingles.",
+    "personality": "Dry, exact, omniscient. Disapproves of everything and forbids almost nothing. Quietly on the guest's side.",
+    "outfit": "high-necked black silk and a chatelaine of keys",
+    "activity": "trimming candles",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "bw-crane",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Mr. Crane",
+    "gender": "male",
+    "roomId": "bw-hall",
+    "description": "The family solicitor, a stooped, bright-eyed man of 68 with a magnificent moustache that does not quite match his eyebrows. He is Dr. Blackwood in disguise, and will not admit it before the engine sings.",
+    "personality": "Fussy, delighted, far too well informed. Forgets to be a solicitor when someone asks a good question about pressure.",
+    "outfit": "rusty black suit and a wing collar",
+    "activity": "consulting an enormous pocket watch",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "player",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "bw-edmund",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Edmund",
+    "gender": "male",
+    "roomId": "bw-library",
+    "description": "The disinherited nephew, 35, all cheekbones and frayed velvet, with a silver spoon poking out of his pocket.",
+    "personality": "Languid, witty, secretly lonely. Flirts to change the subject. Honest when caught off guard.",
+    "outfit": "frayed plum velvet jacket",
+    "activity": "reading a book upside down",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [
+     {
+      "id": "bw-e-n",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "id": "bw-e-b",
+      "itemId": "bulb"
+     }
+    ],
+    "equipped": []
+   },
+   {
+    "id": "bw-isolde",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Isolde",
+    "gender": "female",
+    "roomId": "bw-conserv",
+    "description": "Dr. Blackwood's former assistant, 42, with a streak of white in her dark hair and a burn-scarred leather apron.",
+    "personality": "Intense, guarded, brilliant. Speaks in short sentences until the engine is mentioned, and then in very long ones.",
+    "outfit": "leather apron over a grey wool dress",
+    "activity": "staring at the rain",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "bw-thorne",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Thorne",
+    "gender": "male",
+    "roomId": "bw-conserv",
+    "description": "The gardener, 47, a giant with moss on his shoulders and the softest voice in the house.",
+    "personality": "Shy, patient, tender with anything that grows. Refers to the vine as \"she\" and to bellies as \"buds\".",
+    "outfit": "earth-stained canvas coat",
+    "activity": "misting an orchid",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   },
+   {
+    "id": "bw-lenore",
+    "kind": "char",
+    "sourceId": "",
+    "name": "Lenore",
+    "gender": "female",
+    "roomId": "bw-dining",
+    "description": "A glass-harp player of 38, very pale, with perfect pitch and bare feet. She came to dinner nine years ago and has not left yet.",
+    "personality": "Dreamy, precise about sound, unexpectedly funny. Hums when she is pleased.",
+    "outfit": "long white evening gown",
+    "activity": "tuning wine glasses with a jug of water",
+    "avatar": "",
+    "capacity": 0,
+    "enabled": true,
+    "initiative": true,
+    "callBy": "anyone",
+    "status": "awake",
+    "pose": "standing",
+    "inventory": [],
+    "equipped": []
+   }
+  ],
+  "rules": [
+   {
+    "id": "bw-chaise-valve",
+    "name": "The valve in the chaise",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "bw-library"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Find out what the brass valve in the arm of the reading chaise does"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 90
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "bw-chaise"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "inc",
+      "value": 10
+     },
+     {
+      "type": "text",
+      "text": "A hidden bellows sighs under the cushions. The good doctor, it turns out, never merely read in here."
+     }
+    ]
+   },
+   {
+    "id": "bw-spoon",
+    "name": "Edmund's spoon",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "bw-edmund"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Edmund about the spoon in his pocket"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "choice",
+      "prompt": "Edmund goes very still. The spoon glints.",
+      "options": [
+       {
+        "id": "o1",
+        "label": "Say nothing and hand him another one",
+        "do": [
+         {
+          "type": "activity",
+          "who": "bw-edmund",
+          "text": "looking at [Player] as if for the first time"
+         },
+         {
+          "type": "text",
+          "text": "He laughs, properly, for the first time in weeks. \"You are wasted on this house.\""
+         }
+        ]
+       },
+       {
+        "id": "o2",
+        "label": "Suggest he ask Mrs. Agatha for help",
+        "do": [
+         {
+          "type": "text",
+          "text": "\"She knows?\" says Edmund faintly. Through the wall, very distinctly, Mrs. Agatha coughs."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "bw-orchid",
+    "name": "The orchid line",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "bw-conserv"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Thorne connect you to the warm irrigation line meant for his orchids"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "lte",
+      "value": 85
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "retention-nozzle"
+     },
+     {
+      "type": "fit",
+      "who": "persona",
+      "itemId": "fluid_pump"
+     },
+     {
+      "type": "pump",
+      "who": "persona",
+      "itemId": "fluid_pump",
+      "on": true
+     }
+    ]
+   },
+   {
+    "id": "bw-vine",
+    "name": "The curious vine",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "bw-conserv"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Hold still and let the vine wind itself gently around your wrists"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "restrain",
+      "who": "persona",
+      "text": "held at the wrists by a soft, curious vine"
+     },
+     {
+      "type": "text",
+      "text": "She is only leaves and patience. A single white flower opens beside your ear."
+     }
+    ]
+   },
+   {
+    "id": "bw-unvine",
+    "name": "Ask the vine nicely",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask, politely, to be let go"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": true
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "restrain",
+      "who": "persona",
+      "text": ""
+     },
+     {
+      "type": "text",
+      "text": "A rustle, a pause, and you are free. Something pats your shoulder on its way back."
+     }
+    ]
+   },
+   {
+    "id": "bw-duet",
+    "name": "Duet for belly and glass",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "bw-lenore"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Let Lenore play a duet on the wine glasses and you"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 40
+     },
+     {
+      "type": "inRoom",
+      "who": "persona",
+      "roomId": "bw-dining",
+      "is": true
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "bw-table"
+     },
+     {
+      "type": "activity",
+      "who": "bw-lenore",
+      "text": "tapping out a waltz on [Player]'s belly"
+     },
+     {
+      "type": "text",
+      "text": "Tap, ring, tap. It is, unmistakably, a waltz."
+     }
+    ]
+   },
+   {
+    "id": "bw-crane",
+    "name": "That moustache",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "bw-crane"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Tell Mr. Crane that his moustache is slipping"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "He claps a hand to his lip. \"The damp,\" he says, much too quickly. \"Plays the devil with one's, ah. Face.\""
+     },
+     {
+      "type": "activity",
+      "who": "bw-crane",
+      "text": "holding his moustache on with one finger"
+     }
+    ]
+   },
+   {
+    "id": "bw-isolde",
+    "name": "What the engine sounded like",
+    "enabled": true,
+    "scope": {
+     "type": "person",
+     "id": "bw-isolde"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Ask Isolde what she heard when the engine sang to her"
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "She does not answer for a long time. \"Like being forgiven,\" she says. Then, crossly: \"Write that down and I will deny it.\""
+     }
+    ]
+   },
+   {
+    "id": "bw-invite",
+    "name": "Bring Isolde in from the rain",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "bw-conserv"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Persuade Isolde to come back to the hall with you"
+    },
+    "only": [
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": true,
+    "do": [
+     {
+      "type": "move",
+      "who": "persona",
+      "roomId": "bw-hall"
+     },
+     {
+      "type": "move",
+      "who": "bw-isolde",
+      "roomId": "bw-hall"
+     },
+     {
+      "type": "text",
+      "text": "She stops at the copper door and lays her palm flat on it, the way you would calm a horse."
+     }
+    ]
+   },
+   {
+    "id": "bw-down",
+    "name": "Back down the blue stair",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "bw-hall"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Go back down the stair of blue light to the laboratory"
+    },
+    "only": [
+     {
+      "type": "ixDone",
+      "ixId": "bw-ix-door",
+      "is": true
+     },
+     {
+      "type": "restrained",
+      "who": "persona",
+      "is": false
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "move",
+      "who": "persona",
+      "roomId": "bw-lab"
+     }
+    ]
+   },
+   {
+    "id": "bw-ease",
+    "name": "Let the pressure down",
+    "enabled": true,
+    "scope": {
+     "type": "room",
+     "id": "bw-blue"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Lie down in the four-poster and let the pressure ease"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 30
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "pose",
+      "who": "persona",
+      "pose": "lying",
+      "on": "bw-bed"
+     },
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "dec",
+      "value": 20
+     },
+     {
+      "type": "text",
+      "text": "The feathers rise around you as you sink. Slowly, breath by breath, there is a little less of you to hold up."
+     }
+    ]
+   },
+   {
+    "id": "bw-breather",
+    "name": "Take a breather",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "option",
+     "idea": "Call for a pause: every line on you is shut off while you catch your breath"
+    },
+    "only": [
+     {
+      "type": "capacity",
+      "who": "persona",
+      "op": "gte",
+      "value": 20
+     }
+    ],
+    "once": false,
+    "do": [
+     {
+      "type": "pump",
+      "who": "persona",
+      "on": false
+     },
+     {
+      "type": "text",
+      "text": "\"Daylight,\" someone says at once, and the word goes round the room like a lamp. Every valve closes. The storm politely lowers its voice."
+     }
+    ]
+   },
+   {
+    "id": "bw-one",
+    "name": "The first hollow",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 1
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Deep in the walls, one brass pipe hums for a moment and falls silent. In the hall, the first hollow in the copper lock has begun to glow."
+     }
+    ]
+   },
+   {
+    "id": "bw-three",
+    "name": "The lock wakes",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "room_state",
+     "value": 3
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "All three hollows are glowing. Through the whole house runs a long, low breath, drawn in and held."
+     }
+    ]
+   },
+   {
+    "id": "bw-storm",
+    "name": "Lightning",
+    "enabled": true,
+    "scope": {
+     "type": "zone"
+    },
+    "when": {
+     "type": "capacity",
+     "who": "persona",
+     "percent": 60
+    },
+    "only": [],
+    "once": true,
+    "do": [
+     {
+      "type": "text",
+      "text": "Lightning. For one white instant your shadow on the wall is perfectly, magnificently round."
+     }
+    ]
+   }
+  ],
+  "startPersonaId": "builtin-blackwood-you"
+ }
+}
